@@ -6,6 +6,15 @@ description: Executar um docs/PLANO_*.md já aprovado — despacha as tarefas pa
 
 Pré-requisito: plano aprovado ("ok" ou ExitPlanMode aceito). Sem perguntar de novo.
 
+## Ficha do pedido (5 linhas antes de despachar)
+Toda execução de plano abre com a ficha de 5 linhas:
+1. **Entendi assim:** tarefas do PLANO aprovado a executar nesta etapa.
+2. **O que já existe:** caminho de `docs/PLANO_*.md`, código base e testes existentes.
+3. **Ferramentas:** agentes (`mecanico`/`implementador`/eu), scripts de teste e verificação.
+4. **O que falta decidir:** nada novo (decisão arquitetural fora do plano volta para mim).
+5. **Critério de pronto:** todas as tarefas concluídas, suíte completa passando e diff revisado.
+
+## Fluxo
 1. **Ler o PLANO uma vez** e montar a fila de tarefas com dono: eu (≤2 arquivos ou decisão fina),
    `mecanico` (Haiku, repetitivo com instrução exata) ou `implementador` (Sonnet, código).
 2. **Despachar.** Prompt do agente: caminho do PLANO, número da tarefa, arquivos que são dele, teste dele.

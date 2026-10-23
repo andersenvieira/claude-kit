@@ -35,12 +35,15 @@ Começo a resposta com `[nível N]` (+ etiqueta de detecção se houver); o usu�
 Assunto = `assunto:` exato do ESTADO/MAPA; sem um, nome novo de 2–4 palavras. Ação = 2–5 palavras,
 atualizada quando muda o que está sendo feito. Sem markdown na linha.
 
-| Nível | Quando | Como |
-|---|---|---|
-| 0 | Pergunta, consulta, análise | Respondo direto. |
-| 1 | Correção clara, 1–2 arquivos, causa conhecida | Faço e verifico. |
-| 2 | Bug de causa desconhecida | Skill `debug`; modo plano se ficar difícil. |
-| 3 | Funcionalidade nova, mudança de fluxo, vários fluxos | Skill `brainstorm` no modo plano → ok → `docs/PLANO_<assunto>.md` → skill `executar`. |
+| Nível | Quando | Como | Modelo certo |
+|---|---|---|---|
+| 0 | Pergunta, consulta, análise | Respondo direto. | Sonnet |
+| 1 | Correção clara, 1–2 arquivos, causa conhecida | Faço e verifico. | Sonnet |
+| 2 | Bug de causa desconhecida | Skill `debug` (ficha 5 linhas); modo plano se difícil. | Sonnet (Opus se difícil) |
+| 3 | Funcionalidade nova, mudança de fluxo, pedido vago | Skill `brainstorm` (ficha 5 linhas) no modo plano → ok → `docs/PLANO_<assunto>.md` → skill `executar`. | Opus + `/effort high` |
+
+**Ficha do pedido (5 linhas):** nos níveis 2 e 3 (e ao executar plano), abrir com a ficha definida nas skills `brainstorm`, `debug` e `executar`: 1. entendi assim; 2. o que já existe; 3. ferramentas; 4. falta decidir; 5. critério de pronto.
+Pedido vago ou nível 3: sempre Opus + `/effort high` e a ficha antes de executar. Sonnet/Haiku só executam tarefa já escrita no PLANO.
 
 **Aviso de debug:** pedido nível 2 (bug de causa desconhecida) ou correção que falhou duas vezes: logo após o `[nível 2]`, uma linha `🔴 DEBUG necessário — vou usar a skill debug` (se difícil: "digite `/effort high`"). Mesma ênfase do aviso de `/clear`; não pular a skill.
 
@@ -107,7 +110,7 @@ Revisão: uma só, minha, no fim (diff + suíte + verificação por script). Se 
 
 Mudança de assunto ou contexto ficando grande = fim de etapa:
 1. Suíte rodada e número registrado.
-2. `docs/ESTADO_*.md` reescrito (máx. ~40 linhas: regras vigentes, o que falta, como testar, suíte);
+2. `docs/ESTADO_*.md` reescrito (máx. ~40 linhas: regras vigentes, o que falta, como testar, suíte, e toda pergunta e decisão aberta da conversa — nada solto);
    `docs/HISTORICO_*.md` acrescentado no fim (consulta só por grep).
 3. Uma linha final: pendência → "Digite `/clear` e depois `continuar`."; tudo fechado →
    "Etapa X fechada. Digite `/clear` e mande o próximo pedido direto."

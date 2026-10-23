@@ -63,6 +63,23 @@ with tempfile.TemporaryDirectory() as h:
     cod, out, err = roda(H / "titulo-conversa.py", ent, home)
     caso("titulo-conversa põe título com acento", cod == 0 and "kit ação — testar hooks" in out, out + err)
 
+    # Testes do roteador de modelo (Fase 4: nível 3 / pedido vago pede Opus)
+    (home / ".claude/settings.json").write_text(json.dumps({"model": "opusplan"}), encoding="utf-8")
+    tp_sonnet = home / "t_sonnet.jsonl"
+    tp_sonnet.write_text(json.dumps({"type": "assistant", "message": {"model": "claude-3-5-sonnet-20241022", "usage": {"input_tokens": 1000}}}) + "\n", encoding="utf-8")
+    
+    ent_vago = {"hook_event_name": "UserPromptSubmit", "session_id": "t_vago", "transcript_path": str(tp_sonnet), "prompt": "ainda temos pendencias ?", "cwd": str(home)}
+    cod, out, err = roda(H / "fiscal-economia.py", ent_vago, home)
+    caso("fiscal roteador avisa Opus em pedido vago", cod == 0 and "digite `/model opus`" in out and "Entendi assim" in out, out + err)
+
+    ent_n3 = {"hook_event_name": "UserPromptSubmit", "session_id": "t_n3", "transcript_path": str(tp_sonnet), "prompt": "[nível 3] refatorar arquitetura", "cwd": str(home)}
+    cod, out, err = roda(H / "fiscal-economia.py", ent_n3, home)
+    caso("fiscal roteador avisa Opus em nível 3", cod == 0 and "digite `/model opus`" in out and "Entendi assim" in out, out + err)
+
+    ent_direto = {"hook_event_name": "UserPromptSubmit", "session_id": "t_dir", "transcript_path": str(tp_sonnet), "prompt": "git status", "cwd": str(home)}
+    cod, out, err = roda(H / "fiscal-economia.py", ent_direto, home)
+    caso("fiscal roteador cala em comando direto", cod == 0 and "digite `/model opus`" not in out, out + err)
+
     cod, out, err = roda(KIT / "bin/mapa.py", {}, home, ["busca", "ção"])
     caso("mapa.py busca com acento", cod == 0 and "assunto" in out, out + err)
 

@@ -17,6 +17,7 @@ Limites ajustáveis nas constantes abaixo.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -259,13 +260,88 @@ def passou(medida, limite):
     return [k for k in limite if medida[k] >= limite[k]]
 
 
+def eh_pedido_vago(prompt):
+    """Detecta pedido vago ou aberto (intenção ampla sem comando técnico direto)."""
+    if not prompt:
+        return False
+    p = prompt.strip().lower()
+    palavras = re.findall(r'\b\w+\b', p)
+    if not palavras:
+        return False
+    padroes_vagos = [
+        r'^(ainda\s+)?tem(os)?\s+pend[eê]ncia',
+        r'\b(o\s+que\s+(mais\s+)?(d[aá]|podemos|falta|fazer)|como\s+est[aá]|como\s+t[aá])\b',
+        r'\b(melhor[ae]|arrum[ae]|ajust[ae]|otimiz[ae]|organiz[ae])(\s+(isso|aqui|o\s+sistema|tudo))?\b',
+        r'\b(d[aá]\s+uma\s+olhada|veja\s+a[ií]|d[eê]\s+uma\s+olhada)\b',
+        r'\b(preciso\s+de\s+um|crie?\s+um|fa[çc][ae]\s+um)\b'
+    ]
+    for padrao in padroes_vagos:
+        if re.search(padrao, p):
+            return True
+    if len(palavras) <= 4 and not p.startswith("/") and p not in ("sim", "não", "nao", "ok", "continuar", "segue"):
+        vagos_curtos = {"melhorar", "arrumar", "ajustar", "analisar", "verificar", "olhar", "revisar", "pendencias", "pendências", "pendencia", "pendência"}
+        if any(w in vagos_curtos for w in palavras):
+            return True
+    return False
+
+
+def pede_opus(prompt):
+    """Retorna (True, motivo) se o pedido exigir Opus (nível 3 ou vago)."""
+    if not prompt:
+        return False, ""
+    p = prompt.strip().lower()
+    if re.search(r'\[?n[ií]vel\s*3\]?', p):
+        return True, "nível 3 explícito"
+    if re.search(r'\b(planej[ae]|planejar|planejamento|brainstorm|desenhar|novo fluxo|nova funcionalidade|novo módulo|refatorar fluxo)\b', p):
+        return True, "planejamento/fluxo novo"
+    if eh_pedido_vago(prompt):
+        return True, "pedido vago"
+    return False, ""
+
+
 def a_cada_mensagem(dados):
     transcript = dados.get("transcript_path")
     sessao = dados.get("session_id") or "sem-sessao"
+    prompt = str(dados.get("prompt") or "")
+
+    # Roteador de modelo (Fase 4: nível 3 / pedido vago pede Opus e ficha de 5 linhas)
+    precisa_opus, motivo = pede_opus(prompt)
+    modelo_sessao = ""
+    try:
+        cfg = json.loads((Path.home() / ".claude/settings.json").read_text()).get("model", "")
+        modelo_sessao = familia(cfg)
+    except Exception:
+        pass
+
+    if transcript and os.path.exists(transcript):
+        m = medir(transcript)
+        if m.get("atual"):
+            modelo_sessao = familia(m["atual"])
+        elif m.get("esperado"):
+            modelo_sessao = familia(m["esperado"])
+    else:
+        m = {"ctx_k": 0.0, "imagens": 0, "esperado": None, "atual": None}
+
+    roteador_ctx = ""
+    roteador_msg = None
+    if precisa_opus:
+        if modelo_sessao != "opus":
+            roteador_ctx = (f"🔴 ROTEADOR: pedido ({motivo}) pede Opus + /effort high. "
+                            "Se a sessão estiver em outro modelo, comece avisando: \"digite `/model opus`\". "
+                            "Abra obrigatoriamente com a ficha de 5 linhas da skill correspondente "
+                            "(1. Entendi assim; 2. O que já existe; 3. Ferramentas; 4. O que falta decidir; 5. Critério de pronto) "
+                            "antes de qualquer código ou execução.")
+            roteador_msg = f"Roteador: pedido ({motivo}) pede Opus — digite /model opus"
+        else:
+            roteador_ctx = (f"[roteador] Pedido ({motivo}): abra obrigatoriamente com a ficha de 5 linhas "
+                            "(1. Entendi assim; 2. O que já existe; 3. Ferramentas; 4. O que falta decidir; 5. Critério de pronto) "
+                            "antes de qualquer código ou execução.")
+
     if not transcript or not os.path.exists(transcript):
+        if roteador_ctx:
+            responder("UserPromptSubmit", roteador_ctx, roteador_msg)
         return
 
-    m = medir(transcript)
     ESTADO_DIR.mkdir(parents=True, exist_ok=True)
     marca = ESTADO_DIR / f"{sessao}.json"
     try:
@@ -332,6 +408,14 @@ def a_cada_mensagem(dados):
     if queda:
         contexto = queda + ("\n" + contexto if contexto else "")
         mensagem = mensagem if nivel else f"Modelo trocou: {m['esperado']} → {m['atual']}"
+
+    if roteador_ctx:
+        contexto = (roteador_ctx + ("\n\n" + contexto if contexto else "")).strip()
+        if roteador_msg and not mensagem:
+            mensagem = roteador_msg
+        elif roteador_msg and mensagem:
+            mensagem = f"{roteador_msg} · {mensagem}"
+
     responder("UserPromptSubmit", contexto, mensagem)
 
 
