@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.7 — 2026-10-25
+`bin/mapa.py`: comando `defasados` — aponta ESTADO cuja data ficou para trás do que mudou de fato (arquivos citados,
+commits com as palavras do assunto, `deploy.log` em `$KIT_PROD/logs/` se definido, edições do Gemini); campo novo
+`revisado:` no cabeçalho conta como conferido sem mudança. Zero token.
+`skills/economia`: campos do Kanban ITIL-lite no cabeçalho do ESTADO (`tipo`, `dono`, `aprova`, `aguarda`).
+Peso: núcleo 9102 chars (~2275 tok, sem mudança); repositório ~151,7k chars (~37,9k tok, +~4k chars).
+
 ## v1.6 — 2026-10-23
 `hooks/aviso-risco.py`: passa a BLOQUEAR (`permissionDecision: deny`) só os catastróficos — `sudo` com
 `dd/mkfs/shred/wipefs`, `rm` recursivo em `/`, `~`, `/home`, `/etc`, `/var`, `/usr`, `/opt` (flags separadas ou

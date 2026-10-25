@@ -8,6 +8,7 @@
   mapa.py marcar <ESTADO_X> <aberto|pausado|fechado|arquivado>   troca o status no cabeçalho
   mapa.py checar         ESTADO sem cabeçalho, >60 linhas, relaciona quebrado
   mapa.py iniciar        põe cabeçalho rascunho nos ESTADO que não têm (não toca nos que têm)
+  mapa.py defasados      ESTADO cuja data ficou para trás do que mudou de fato (git, arquivos, deploy, Gemini)
 
 Cabeçalho (primeiras linhas do ESTADO):
 ---
@@ -20,6 +21,7 @@ atualizado: 2026-10-12
 resumo: uma linha
 ---
 """
+import os
 import re
 import sys
 import unicodedata
@@ -268,6 +270,140 @@ def checar():
     return len(probs)
 
 
+# Pasta de produção com logs/deploy.log (opcional): defina KIT_PROD, ex. /var/www/meusite
+PROD = Path(os.environ["KIT_PROD"]) if os.environ.get("KIT_PROD") else None
+RX_CAM = re.compile(r"(?:~|" + re.escape(str(Path.home())) + r"|/opt|/etc|/var/www)/[A-Za-z0-9_./\-]{2,}")
+RX_BLOB = re.compile(rb"(?:" + re.escape(str(Path.home())).encode() + rb"|/opt|/etc|/var/www)/[A-Za-z0-9_./\-]{3,}")
+
+
+def _data_estado(d, p):
+    """Data base: a mais recente entre atualizado: e revisado: (conferido sem mudança); senão o mtime."""
+    datas = []
+    for campo in ("atualizado", "revisado"):
+        try:
+            datas.append(datetime.fromisoformat(str(d.get(campo, ""))[:10]))
+        except ValueError:
+            pass
+    return max(datas) if datas else datetime.fromtimestamp(p.stat().st_mtime)
+
+
+def _gemini():
+    """[(quando, caminho)] editados pelo Gemini/Antigravity (edit/write e comandos que gravam). Só leitura."""
+    import json
+    out = []
+    grava = re.compile(r"(sed -i|>>?|\btee\b|\bcp\b|\bmv\b|install -)")
+    for f in (HOME / ".gemini").glob("*/brain/*/.system_generated/logs/transcript.jsonl"):
+        for ln in f.open(encoding="utf-8", errors="ignore"):
+            try:
+                o = json.loads(ln)
+                quando = datetime.fromisoformat(o.get("created_at", "").replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
+            except (ValueError, TypeError):
+                continue
+            for t in o.get("tool_calls") or []:
+                args = t.get("args") or {}
+                if t.get("name") in ("edit_file", "write_file"):
+                    cam = str(args.get("Path") or args.get("TargetFile") or "").strip('"')
+                    if cam:
+                        out.append((quando, cam))
+                elif t.get("name") == "run_command":
+                    cmd = str(args.get("CommandLine") or args.get("Command") or "")
+                    if grava.search(cmd):
+                        out += [(quando, m.decode().rstrip(".,;)'\"")) for m in RX_BLOB.findall(cmd.encode())]
+    return out
+
+
+def _deploys():
+    out = []
+    if PROD is None:
+        return out
+    try:
+        for ln in (PROD / "logs" / "deploy.log").read_text(errors="ignore").splitlines():
+            partes = [x.strip() for x in ln.split("|")]
+            if len(partes) > 1:
+                out.append((datetime.fromisoformat(partes[0][:19]), partes[1]))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def _mt(c):
+    try:
+        return datetime.fromtimestamp(c.stat().st_mtime)
+    except OSError:
+        return None
+
+
+def _arquivo_util(c):
+    """Arquivo de verdade (não pasta, não log/cache/vendor, não doc do cérebro)."""
+    txt = str(c)
+    if c.name in (".claude.json", "settings.json", "settings.local.json"):
+        return False
+    ruido = ("/vendor/", "/node_modules/", "/storage/", "/.git/", "/logs/", "/cache/", "/.gemini/", "/backups/")
+    try:
+        if c.is_dir():
+            return False
+    except OSError:
+        pass
+    return (c.suffix and not any(x in txt + "/" for x in ruido) and not c.suffix == ".log"
+            and not re.match(r"(ESTADO|HISTORICO|MAPA)", c.name))
+
+
+def defasados():
+    """Sinais de que o ESTADO ficou para trás. Zero token: só git, mtime, deploy.log e conversas do Gemini."""
+    import subprocess
+    gem, deps = _gemini(), _deploys()
+    linhas = []
+    for r in registros():
+        d, p = r["d"] or {}, r["path"]
+        if d.get("status") == "arquivado":
+            continue
+        base = _data_estado(d, p)
+        corte = base.replace(hour=23, minute=59)  # "atualizado" sem hora: conta do dia seguinte em diante
+        proj = d.get("projeto") or projeto_de(p)
+        app = HOME / "dev" / proj if proj != "GERAL" else None
+        texto = p.read_text(encoding="utf-8", errors="ignore")
+        cams = {Path(c.replace("~", str(HOME), 1).rstrip(".,)")) for c in RX_CAM.findall(texto)}
+        cams = {c for c in cams if _arquivo_util(c)}
+        chaves = [norm(x) for x in lista(d.get("palavras")) if len(x) >= 4]
+        sinais, peso = [], 0
+        mexidos = sorted(str(c).replace(str(HOME), "~") for c in cams if (_mt(c) or corte) > corte)
+        if mexidos:
+            peso += 2
+            sinais.append(f"arquivos citados mudaram: {', '.join(mexidos[:3])}{' …' if len(mexidos) > 3 else ''}")
+        if app and (app / ".git").exists() and chaves:
+            q = subprocess.run(["git", "-C", str(app), "log", f"--since={corte.isoformat()}", "--format=%cs\t%s"],
+                               capture_output=True, text=True).stdout.splitlines()
+            q = [x for x in q if any(k in norm(x) for k in chaves)]
+            if q:
+                peso += 1
+                sinais.append(f"{len(q)} commits do assunto (último {q[0][8:10]}/{q[0][5:7]}: {q[0][11:70]})")
+        if d.get("status") == "aberto":
+            dp = [x for x in deps if x[1].upper() == proj.upper() and x[0] > corte]
+            if dp:
+                peso += 1
+                sinais.append(f"{len(dp)} deploy(s) do {proj} depois (último {dp[-1][0]:%d/%m})")
+        alvo = {str(p)} | {str(c) for c in cams}
+        g = {c: dt for dt, c in gem if dt > corte and _arquivo_util(Path(c)) and (c in alvo or (
+            app and c.startswith(str(app) + "/") and any(k in norm(c) for k in chaves)))}
+        if g:
+            peso += 3
+            ult = max(g.values())
+            nomes = ", ".join(sorted({Path(c).name for c in g})[:4])
+            sinais.append(f"Gemini editou {len(g)} arquivo(s) do assunto até {ult:%d/%m}: {nomes}")
+        if d.get("status") == "fechado":
+            peso -= 1
+        if peso > 0:
+            linhas.append((peso, base, d.get("status", "?"), f"{proj}/{d.get('assunto', p.stem)}",
+                           str(p).replace(str(HOME), "~"), sinais))
+    linhas.sort(key=lambda x: (-x[0], x[1]))
+    for peso, base, st, nome, cam, sinais in linhas:
+        grau = "ALTA" if peso >= 4 else "média" if peso >= 2 else "baixa"
+        print(f"[{grau}] {nome} ({st}, ESTADO de {base:%d/%m}) — {cam}")
+        for s_ in sinais:
+            print(f"    - {s_}")
+    print(f"\n{len(linhas)} defasados de {len(registros())} ESTADO")
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "gerar"
     if cmd == "busca" and len(sys.argv) > 2:
@@ -282,6 +418,8 @@ if __name__ == "__main__":
         abertura()
     elif cmd == "checar":
         sys.exit(1 if checar() else 0)
+    elif cmd == "defasados":
+        defasados()
     elif cmd == "iniciar":
         iniciar()
     else:
