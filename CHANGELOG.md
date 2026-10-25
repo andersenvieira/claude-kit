@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v1.8 — 2026-10-25
+`nucleo/CLAUDE.md` mínimo: 7.676 → 2907 caracteres (~726 tokens sempre carregados). Fica só o que vale em todo pedido
+(estilo, triagem, execução, segurança); agentes, fechamento, retomada e detalhes de memória descem para as skills
+`executar` e `economia` (que ganhou os itens Memória e Retomada); a lista de bloqueios fica no próprio hook `aviso-risco.py`.
+
 ## v1.7 — 2026-10-25
 `bin/mapa.py`: comando `defasados` — aponta ESTADO cuja data ficou para trás do que mudou de fato (arquivos citados,
 commits com as palavras do assunto, `deploy.log` em `$KIT_PROD/logs/` se definido, edições do Gemini); campo novo
