@@ -9,7 +9,7 @@ Regra de ferro: **nenhuma correção antes de conhecer a causa raiz.** Chute que
 ## Ficha do pedido (5 linhas obrigatórias antes de investigar)
 Toda resposta de debug abre com a ficha de 5 linhas:
 1. **Entendi assim:** sintoma relatado, erro observado e comportamento esperado.
-2. **O que já existe:** busca de logs, testes existentes, histórico recente no git (`git log -5`, diff) ou cérebro (`cerebro.py busca <termo>`).
+2. **O que já existe:** busca de logs, testes existentes, histórico recente no git (`git log -5`, diff) ou cérebro (`cerebro.py busca <termo>`, ou `mapa.py busca` se não houver cérebro).
 3. **Ferramentas:** comandos de reprodução, loggers pontuais ou testes direcionados.
 4. **O que falta decidir:** hipótese prioritária da causa raiz ou reprodução pendente.
 5. **Critério de pronto:** teste ou script que falha agora e passa após a correção sem regressão.

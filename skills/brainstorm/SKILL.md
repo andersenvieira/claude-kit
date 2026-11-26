@@ -9,7 +9,7 @@ Objetivo: o usuário reconhecer e aprovar O QUE será feito antes de qualquer c�
 ## Ficha do pedido (5 linhas obrigatórias antes de desenhar)
 Toda resposta inicial de brainstorm abre com a ficha de 5 linhas:
 1. **Entendi assim:** objetivo e restrições em uma frase clara (separe "você disse" de "estou supondo").
-2. **O que já existe:** busca no mapa/cérebro (`cerebro.py busca <termo>`), regras em MEMORY.md e scripts existentes.
+2. **O que já existe:** busca no mapa/cérebro (`cerebro.py busca <termo>`, ou `mapa.py busca` se não houver cérebro), regras em MEMORY.md e scripts existentes.
 3. **Ferramentas:** scripts, subagentes ou comandos a utilizar no desenho.
 4. **O que falta decidir:** dúvida real que muda o desenho (ou "nada a decidir antes do plano").
 5. **Critério de pronto:** comportamento, teste ou verificação concreta que encerra a funcionalidade.

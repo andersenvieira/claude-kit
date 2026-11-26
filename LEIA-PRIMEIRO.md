@@ -59,9 +59,15 @@ Se não tiver certeza de qual ambiente é, pergunte antes de criar qualquer arqu
 5. Copie `commands/*.md` para `~/.claude/commands/`.
 6. Se o ambiente tem Python 3.7+ disponível (`python3 --version`, `py --version` ou `python --version`
    funciona e mostra 3.7 ou mais): copie
-   `hooks/*.py` para `~/.claude/hooks/` e `bin/mapa.py` para `~/.claude/bin/`, e siga `settings.md`
-   para ligar os hooks no `settings.json` (só com ok, mostrando o nome de cada hook). Se não há
+   `hooks/*.py` para `~/.claude/hooks/` e `bin/mapa.py` + `bin/cerebro*.py` para `~/.claude/bin/`, e siga
+   `settings.md` para ligar os hooks no `settings.json` (só com ok, mostrando o nome de cada hook). Se não há
    Python, pule os hooks e avise o usuário que essa parte do kit foi pulada por falta de Python.
+   **Criar o seu cérebro** (mapa da máquina que as skills consultam com `cerebro.py busca`): rode
+   `python3 ~/.claude/bin/cerebro.py iniciar`. Ele lê o nginx (conf.d e sites-enabled) e `~/dev`, mostra a
+   proposta de `~/.config/cerebro/config.json` (pasta dos sites, portas de proxy, fuso, aprovador) e só grava
+   com ok; depois monta o grafo. Mostre a proposta ao usuário antes de confirmar (sem terminal: `--sim` depois
+   do ok dele). Ajuste à mão `fuso` e `aprovador` se ele pedir. Depois: `cerebro.py busca <termo>`;
+   `cerebro.py inventario` refaz o grafo. Sem Python, as skills usam `mapa.py busca` no lugar.
 7. Para cada pasta em `modulos/`: leia o `LEIA.md` dela e decida, pela regra do passo 2, se instala
    agora ou só documenta que existe e fica à espera do pedido do usuário.
 8. No fim, **liste para o usuário** o que foi feito: arquivos criados, arquivos com backup, módulos
@@ -93,6 +99,10 @@ Ao aplicar o núcleo completo numa máquina nova, os arquivos de destino são:
 ~/.claude/hooks/titulo-conversa.py      (se houver Python)
 ~/.claude/hooks/comando-ditado.py       (se houver Python)
 ~/.claude/bin/mapa.py                   (se houver Python)
+~/.claude/bin/cerebro.py, cerebro_config.py, cerebro_custo.py, cerebro_grafo.py,
+  cerebro_kanban.py, cerebro_iniciar.py  (se houver Python)
+~/.config/cerebro/config.json           (criado por `cerebro.py iniciar`, com ok)
+~/docs/cerebro/grafo.json, kanban.json  (gerados pelo cérebro; cópia em ~/.local/share/cerebro/)
 ```
 
 No chat puro do claude.ai (sem Claude Code), nenhum desses arquivos é criado — só o texto de

@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v1.9 — 2026-11-25
+Cérebro no kit: `bin/cerebro*.py` (busca/vizinhos/inventário do grafo da máquina, kanban ITIL, custo de tokens, `ia`).
+Padrões neutros: tudo o que é da máquina vem de `~/.config/cerebro/config.json` (`www`, `proxy_portas`, `prod_extra`,
+`kit_prod`, `fuso`, `aprovador`, `painel_db` opcional). Comando novo `cerebro.py iniciar [--sim]`: detecta a pasta dos
+sites pelos `root` do nginx (conf.d + sites-enabled), as portas de `proxy_pass` locais e os projetos git de `~/dev`;
+mostra, pede ok, grava (com `.bak`) e monta o grafo. O grafo passa a ler também `/etc/nginx/sites-enabled`.
+`testes/teste-kit-cerebro.py`: varredura contra dado da máquina (termos sensíveis numa lista local fora do kit,
+`~/.config/cerebro/proibidos.txt`) + primeiro uso numa HOME vazia. Skills brainstorm/debug: `mapa.py busca` como reserva.
+
 ## v1.8 — 2026-10-25
 `nucleo/CLAUDE.md` mínimo: 7.676 → 2907 caracteres (~726 tokens sempre carregados). Fica só o que vale em todo pedido
 (estilo, triagem, execução, segurança); agentes, fechamento, retomada e detalhes de memória descem para as skills

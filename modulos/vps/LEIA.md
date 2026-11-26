@@ -28,8 +28,8 @@ Só Linux (servidor): os scripts usam bash, systemd e caminhos Linux. Em Windows
 
 ## Onde ficam os detalhes sensíveis
 IPs, nomes de serviço, cofre de senhas e chaves não entram neste kit público. Para saber onde fica
-cada coisa na VPS, use `cerebro.py busca` (quando existir) ou `mapa.py busca` (script deste kit,
-em `bin/mapa.py`) enquanto o cérebro não existir. Detalhes sensíveis (IPs reais, serviços, cofre,
+cada coisa na VPS, use `cerebro.py busca` (em `bin/`, criado com `cerebro.py iniciar`) ou `mapa.py busca`
+se não houver Python para o cérebro. Detalhes sensíveis (IPs reais, serviços, cofre,
 chaves) ficam numa pasta privada do Google Drive do usuário — procure lá pelo conector do Drive
 quando precisar de um valor real.
 
