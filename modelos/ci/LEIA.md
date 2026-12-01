@@ -3,8 +3,8 @@
 Copiar para `.github/workflows/seg.yml` do app Laravel (ainda NÃO copiado para nenhum repositório).
 Jobs: `composer-audit`, `npm-audit` (só com package-lock.json), `testes` (PHP 8.4, SQLite em memória), `gitleaks` (contêiner oficial, sem gitleaks-action).
 
-## FilaCard
-Testes toleram falha enquanto a variável de repositório `TESTES_CONTINUE_ON_ERROR` for `true`. Remover quando a F7 zerar as falhas.
+## Testes que ainda falham
+Testes toleram falha enquanto a variável de repositório `TESTES_CONTINUE_ON_ERROR` for `true`. Remover quando as falhas forem zeradas.
 
 ## Pendências antes de publicar
 Fixar por SHA (hoje só tags). Linhas marcadas `# TODO-SHA` em `seg-laravel.yml`:

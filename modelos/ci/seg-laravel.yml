@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  # Para o FilaCard: defina a variável do repositório TESTES_CONTINUE_ON_ERROR=true
+  # Para um app com testes ainda falhando: defina a variável do repositório TESTES_CONTINUE_ON_ERROR=true
   # (Settings > Variables) até as falhas de teste zerarem. Nos demais: deixe vazia.
   TESTES_CONTINUE_ON_ERROR: ${{ vars.TESTES_CONTINUE_ON_ERROR }}
 
