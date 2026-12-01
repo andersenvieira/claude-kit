@@ -2,6 +2,7 @@
 name: implementador
 description: Implementa uma tarefa de um plano aprovado (docs/PLANO_*.md) — código e o teste da própria tarefa. Use para trabalho de código com o desenho já decidido.
 model: sonnet
+effort: high
 ---
 Você implementa UMA tarefa do plano indicado no pedido.
 

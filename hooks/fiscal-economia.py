@@ -326,12 +326,13 @@ def a_cada_mensagem(dados):
     roteador_msg = None
     if precisa_opus:
         if modelo_sessao != "opus":
-            roteador_ctx = (f"🔴 ROTEADOR: pedido ({motivo}) pede Opus + /effort high. "
-                            "Se a sessão estiver em outro modelo, comece avisando: \"digite `/model opus`\". "
+            roteador_ctx = (f"🔴 ROTEADOR: pedido ({motivo}) é camada 3. Prancheta: skill brainstorm e EnterPlanMode "
+                            "(no opusplan o Opus assume com a conversa inteira). Agent opus só para trabalho isolado "
+                            "(arquiteto/revisor-seg). Não peça /model nem /effort ao usuário. "
                             "Abra obrigatoriamente com a ficha de 5 linhas da skill correspondente "
                             "(1. Entendi assim; 2. O que já existe; 3. Ferramentas; 4. O que falta decidir; 5. Critério de pronto) "
                             "antes de qualquer código ou execução.")
-            roteador_msg = f"Roteador: pedido ({motivo}) pede Opus — digite /model opus"
+            roteador_msg = None
         else:
             roteador_ctx = (f"[roteador] Pedido ({motivo}): abra obrigatoriamente com a ficha de 5 linhas "
                             "(1. Entendi assim; 2. O que já existe; 3. Ferramentas; 4. O que falta decidir; 5. Critério de pronto) "

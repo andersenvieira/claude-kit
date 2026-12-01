@@ -1,6 +1,7 @@
 ---
 name: debug
 description: Bug, teste falhando ou comportamento inesperado de causa desconhecida (nível 2 da triagem) — achar a causa raiz antes de corrigir.
+effort: high
 ---
 # Debug sistemático enxuto
 

@@ -34,7 +34,8 @@ Se não tiver certeza de qual ambiente é, pergunte antes de criar qualquer arqu
 - **Nunca toque na seção "Regras desta máquina"** (ou equivalente) que já exista no `CLAUDE.md` do
   usuário. Essa seção é local, não vem deste kit. Se o `CLAUDE.md` atual tiver essa seção, preserve-a
   integralmente ao mesclar o conteúdo de `nucleo/CLAUDE.md`. Isso inclui **não acrescentar** nada
-  nela, nem criar essa seção se ela não existir. Decisões da instalação (ex.: bypass recusado,
+  nela, nem criar essa seção se ela não existir. **Única exceção: a entrevista da seção 3a**, que cria
+  a seção quando ela falta, ou mostra o acréscimo e só grava com ok quando ela já existe. Decisões da instalação (ex.: bypass recusado,
   módulo não instalado) vão só no resumo final para o usuário, nunca no `CLAUDE.md`.
 - **Bypass de permissão só com ok explícito do usuário.** Ver `settings.md` para as regras de
   mesclagem do `settings.json`.
@@ -49,7 +50,8 @@ Se não tiver certeza de qual ambiente é, pergunte antes de criar qualquer arqu
 
 ## 3. Ordem de aplicação
 
-1. Leia `VERSAO` neste repositório — guarde o número.
+1. Leia `VERSAO` neste repositório — guarde o número. Depois faça a **entrevista da seção 3a**, se
+   couber (antes de escrever qualquer arquivo: as respostas mudam o que você grava).
 2. Leia `nucleo/CLAUDE.md` e mescle no `~/.claude/CLAUDE.md` do usuário, preservando a seção
    "Regras desta máquina" existente (regra acima). Se não existir `CLAUDE.md`, crie com o conteúdo
    de `nucleo/CLAUDE.md`.
@@ -66,20 +68,57 @@ Se não tiver certeza de qual ambiente é, pergunte antes de criar qualquer arqu
    `python3 ~/.claude/bin/cerebro.py iniciar`. Ele lê o nginx (conf.d e sites-enabled) e `~/dev`, mostra a
    proposta de `~/.config/cerebro/config.json` (pasta dos sites, portas de proxy, fuso, aprovador) e só grava
    com ok; depois monta o grafo. Mostre a proposta ao usuário antes de confirmar (sem terminal: `--sim` depois
-   do ok dele). Ajuste à mão `fuso` e `aprovador` se ele pedir. Depois: `cerebro.py busca <termo>`;
+   do ok dele). Passe o que a entrevista respondeu: `--fuso <fuso> --aprovador <nome>`. Depois: `cerebro.py busca <termo>`;
    `cerebro.py inventario` refaz o grafo. Sem Python, as skills usam `mapa.py busca` no lugar.
 7. Para cada pasta em `modulos/`: leia o `LEIA.md` dela e decida, pela regra do passo 2, se instala
    agora ou só documenta que existe e fica à espera do pedido do usuário.
 8. No fim, **liste para o usuário** o que foi feito: arquivos criados, arquivos com backup, módulos
-   aplicados ou pulados, hooks pendentes de ok.
+   aplicados ou pulados, hooks pendentes de ok, e se a entrevista foi feita ou pulada (pulada → valem
+   os padrões; ele pode dizer "refaça a entrevista" quando quiser).
 9. **Grave a versão aplicada** em `~/.claude/kit-versao` (um arquivo com só o número da versão).
+
+## 3a. Entrevista do 1º uso
+
+**Quando:** não existe `~/.claude/kit-versao`, ou o `~/.claude/CLAUDE.md` não tem a seção
+"Regras desta máquina", ou o usuário disse "refaça a entrevista". Em reaplicação normal, pule e só
+lembre no resumo final que a frase "refaça a entrevista" existe. O usuário pode pular a qualquer
+momento: aí valem os padrões do kit.
+
+**Como:** pergunte com a ferramenta de perguntas de múltipla escolha (AskUserQuestion), com a opção
+proposta primeiro e "Outro" para texto livre. Sem essa ferramenta (chat do claude.ai, terminal sem
+ela): lista numerada em texto, uma rodada por mensagem. Proponha sempre, nunca pergunte em branco.
+O idioma não vira pergunta: vale o da conversa, e você diz isso.
+
+**Rodada 1 — genérica (toda máquina):**
+1. **Nome:** proposto a partir de `git config user.name` (ou do usuário do sistema). Para a IA saber
+   com quem fala.
+2. **Fuso:** proposto a partir de `timedatectl` / `TZ` / relógio do sistema, com 2 alternativas.
+3. **Aprovador:** quem dá o ok no que é arriscado (produção, apagar, dinheiro, senha) — "só você"
+   ou "você e outra pessoa (diga quem)".
+4. **Estilo:** "direto e curto (padrão do kit)" ou "mais explicado".
+
+**Rodada 2 — conforme o uso:**
+5. **Uso da máquina:** só programar · servidor com sites (VPS/nginx) · escritório/pessoal.
+6. **Pasta do dev:** proposta `~/dev` ou a pasta onde achar projetos com `.git`.
+7. **Produção:** "não há aqui" ou a pasta detectada pelo `root` do nginx.
+8. **Módulos e skills extras** (várias escolhas): cada pasta de `modulos/` (vps, raycast) e a skill
+   `pentest-professor`. Só instale o que for marcado (regra dos módulos).
+
+**Onde gravar** (nunca no repositório do kit — é público):
+- No `~/.claude/CLAUDE.md`, seção `## Regras desta máquina` (criar no fim, se faltar), uma linha por
+  resposta: usuário (chamar pelo nome), fuso, idioma, aprovador e o que exige ok dele, dev em `<pasta>`,
+  produção em `<pasta>` ("produção não se edita: trabalho no dev e publico só a pedido"). Estilo
+  "mais explicado" → linha "explicar o porquê em 1–2 frases; o resto do estilo continua".
+- Uso VPS: `cerebro.py iniciar --fuso <fuso> --aprovador <nome>` no passo 6.
+- Chat do claude.ai: preencha o bloco "Sobre mim" no fim de `nucleo/preferencias-claude-ai.md`
+  antes de entregar o texto para colar.
 
 ## 4. Lista exata de arquivos que este kit cria (núcleo, sem módulos)
 
 Ao aplicar o núcleo completo numa máquina nova, os arquivos de destino são:
 
 ```
-~/.claude/CLAUDE.md
+~/.claude/CLAUDE.md                     (com "Regras desta máquina" vinda da entrevista)
 ~/.claude/kit-versao
 ~/.claude/skills/brainstorm/SKILL.md
 ~/.claude/skills/debug/SKILL.md

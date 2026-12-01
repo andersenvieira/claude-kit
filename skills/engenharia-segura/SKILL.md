@@ -1,6 +1,7 @@
 ---
 name: engenharia-segura
 description: Pedido com etiqueta `seg` (login/permissão, entrada externa, SQL dinâmico, pagamento, credencial, infraestrutura) — desenhar ou revisar com foco em segurança e em sistema que aguenta crescer, não só "funciona agora".
+effort: high
 ---
 
 # Engenharia segura e escalável

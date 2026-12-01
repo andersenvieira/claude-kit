@@ -1,6 +1,7 @@
 ---
 name: brainstorm
 description: Desenho de funcionalidade nova ou mudança de fluxo (nível 3 da triagem) antes de qualquer código — perguntas curtas, caminhos com recomendação, um único PLANO e um ok.
+effort: high
 ---
 # Brainstorm enxuto
 
@@ -21,6 +22,6 @@ Toda resposta inicial de brainstorm abre com a ficha de 5 linhas:
 4. **2–3 caminhos só quando houver escolha real**, com trade-off em uma linha cada e a recomendação à frente. YAGNI: corte o que não serve ao objetivo.
 5. **Desenho em chat, curto:** componentes/arquivos, fluxo de dados, erros, como testar. Cada parte do tamanho da sua complexidade. Pedido com etiqueta `seg`: 2–3 linhas de risco (dado sensível, quem acessa, pior caso) dentro do próprio desenho, sem virar seção separada.
 6. **Um documento:** `docs/PLANO_<assunto>.md` com o desenho aprovado + tarefas pequenas (arquivos de cada uma, critério de aceite, teste, modelo do agente: mecanico/implementador/eu). Sem spec separada.
-7. **Um ok.** Com o contexto coletado, entre no modo plano (EnterPlanMode: no `opusplan` o Opus assume) para desenhar; saia com ExitPlanMode mostrando o plano em poucas linhas — a aprovação é o ok. Depois grave o PLANO e siga com a skill `executar`, sem perguntar de novo.
+7. **Um ok. Prancheta.** Com o contexto coletado, entre no modo plano (EnterPlanMode: no `opusplan` o Opus assume) para desenhar; saia com ExitPlanMode mostrando o plano em poucas linhas — a aprovação é o ok. Depois grave o PLANO e siga com a skill `executar`, sem perguntar de novo.
 
 Sinais de erro: escrever código antes do ok; perguntar várias coisas numa mensagem; fazer levantamento de opções sem recomendar; plano com "TBD".

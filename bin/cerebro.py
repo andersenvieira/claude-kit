@@ -64,6 +64,8 @@ def main():
     sub.add_parser("ia")
     ini = sub.add_parser("iniciar")
     ini.add_argument("--sim", action="store_true", help="grava sem perguntar")
+    ini.add_argument("--fuso", help="fuso IANA, ex.: America/Sao_Paulo")
+    ini.add_argument("--aprovador", help="nome de quem aprova ações de risco")
     sub.add_parser("inventario")
     b = sub.add_parser("busca")
     b.add_argument("termo", nargs="+")

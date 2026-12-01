@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import unicodedata
 from collections import defaultdict
 from datetime import datetime
@@ -448,8 +449,16 @@ def busca_grafo(grafo, termo, limite=10, canal=None):
     return linhas, len(achados)
 
 
+def _grafo_velho(max_horas=24):
+    """True se o grafo.json não existe ou tem mais de max_horas (mtime)."""
+    try:
+        return time.time() - GRAFO_JSON.stat().st_mtime > max_horas * 3600
+    except OSError:
+        return True
+
+
 def cmd_busca(a):
-    if not GRAFO_JSON.is_file():
+    if _grafo_velho():
         cmd_inventario(a)
     g = json.loads(GRAFO_JSON.read_text(encoding="utf-8"))
     termo = " ".join(a.termo)
@@ -464,7 +473,7 @@ def cmd_busca(a):
 
 
 def cmd_vizinhos(a):
-    if not GRAFO_JSON.is_file():
+    if _grafo_velho():
         cmd_inventario(a)
     g = json.loads(GRAFO_JSON.read_text(encoding="utf-8"))
     nos_por_id = {n["id"]: n for n in g.get("nos", [])}

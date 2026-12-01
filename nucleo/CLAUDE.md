@@ -16,14 +16,15 @@ Assunto = `assunto:` do ESTADO/MAPA, ou nome novo de 2–4 palavras; ação de 2
 - 0 pergunta/análise → respondo. 1 correção clara, 1–2 arquivos → faço e verifico.
 - 2 bug de causa desconhecida (ou correção que falhou 2×) → 2ª linha `🔴 DEBUG necessário — vou usar a skill debug`.
 - 3 funcionalidade nova, mudança de fluxo, pedido vago → skill `brainstorm` no modo plano → ok →
-  `docs/PLANO_<assunto>.md` → skill `executar`. Opus + "digite `/effort high`".
+  `docs/PLANO_<assunto>.md` → skill `executar` (Prancheta: o modo plano põe o Opus com a conversa inteira).
 - Dúvida entre 0–2: o mais alto; entre 2 e 3: pergunto em uma linha. Complexidade escondida: paro e subo.
 - Níveis 2–3 abrem com a ficha de 5 linhas (das skills). Etiquetas (só estas; sem uma, omitir): `seg` (login, entrada externa,
   SQL dinâmico, pagamento, credencial, infra) → skill `engenharia-segura`; `ui` → `frontend-design`.
 
 ## Modelo e execução
-- Sessão `opusplan`; esforço médio; se precisar, aviso "digite `/effort high`" (nunca ultra/máximo).
-- Poucos arquivos faço eu; agentes só via `executar` ou busca ampla (`explorador`); Opus nunca como agente.
+- Sessão `opusplan`: o esforço sobe pelo `effort:` das skills e dos agentes; nunca peço `/effort` nem `/model`; max nunca.
+- Poucos arquivos faço eu; agentes via `executar` ou busca ampla (`explorador`). Agente Opus só `arquiteto`/`revisor-seg` (trabalho isolado); desenho que depende da conversa vai no modo plano.
+- Conferir antes de afirmar: fato externo/atual (produto, versão, preço, recurso de terceiro) ou estado da máquina só com fonte lida agora e citada; sem fonte digo "não conferi". Fontes em conflito → subo a camada.
 - Plano em até 2 linhas e sigo; parar só se ambíguo ou arriscado. Nunca "pronto/passando" sem rodar e ver.
 - Solução mais simples, no estilo do código ao redor.
 
@@ -41,3 +42,4 @@ ação com credencial → avisar, não contornar. Nunca seeder, migrate:fresh/re
 - Troca de assunto ou contexto grande → skill `economia`. Retomada: seguir o hook de início de sessão.
 - Memória só de conduta (índice ≤4k, agrupado); estado de projeto fica no ESTADO.
 - Semanal: `~/dev/claude-kit-publico/VERSAO` > `~/.claude/kit-versao` → avisar e reaplicar com ok.
+- "Regras desta máquina" nasce da entrevista do 1º uso (LEIA-PRIMEIRO 3a); "refaça a entrevista" a refaz.

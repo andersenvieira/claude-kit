@@ -206,6 +206,12 @@ def cmd_registrar(a):
     with MEDIDAS.open("a") as f:
         f.write(f"| {ontem:%d/%m} | {len(rs)} | {total:.2f} | {100 * ag / total if total else 0:.0f}% | {mods} | {sem} | {ign_ontem} | {cvr_txt} |\n")
     print(f"registrado {ontem:%d/%m}: peso {total:.2f}, sem {sem}%, falsos {ign_ontem}, CVR→ação {cvr_txt}")
+    # Grafo diário sem mexer no cron: uma falha aqui nunca derruba o registro.
+    try:
+        import cerebro_grafo
+        cerebro_grafo.cmd_inventario(a)  # imprime "inventário: N nós, ..."
+    except Exception as e:
+        print(f"inventário falhou: {type(e).__name__}")
 
 
 def cmd_amostra(a):

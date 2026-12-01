@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Teste do cérebro do kit: (a) varredura contra dado da máquina de origem; (b) primeiro uso numa HOME vazia.
 Uso: python3 teste-kit-cerebro.py   (rode antes de todo push: o kit é público)"""
-import os, re, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent
@@ -69,6 +69,14 @@ with tempfile.TemporaryDirectory() as h:
     caso("busca acha projeto de ~/dev", rc == 0 and "dev:proj-teste" in out, out[-300:])
     rc, out = roda("iniciar", "--sim")
     caso("iniciar de novo guarda .bak", rc == 0 and (home / ".config/cerebro/config.json.bak").is_file(), out[-300:])
+    cfg = home / ".config/cerebro/config.json"
+    rc, out = roda("iniciar", "--sim", "--fuso", "America/Sao_Paulo", "--aprovador", "fulano")
+    c = json.loads(cfg.read_text()) if cfg.is_file() else {}
+    caso("iniciar --fuso --aprovador preenchem a config", rc == 0 and c.get("fuso") == "America/Sao_Paulo"
+         and c.get("aprovador") == "fulano", out[-300:])
+    cfg.unlink(); cfg.with_suffix(".json.bak").unlink()
+    rc, out = roda("iniciar", "--sim", "--fuso", "Nao/Existe")
+    caso("--fuso inválido sai com erro e não grava", rc != 0 and not cfg.exists(), out[-300:])
 
 print(f"\n{ok}/{total} passaram")
 sys.exit(0 if ok == total else 1)

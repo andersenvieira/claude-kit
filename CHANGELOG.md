@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## v2.1 — 2026-11-30
+Roteamento por camada, sem o usuário digitar `/model` nem `/effort`: `effort:` no frontmatter das skills (brainstorm,
+debug, engenharia-segura, pentest-professor = high; executar = medium; economia = low) e dos agentes (explorador low,
+mecanico medium, implementador high). Agentes novos `arquiteto` (desenho/pesquisa isolada, grava só em docs/) e
+`revisor-seg` (revisão de segurança só leitura), ambos Opus/high. Prancheta: nível 3 = skill brainstorm + modo plano
+(o Opus assume com a conversa inteira); agente Opus só para trabalho isolado. Regra "conferir antes de afirmar" no
+núcleo. Roteador do fiscal-economia sem pedir `/model`/`/effort`. aviso-risco: `_P` pega comando em linha nova, caminho
+absoluto, `then`/`do` e `sudo -u`; `rm` com alvo entre aspas; leitura de chave SSH por grep/awk/sed etc.; bloqueia
+`tmux kill-*` e `pkill` em claude/tmux; regras com MULTILINE. Testes ajustados (93/93, 22/22, 8/8, 16/16).
+Peso aproximado em tokens: núcleo sempre carregado (`nucleo/CLAUDE.md`) ~840 tokens (3.363 caracteres ÷ 4);
+repositório completo ~52.994 tokens (211.977 caracteres ÷ 4).
+
+## v2.0 — 2026-11-25
+Entrevista do 1º uso (LEIA-PRIMEIRO 3a): a IA pergunta antes de presumir — rodada genérica (nome, fuso, aprovador,
+estilo; idioma = o da conversa) e rodada conforme o uso (tipo de máquina, pasta do dev, produção, módulos/skills extras).
+Respostas vão para a seção "Regras desta máquina" do CLAUDE.md local (única exceção à regra de não criá-la), para
+`cerebro.py iniciar --fuso --aprovador` (opções novas, fuso validado) e, no chat do claude.ai, para o bloco "Sobre mim"
+das preferências. "refaça a entrevista" a repete. Skills economia/executar: padrão `docs/cerebro/` (ESTADO/HISTORICO/
+PLANO por projeto, fechado → `arquivo/`), item do "Falta" ≤700 caracteres, PLANO executado → `arquivo/`.
+Teste novo: `testes/teste-kit-entrevista.py`.
+
 ## v1.9 — 2026-11-25
 Cérebro no kit: `bin/cerebro*.py` (busca/vizinhos/inventário do grafo da máquina, kanban ITIL, custo de tokens, `ia`).
 Padrões neutros: tudo o que é da máquina vem de `~/.config/cerebro/config.json` (`www`, `proxy_portas`, `prod_extra`,

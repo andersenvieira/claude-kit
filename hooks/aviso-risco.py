@@ -75,7 +75,7 @@ PADROES = [
 
 # Catastróficos: bloqueados. Cobre rm com flags separadas/longas, sudo/bash -c, find -delete etc.
 BLOQUEAR = [
-    (r"\brm\b(?=[^;&|]*(\s-\w*r|--recursive))(?=[^;&|]*(\s-\w*f|--force))[^;&|]*\s(/|~|\$HOME|/home|/etc|/var|/usr|/opt)(/?\*?)(\s|$)",
+    (r"\brm\b(?=[^;&|]*(\s-\w*r|--recursive))(?=[^;&|]*(\s-\w*f|--force))[^;&|]*\s[\"']?(/|~|\$HOME|/home|/etc|/var|/usr|/opt)(/?\*?)[\"']?(\s|$)",
      "rm recursivo em diretório de sistema/home"),
     (r"\bsudo\b[^;&|]*\b(dd|mkfs\w*|shred|wipefs|fdisk|parted)\b", "sudo com comando destrutivo de disco"),
     (r"(^|[;&|]\s*)(sudo\s+)?(mkfs\w*|wipefs|shred)\s", "formatação/apagamento de disco"),
@@ -87,8 +87,8 @@ BLOQUEAR = [
 ]
 # Posição de comando: início da linha, depois de ; & | ( e opcionalmente sudo. Evita bloquear a palavra
 # solta em grep/echo/commit.
-_P = r"(?:^|[;&|(]\s*)(?:sudo\s+(?:-\S+\s+)*)?"
-_RM = r"\brm\b(?=[^;&|]*(?:\s-\w*r|--recursive))(?=[^;&|]*(?:\s-\w*f|--force))[^;&|]*\s"
+_P = r"(?:^|[;&|(\n{]\s*|\bthen\s+|\bdo\s+)(?:sudo\b[^;&|\n]*?\s)?(?:\S*/)?"
+_RM = r"\brm\b(?=[^;&|]*(?:\s-\w*r|--recursive))(?=[^;&|]*(?:\s-\w*f|--force))[^;&|]*\s[\"']?"
 BLOQUEAR_EXTRA = [
     # apagar dados
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdrop\s+(?:database|schema)\b", "DROP DATABASE/SCHEMA"),
@@ -97,7 +97,7 @@ BLOQUEAR_EXTRA = [
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdelete\s+from\s+[\w.`\"]+\s*(?:;|\"|'|$)", "DELETE sem WHERE"),
     (r"\bredis-cli\b[^;&|]*\bflush(?:all|db)\b", "redis flush"),
     (r"\bcrontab\b[^;&|]*\s-r\b", "crontab -r apaga todas as rotinas"),
-    (_RM + r"(?:/var/lib/mysql|/var/www|/root|~/\.ssh|\$HOME/\.ssh|/home/\w+|\.git)/?\*?(?:\s|$)", "rm recursivo em dados/home/.git"),
+    (_RM + r"(?:/var/lib/mysql|/var/www|/root|~/\.ssh|\$HOME/\.ssh|/home/\w+|\.git)/?\*?[\"']?(?:\s|$)", "rm recursivo em dados/home/.git"),
     (_P + r"truncate\s+-s\s*0\s+\S*(?:/var/lib/|\.sqlite|\.db\b)", "truncate em arquivo de banco"),
     # perder o acesso à máquina
     (_P + r"ufw\s+(?:--force\s+)?(?:disable|reset)\b", "ufw disable/reset"),
@@ -124,11 +124,18 @@ BLOQUEAR_EXTRA = [
     (r"\bgit\s+push\b(?=[^;&|]*(?:--force\b(?!-with-lease)|\s-f\b))[^;&|]*\b(?:main|master)\b", "git push --force na main/master"),
     (_P + r"git\s+clean\b[^;&|]*\s-\w*[xX]", "git clean -x/-X apaga também os ignorados (.env, uploads)"),
     # segredo pelo Bash (o deny Read não cobre cat)
-    (r"\b(?:cat|less|more|head|tail|cp|scp|base64|xxd|strings)\b[^;&|]*(?:\.ssh/id_\w+\b(?!\.pub)|_rsa\b(?!\.pub)|\.credentials\.json|\.claude/\.api-key)", "ler chave/credencial pelo Bash"),
+    (r"\b(?:cat|less|more|head|tail|cp|scp|base64|xxd|strings|grep|egrep|awk|sed|cut|tr|od|hexdump|nl|tac|paste|rev|sort|uniq|diff|tee)\b[^;&|]*(?:\.ssh/id_\w+\b(?!\.pub)|_rsa\b(?!\.pub)|\.credentials\.json|\.claude/\.api-key)", "ler chave/credencial pelo Bash"),
+]
+BLOQUEAR_EXTRA += [
+    # derrubar a sessão remota (tmux "remote" e claude remote-control) — kit roteamento F1
+    (_P + r"tmux\s+(?:-\S+\s+)*kill-(?:server|session)\b", "tmux kill derruba a sessão remota (celular)"),
+    (_P + r"(?:pkill|killall)\s+(?:-\S+\s+)*(?:claude|tmux|node)\b", "pkill/killall em claude/tmux derruba a sessão"),
+    (_P + r"kill\s+(?:-\S+\s+)*\$\(\s*(?:pgrep|pidof)\s+(?:-\S+\s+)*(?:claude|tmux)", "kill em claude/tmux derruba a sessão"),
+    (_P + r"systemctl\s+(?:--user\s+)?(?:stop|kill|restart)\s+[^;&|]*\b(?:claude|remote-control|tmux)", "parar o serviço da sessão remota"),
 ]
 BLOQUEAR += BLOQUEAR_EXTRA
 
-BLOQUEAR = [(re.compile(p, re.IGNORECASE), m) for p, m in BLOQUEAR]
+BLOQUEAR = [(re.compile(p, re.IGNORECASE | re.MULTILINE), m) for p, m in BLOQUEAR]
 
 PADROES = [(re.compile(p, re.IGNORECASE), m) for p, m in PADROES]
 

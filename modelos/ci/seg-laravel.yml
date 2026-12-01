@@ -1,0 +1,71 @@
+# Modelo de CI de segurança para apps Laravel (copiar para .github/workflows/seg.yml).
+# Nenhum segredo é usado. Permissão mínima: só leitura do conteúdo.
+name: seg
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Para o FilaCard: defina a variável do repositório TESTES_CONTINUE_ON_ERROR=true
+  # (Settings > Variables) até as falhas de teste zerarem. Nos demais: deixe vazia.
+  TESTES_CONTINUE_ON_ERROR: ${{ vars.TESTES_CONTINUE_ON_ERROR }}
+
+jobs:
+  # Vulnerabilidades conhecidas nas dependências PHP.
+  composer-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4 # TODO-SHA: fixar por SHA antes de publicar
+      - uses: shivammathur/setup-php@v2 # TODO-SHA: fixar por SHA antes de publicar
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+      - run: composer audit --locked --no-interaction
+
+  # Vulnerabilidades nas dependências JS de produção (só se houver package-lock.json).
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4 # TODO-SHA: fixar por SHA antes de publicar
+      - name: npm audit (se existir package-lock.json)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm audit --omit=dev --audit-level=high
+          else
+            echo "sem package-lock.json: nada a auditar"
+          fi
+
+  # Testes com SQLite em memória; .env vem do .env.example (sem segredo).
+  testes:
+    runs-on: ubuntu-latest
+    # Tolerância opcional (ver comentário em env acima).
+    continue-on-error: ${{ vars.TESTES_CONTINUE_ON_ERROR == 'true' }}
+    env:
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+    steps:
+      - uses: actions/checkout@v4 # TODO-SHA: fixar por SHA antes de publicar
+      - uses: shivammathur/setup-php@v2 # TODO-SHA: fixar por SHA antes de publicar
+        with:
+          php-version: '8.4'
+          extensions: sqlite3, pdo_sqlite, mbstring, intl
+          tools: composer:v2
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - run: php artisan test
+
+  # Varredura de segredos no histórico, com o contêiner oficial (sem gitleaks-action).
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4 # TODO-SHA: fixar por SHA antes de publicar
+        with:
+          fetch-depth: 0
+      - name: gitleaks detect
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:latest \
+            detect --source . --no-banner --redact

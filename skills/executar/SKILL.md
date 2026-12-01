@@ -1,6 +1,7 @@
 ---
 name: executar
 description: Executar um docs/PLANO_*.md já aprovado — despacha as tarefas para agentes baratos, faz a revisão única no fim e fecha a etapa.
+effort: medium
 ---
 # Executar plano aprovado
 
@@ -23,6 +24,7 @@ Toda execução de plano abre com a ficha de 5 linhas:
    verificação por script do critério de sucesso. Plano com etiqueta `seg`: a revisão passa pela
    skill `engenharia-segura` antes de fechar. Corrigir eu mesmo o que for pequeno.
 4. **Fechar:** marcar tarefas feitas no PLANO, ESTADO/HISTORICO e a linha do /clear.
+   PLANO todo executado vai para `arquivo/` (projeto: `docs/cerebro/arquivo/`; global: `~/docs/arquivo/planos/`).
    Publicar em produção (script de deploy do projeto, qualquer que seja) só se o usuário pedir.
 
-Sinais de erro: agente em Opus; dois agentes no mesmo arquivo; revisor por tarefa; dizer "pronto" sem suíte.
+Sinais de erro: agente de execução em Opus (Opus só arquiteto/revisor-seg); dois agentes no mesmo arquivo; revisor por tarefa; dizer "pronto" sem suíte.

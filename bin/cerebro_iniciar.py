@@ -13,6 +13,10 @@ import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
+try:
+    from zoneinfo import ZoneInfo  # Python 3.9+
+except ImportError:  # 3.7/3.8: sem validação do fuso
+    ZoneInfo = None
 
 from cerebro_config import caminho_config, config
 
@@ -56,6 +60,13 @@ def detectar(home=None, nginx_fontes=None):
 
 
 def cmd_iniciar(a):
+    fuso = getattr(a, "fuso", None)
+    if fuso and ZoneInfo:
+        try:
+            ZoneInfo(fuso)
+        except Exception:
+            print(f"Fuso inválido: {fuso!r} (use um nome IANA, ex.: America/Sao_Paulo). Nada gravado.")
+            return 2
     alvo = caminho_config()
     atual = config()
     detectado, projetos = detectar()
@@ -64,6 +75,11 @@ def cmd_iniciar(a):
     if not novo.get("www"):
         novo["www"] = detectado["www"]
     novo["proxy_portas"] = {**detectado["proxy_portas"], **(atual.get("proxy_portas") or {})}
+
+    if fuso:
+        novo["fuso"] = fuso
+    if getattr(a, "aprovador", None):
+        novo["aprovador"] = a.aprovador
 
     print(f"Config: {alvo}{' (já existe: será guardado .bak)' if alvo.exists() else ''}")
     print(json.dumps(novo, indent=2, ensure_ascii=False))

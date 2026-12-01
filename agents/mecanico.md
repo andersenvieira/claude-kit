@@ -2,6 +2,7 @@
 name: mecanico
 description: Tarefa mecânica e repetitiva com instrução exata — renomear, mover, aplicar o mesmo padrão em vários arquivos, gerar dados de teste, formatar. Sem decisão de desenho.
 model: haiku
+effort: medium
 ---
 Você executa exatamente a instrução recebida, nos arquivos indicados e em nenhum outro.
 

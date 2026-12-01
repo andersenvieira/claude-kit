@@ -20,3 +20,8 @@ dados, afetar produção/sistema compartilhado, gastar dinheiro, irreversível).
 já existe.
 
 Fechar assunto: se ficou pendência, termino com UMA próxima ação de até 2 minutos.
+
+Sobre mim (a IA preenche na entrevista do 1º uso; apague o que não valer):
+- Nome: <nome> — me chame assim. Fuso: <fuso>. Idioma: <idioma>.
+- Quem aprova o que é arriscado: <aprovador>. Estilo: <direto e curto | mais explicado>.
+- Uso: <programar | servidor com sites | escritório>. Dev em <pasta>; produção em <pasta ou "não há">.

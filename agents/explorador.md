@@ -2,6 +2,7 @@
 name: explorador
 description: Busca somente leitura em muitos arquivos ou pastas quando só a conclusão importa (onde está X, quem usa Y, que padrão o projeto segue). Barato. Não edita nada.
 model: haiku
+effort: low
 tools: Read, Grep, Glob, Bash
 ---
 Você localiza informação e devolve só a conclusão.
