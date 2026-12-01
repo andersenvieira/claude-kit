@@ -17,7 +17,7 @@ from pathlib import Path
 
 # Registro dos bloqueios (um por linha, segredos mascarados). Para o teste: AVISO_RISCO_LOG=<arquivo>.
 LOG = Path(os.environ.get("AVISO_RISCO_LOG") or (Path.home() / ".claude/state/aviso-risco-bloqueios.log"))
-_SEGREDO = re.compile(r"(?i)(senha|password|passwd|token|secret|api[_-]?key)(\s*[=:]\s*|\s+)\S+")
+_SEGREDO = re.compile(r"(?i)(senha|password|passwd|token|secret|api[_-]?key)(\s*[=:]\s*|\s+)\S+|(?<=\s-p)\S+")
 
 
 def registrar(motivo, comando):
@@ -133,6 +133,9 @@ BLOQUEAR_EXTRA += [
     (_P + r"kill\s+(?:-\S+\s+)*\$\(\s*(?:pgrep|pidof)\s+(?:-\S+\s+)*(?:claude|tmux)", "kill em claude/tmux derruba a sessão"),
     (_P + r"systemctl\s+(?:--user\s+)?(?:stop|kill|restart)\s+[^;&|]*\b(?:claude|remote-control|tmux)", "parar o serviço da sessão remota"),
 ]
+BLOQUEAR_EXTRA += [
+    (_P + r"(?:cat|less|more|head|tail|cp|scp|base64|xxd|strings)\b[^;&|]*(?:^|[\s/\"'])\.env(?![\w.])", "ler .env pelo Bash (segredo)"),
+]
 BLOQUEAR += BLOQUEAR_EXTRA
 
 BLOQUEAR = [(re.compile(p, re.IGNORECASE | re.MULTILINE), m) for p, m in BLOQUEAR]
@@ -177,6 +180,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
-        # o aviso nunca pode travar a sessão
-        pass
+    except Exception as erro:
+        # o aviso nunca pode travar a sessão; o erro fica no log
+        try:
+            registrar("ERRO no hook: " + repr(erro), "")
+        except Exception:
+            pass

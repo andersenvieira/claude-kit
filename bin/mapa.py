@@ -13,7 +13,7 @@
 Cabeçalho (primeiras linhas do ESTADO):
 ---
 assunto: nome curto
-projeto: FILACARD-V2
+projeto: EXEMPLO
 palavras: cartão, uid, passarelli
 status: aberto | pausado | fechado | arquivado
 relaciona: ESTADO_X, ESTADO_Y

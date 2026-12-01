@@ -52,13 +52,24 @@ caso passa 'grep -rn shred docs'
 caso passa 'man shred'
 caso passa 'cat docs/x.md | grep wipefs'
 
+# --- v2.1: comando em linha nova/caminho absoluto, aspas, chave e .env
+caso bloqueia $'echo ok\nreboot'
+caso bloqueia '/sbin/reboot'
+caso bloqueia 'sudo -u root reboot'
+caso bloqueia '/usr/bin/tmux kill-server'
+caso bloqueia 'rm -rf "/"'
+caso bloqueia 'awk 1 ~/.ssh/id_ed25519'
+caso bloqueia 'cat /var/www/app/.env'
+caso passa 'cat .env.example'
+caso passa 'git commit -m "bloqueia `pkill claude` no texto"'
+
 # --- Palavra solta: pode avisar, nunca bloquear
 caso avisa 'echo "migrate:fresh"'
 caso avisa 'git commit -m "mkfs"'
 
 # --- BLOQUEIA (v1.6b): mais catastróficos
-caso bloqueia 'mysql -e "DROP DATABASE filacard_db"'
-caso bloqueia 'mysqladmin drop filacard_db'
+caso bloqueia 'mysql -e "DROP DATABASE app_db"'
+caso bloqueia 'mysqladmin drop app_db'
 caso bloqueia 'mysql -e "TRUNCATE TABLE usuarios" db'
 caso bloqueia 'mysql -e "DELETE FROM usuarios;" db'
 caso bloqueia 'redis-cli FLUSHALL'

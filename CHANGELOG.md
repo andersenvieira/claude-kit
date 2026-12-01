@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v2.1.1 — 2026-11-30
+aviso-risco: bloqueia leitura do arquivo de segredos .env por leitores de arquivo (cat, less, head, tail, cp, scp,
+base64, xxd, strings); máscara da senha de `mysql -p` no log; erro do hook agora vai para o log (o comando continua
+liberado). Exemplos de teste sem nome de produto. Testes: 102/102 (aviso-risco).
+
 ## v2.1 — 2026-11-30
 Roteamento por camada, sem o usuário digitar `/model` nem `/effort`: `effort:` no frontmatter das skills (brainstorm,
 debug, engenharia-segura, pentest-professor = high; executar = medium; economia = low) e dos agentes (explorador low,
