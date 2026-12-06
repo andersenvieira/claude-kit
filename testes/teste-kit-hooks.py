@@ -80,6 +80,33 @@ with tempfile.TemporaryDirectory() as h:
     cod, out, err = roda(H / "fiscal-economia.py", ent_direto, home)
     caso("fiscal roteador cala em comando direto", cod == 0 and "Prancheta" not in out, out + err)
 
+    # /clear ponto único (100k): 1ª mensagem pede o /clear; a seguinte é travada e guardada;
+    # só a sessão aberta por /clear recebe o pedido, uma vez.
+    tp_big = home / "t_big.jsonl"
+    tp_big.write_text(json.dumps({"type": "assistant", "message": {"model": "claude-opus-5-5",
+        "usage": {"input_tokens": 1000, "cache_read_input_tokens": 120000}}}) + "\n", encoding="utf-8")
+    base = {"hook_event_name": "UserPromptSubmit", "session_id": "t_big", "transcript_path": str(tp_big), "cwd": str(home)}
+    cod, out, err = roda(H / "fiscal-economia.py", {**base, "prompt": "faz x"}, home)
+    caso("fiscal 100k pede /clear no fim, sem travar", cod == 0 and "HORA DO /clear" in out and '"block"' not in out
+         and "👉 Digite" in out, out + err)
+    cod, out, err = roda(H / "fiscal-economia.py", {**base, "prompt": "outra coisa ção"}, home)
+    caso("fiscal trava a mensagem seguinte e guarda", cod == 0 and '"decision": "block"' in out
+         and list((home / ".claude/fiscal-estado").glob("pendente-*.json")), out + err)
+    cod, out, err = roda(H / "fiscal-economia.py", {**base, "prompt": "++ passa"}, home)
+    caso("fiscal: prefixo ++ fura a trava", cod == 0 and '"block"' not in out, out + err)
+    cod, out, err = roda(H / "fiscal-economia.py", {"hook_event_name": "SessionStart", "cwd": str(home),
+                                                     "session_id": "t_par", "source": "startup"}, home)
+    caso("fiscal: sessão paralela não recebe o pedido", cod == 0 and "Pedido guardado" not in out, out + err)
+    cod, out, err = roda(H / "fiscal-economia.py", {"hook_event_name": "SessionStart", "cwd": str(home),
+                                                     "session_id": "t_nova", "source": "clear"}, home)
+    caso("fiscal: sessão do /clear avisa pedido guardado", cod == 0 and "Pedido guardado" in out, out + err)
+    ent_ok = {"hook_event_name": "UserPromptSubmit", "session_id": "t_nova", "prompt": "ok", "cwd": str(home)}
+    cod, out, err = roda(H / "fiscal-economia.py", ent_ok, home)
+    caso("fiscal entrega o pedido guardado na sessão nova", cod == 0 and "<pedido_guardado>" in out
+         and "outra coisa ção" in out, out + err)
+    cod, out, err = roda(H / "fiscal-economia.py", ent_ok, home)
+    caso("fiscal entrega só uma vez", cod == 0 and "<pedido_guardado>" not in out, out + err)
+
     cod, out, err = roda(KIT / "bin/mapa.py", {}, home, ["busca", "ção"])
     caso("mapa.py busca com acento", cod == 0 and "assunto" in out, out + err)
 

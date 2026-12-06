@@ -31,9 +31,13 @@ for _f in (sys.stdin, sys.stdout):
         pass
 
 # ------------------------------------------------------------------ limites
-AVISO = {"ctx_k": 60, "imagens": 25}    # mil tokens de contexto: hora de fechar o assunto
-ALERTA = {"ctx_k": 100, "imagens": 60}   # já está caro; não emendar nada
-REPETIR_ALERTA_A_CADA_K = 20             # mil tokens de crescimento entre um alerta e outro
+CLEAR = {"ctx_k": 100, "imagens": 60}    # ponto único: fecha o pedido, caixa do /clear no fim; o próximo é travado
+LINHA_CLEAR = ("Linha do /clear (mesmo formato SEMPRE, em todo modelo): no FIM da resposta, como última coisa, "
+               "a linha \"👉 Digite `/clear` e cole (mudou algo? cole e, na mesma mensagem, diga o que mudou):\" "
+               "e, na linha seguinte, um bloco de código (três crases) contendo SÓ \"continuar <projeto> <assunto exato>\" "
+               "— nunca o continuar solto no texto. Sem pendência: \"👉 Digite `/clear` e mande o próximo pedido\", sem bloco.")
+FURA_TRAVA = "++"                        # prefixo que deixa passar mesmo acima da trava
+PENDENTE_VALE_S = 30 * 60                # pedido guardado vale 30 min para a sessão nova
 
 ESTADO_DIR = Path.home() / ".claude/fiscal-estado"
 USO_CACHE_S = 120                        # uso (5h/semana): 2 min de cache reduz as leituras do token OAuth
@@ -81,6 +85,70 @@ def responder(evento, contexto=None, mensagem=None):
     print(json.dumps(saida, ensure_ascii=False))
 
 
+def _pendente_path(cwd):
+    return ESTADO_DIR / ("pendente-" + re.sub(r"[^A-Za-z0-9]+", "_", str(cwd)).strip("_") + ".json")
+
+
+def ler_pendente(cwd, sessao):
+    """Pedido guardado pela trava, de OUTRA sessão nesta pasta, com até 30 min. Velho é apagado."""
+    p = _pendente_path(cwd)
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if datetime.now().timestamp() - d.get("ts", 0) > PENDENTE_VALE_S:
+        p.unlink(missing_ok=True)
+        return None
+    if d.get("sessao") == sessao:
+        return None
+    return d
+
+
+def reivindicar_pendente(cwd, sessao):
+    """Só a sessão aberta por /clear (SessionStart source=clear) fica dona do pedido guardado.
+    Sessão paralela na mesma pasta (startup/resume) nunca o recebe."""
+    d = ler_pendente(cwd, sessao)
+    if not d or d.get("para") not in (None, sessao):
+        return None
+    d["para"] = sessao
+    _pendente_path(cwd).write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    return d
+
+
+def entregar_pendente(cwd, sessao):
+    d = ler_pendente(cwd, sessao)
+    if not d or d.get("para") != sessao:
+        return ""
+    _pendente_path(cwd).unlink(missing_ok=True)
+    return (f"[pedido guardado pela trava às {d.get('hora', '?')}, assunto: "
+            f"{d.get('assunto') or 'ver ESTADO mais recente'}]\n<pedido_guardado>\n{d.get('texto', '')}\n"
+            "</pedido_guardado>\nLeia o ESTADO desse assunto e siga o pedido guardado. A mensagem atual do "
+            "usuário MANDA sobre ele: se disser o que mudou (ou outra coisa), vale a mensagem atual. "
+            "Na 1ª resposta, diga em 1 linha o que vai fazer antes de editar qualquer coisa.")
+
+
+def travar(dados, m, ja_avisado):
+    """Depois do pedido de /clear (ponto único): guarda o pedido e bloqueia. Devolve True se bloqueou."""
+    prompt = str(dados.get("prompt") or "")
+    if not ja_avisado or not passou(m, CLEAR) or prompt.lstrip().startswith((FURA_TRAVA, "/")):
+        return False
+    cwd = dados.get("cwd") or os.getcwd()
+    sessao = dados.get("session_id") or "sem-sessao"
+    try:
+        assunto = (ESTADO_DIR / "titulos" / sessao).read_text(encoding="utf-8").strip()
+    except Exception:
+        assunto = ""
+    ESTADO_DIR.mkdir(parents=True, exist_ok=True)
+    agora = datetime.now()
+    _pendente_path(cwd).write_text(json.dumps({
+        "texto": prompt, "assunto": assunto, "hora": agora.strftime("%H:%M"),
+        "ts": agora.timestamp(), "sessao": sessao, "cwd": str(cwd)}, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps({"decision": "block", "reason": (
+        f"Pedido guardado ({m['ctx_k']:.0f}k). Digite /clear e mande ok. "
+        f"(Passar mesmo assim: comece com {FURA_TRAVA})")}, ensure_ascii=False))
+    return True
+
+
 def pasta_generica(cwd):
     # Raiz ou pasta dos usuários: /, /home, ~ (Linux/macOS) e C:\, C:\Users (Windows).
     p = Path(cwd)
@@ -123,6 +191,14 @@ def data_de_conversa(p):
 def inicio_de_sessao(dados):
     partes = []
     cwd = dados.get("cwd") or os.getcwd()
+    d = reivindicar_pendente(cwd, dados.get("session_id")) if dados.get("source") == "clear" else None
+    if d:
+        # Pedido guardado pela trava: só ele, sem lista de retomada nem menu.
+        assunto = d.get("assunto") or "assunto anterior"
+        linha = f"Pedido guardado ({assunto}, {d.get('hora', '?')}): mande ok."
+        responder("SessionStart", linha + " Ao receber a próxima mensagem, siga o pedido guardado "
+                  "(o hook o entrega); não mostre lista de assuntos.", linha)
+        return
     generico = pasta_generica(cwd)
     todos = arquivos_de_retomada(cwd)
     retomada = todos[:5]
@@ -304,6 +380,8 @@ def a_cada_mensagem(dados):
     sessao = dados.get("session_id") or "sem-sessao"
     prompt = str(dados.get("prompt") or "")
 
+    entrega = entregar_pendente(dados.get("cwd") or os.getcwd(), sessao)
+
     # Roteador de modelo (Fase 4: nível 3 / pedido vago pede Opus e ficha de 5 linhas)
     precisa_opus, motivo = pede_opus(prompt)
     modelo_sessao = ""
@@ -339,8 +417,9 @@ def a_cada_mensagem(dados):
                             "antes de qualquer código ou execução.")
 
     if not transcript or not os.path.exists(transcript):
-        if roteador_ctx:
-            responder("UserPromptSubmit", roteador_ctx, roteador_msg)
+        ctx = "\n\n".join(x for x in (entrega, roteador_ctx) if x)
+        if ctx:
+            responder("UserPromptSubmit", ctx, roteador_msg)
         return
 
     ESTADO_DIR.mkdir(parents=True, exist_ok=True)
@@ -350,16 +429,13 @@ def a_cada_mensagem(dados):
     except Exception:
         visto = {}
 
-    resumo = f"{m['ctx_k']:.0f}k tokens de contexto, {m['imagens']} imagens"
-    alerta, aviso = passou(m, ALERTA), passou(m, AVISO)
+    if travar(dados, m, visto.get("clear")):
+        return
 
+    resumo = f"{m['ctx_k']:.0f}k tokens de contexto, {m['imagens']} imagens"
     nivel = None
-    if alerta:
-        ultimo = visto.get("alerta_em")
-        if ultimo is None or m["ctx_k"] - ultimo >= REPETIR_ALERTA_A_CADA_K:
-            nivel, visto["alerta_em"] = "alerta", m["ctx_k"]
-    elif aviso:
-        nivel, visto["aviso"] = "aviso", True
+    if passou(m, CLEAR) and not visto.get("clear"):
+        nivel, visto["clear"] = "clear", True
 
     def delta(chave, valor):
         ini = visto.setdefault(chave + "_ini", valor)
@@ -368,14 +444,10 @@ def a_cada_mensagem(dados):
         return f" (+{valor - ult:.0f})" if valor > ult else ""
 
     uso = uso_da_conta()
-    acao = "" if not aviso else " 🔴/clear"
-    medidor = f"💬{100 * m['ctx_k'] / ALERTA['ctx_k']:.0f}% · {familia(m['atual']) or '?'}"
+    medidor = f"💬{m['ctx_k']:.0f}k · {familia(m['atual']) or '?'}"
     if uso:
         medidor += f" · 5h {uso['h5']:.0f}%{delta('h5', uso['h5'])} · sem {uso['sem']:.0f}%{delta('sem', uso['sem'])}"
-    medidor += acao
-    regra = ("Comece a resposta com esta linha, em texto pequeno (entre crases), sem comentar: "
-             f"`{medidor}`") if aviso else ""
-    contexto, mensagem = regra, None
+    contexto, mensagem = "", None
     queda = ""
     if caiu_de_modelo(m) and visto.get("queda") != m["atual"]:
         visto["queda"] = m["atual"]
@@ -386,29 +458,21 @@ def a_cada_mensagem(dados):
         mensagem = f"Modelo trocou: {m['esperado']} → {m['atual']}"
     marca.write_text(json.dumps(visto))
 
-    if nivel == "aviso":
-        contexto = regra + "\n" + (
-            f"[fiscal-economia] AVISO: {resumo}. Conversa ficando cara. "
-            "Ao terminar o pedido atual (sem emendar outro assunto): grave o estado no "
-            "docs/ESTADO_*.md do projeto (feito, falta, decisões, número da suíte). Não faça pergunta "
-            "nesta resposta (pergunta em aberto vai para o ESTADO, para a próxima sessão). Termine com UMA linha: "
-            "\"Quer acrescentar algo ao ESTADO? Fale agora. Quando terminar: /clear e depois: continuar <assunto>\" "
-            "(se nada ficou pendente: \"Quer acrescentar algo? Fale agora; senão /clear e mande o próximo pedido\")."
+    if nivel == "clear":
+        contexto = (
+            f"[fiscal-economia] HORA DO /clear: {resumo}. Esta é a última resposta da sessão (a próxima "
+            "mensagem do usuário fica travada e guardada pelo hook). Faça o mínimo para fechar o pedido atual, "
+            "grave o estado no docs/ESTADO_*.md (feito, falta, decisões, número da suíte; pergunta em aberto vai "
+            "para lá — não pergunte nada). Não fale de /clear no meio do texto. " + LINHA_CLEAR +
+            f" Logo acima da linha 👉, em texto pequeno (entre crases), sem comentar: `{medidor}`"
         )
-        mensagem = f"Fiscal de economia: {resumo}. Ao fechar este pedido vale um /clear."
-    elif nivel == "alerta":
-        contexto = regra + "\n" + (
-            f"[fiscal-economia] ALERTA: {resumo}. Cada resposta agora relê tudo isso. "
-            "Faça o mínimo para fechar o pedido atual, grave o estado no docs/ESTADO_*.md e "
-            "termine pedindo /clear com a linha de retomada (\"continuar\" só se houver pendência). Não comece nada novo nesta sessão "
-            "e não faça pergunta (vai para o ESTADO); se o usuário só quiser acrescentar algo, grave no ESTADO e repita a linha do /clear. "
-            "Evite ler imagens: prefira checagem por script."
-        )
-        mensagem = f"Fiscal de economia: {resumo}. Está caro — feche o assunto e dê /clear."
 
     if queda:
         contexto = queda + ("\n" + contexto if contexto else "")
         mensagem = mensagem if nivel else f"Modelo trocou: {m['esperado']} → {m['atual']}"
+
+    if entrega:
+        contexto = (entrega + ("\n\n" + contexto if contexto else "")).strip()
 
     if roteador_ctx:
         contexto = (roteador_ctx + ("\n\n" + contexto if contexto else "")).strip()

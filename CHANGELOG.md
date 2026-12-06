@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## v2.2 — 2026-12-06
+/clear em ponto único (100k de contexto ou 60 imagens): sai o aviso de 60k e o alerta repetido a cada 20k. No ponto,
+o fiscal pede uma última resposta que fecha o pedido, grava o ESTADO e termina com a linha "👉 Digite `/clear` e cole"
++ bloco só com `continuar <projeto> <assunto>` (mesmo texto no CLAUDE.md, skill e comando economia). A mensagem
+seguinte fica travada e guardada (prefixo `++` ou `/` passa); só a sessão aberta pelo `/clear` recebe o pedido, uma
+vez, em até 30 min — sessão paralela na mesma pasta não. Peso: núcleo ~930 tokens, repositório ~55,7 mil.
+Testes: hooks 29/29 (+7), cérebro 8/8, entrevista 16/16, aviso-risco 102/102.
+
 ## v2.1.1 — 2026-11-30
 aviso-risco: bloqueia leitura do arquivo de segredos .env por leitores de arquivo (cat, less, head, tail, cp, scp,
 base64, xxd, strings); máscara da senha de `mysql -p` no log; erro do hook agora vai para o log (o comando continua

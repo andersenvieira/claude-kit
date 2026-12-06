@@ -15,7 +15,7 @@ Antes de emitir a linha final de `/clear`:
    **Campos do Kanban (ITIL-lite):** no cabeçalho, `tipo:` (incidente · problema · mudanca · requisicao), `dono:` (quem faz, padrão claude), `aprova:` (quem dá o ok; padrão: o dono da máquina) e `aguarda:` (dono · terceiro · vazio quando ninguém trava). É o campo `aguarda:` que põe o cartão na coluna Aguardando.
 4. **HISTORICO:** log da etapa acrescentado ao final de `docs/HISTORICO_*.md`.
 5. **Memória:** só lição de conduta; índice `MEMORY.md` ≤4k (`wc -c`), uma linha por memória, agrupado por tema; revogada → `memory/arquivo/` + linha em `arquivo/LEIA.md`; sem órfã (toda memória com linha no índice).
-6. **Linha final:** pendência → "Digite `/clear` e cole:" + bloco de código (três crases) só com `continuar <assunto>` (botão de copiar no app); fechado → "Etapa fechada. Digite `/clear` e mande o próximo pedido direto."
+6. **Linha do /clear (no FIM da resposta, última coisa; /clear não aparece em outro ponto):** pendência → "👉 Digite `/clear` e cole (mudou algo? cole e, na mesma mensagem, diga o que mudou):" e, na linha seguinte, bloco de código (três crases) só com `continuar <projeto> <assunto exato>` — nunca solto no texto; fechado → "👉 Digite `/clear` e mande o próximo pedido", sem bloco.
 
 
 

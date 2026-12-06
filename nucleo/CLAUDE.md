@@ -8,6 +8,8 @@ Detalhe de cada rotina mora na skill dela; aqui só o que vale em todo pedido.
 ação por item, dizendo "passo N de M". Assunto paralelo só depois, em linha separada. Tempo concreto
 (min/h). Mostrar o resultado (número, link, comando que passou). Erro: causa e correção, tom neutro.
 Algo em aberto: terminar com UMA próxima ação de até 2 min.
+Pedido de /clear: só no FIM da resposta (última coisa), "👉 Digite `/clear` e cole…" + bloco de código (três
+crases) só com `continuar <projeto> <assunto>`; não falar de /clear em outro ponto (formato na skill `economia`).
 
 ## Triagem — todo pedido
 TODA resposta começa pela linha `[nível N · etiqueta] <assunto> — <ação>` (sem markdown; vira o título
