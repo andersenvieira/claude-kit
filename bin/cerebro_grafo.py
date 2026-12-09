@@ -20,6 +20,11 @@ GRAFO_JSON = DIR / "grafo.json"
 GRAFO_VAR = Path(_CFG["var_dir"]).expanduser() / "cerebro/grafo.json"
 KANBAN_JSON = DIR / "kanban.json"
 KANBAN_VAR = Path(_CFG["var_dir"]).expanduser() / "cerebro/kanban.json"
+AUTO_TOPK = 3      # relaciona_auto: até N vizinhos por ESTADO
+AUTO_MIN = 0.10    # relaciona_auto: cosseno mínimo (TF-IDF)
+_STOP = set("""a o e de da do das dos em no na nos nas um uma para por com sem que se ao aos as os ou mas foi ser sao
+nao sim ja so mais menos como esta este isso esse sua seu ele ela vai tem ter fica ficou feito falta antes depois sobre
+ate entre quando onde cada todo toda todos tudo pelo pela muito""".split())
 IGNORAR_PASTAS = {"backups", "docs", "logs", "html", "__pycache__", "node_modules", ".git", "arquivo"}
 
 
@@ -152,6 +157,47 @@ def _tipo_itil(d):
     return "requisicao"
 
 
+def _tokens(txt):
+    return [w for w in re.findall(r"[a-z0-9_]{3,}", _norm(txt)) if w not in _STOP and not w.isdigit()]
+
+
+def relaciona_auto(docs, topk=AUTO_TOPK, minimo=AUTO_MIN):
+    """docs: {stem: (cabecalho_dict, texto)} → [(a, b, score)] por semelhança TF-IDF (local, sem rede).
+    Cabeçalho (assunto/titulo/palavras) pesa 3×; termo presente em >50% dos ESTADOs é ignorado."""
+    import math
+    from collections import Counter
+    cont = {}
+    for st, (d, txt) in docs.items():
+        c = Counter(_tokens(txt))
+        for w in _tokens(" ".join(d.get(k, "") or "" for k in ("assunto", "titulo", "palavras"))):
+            c[w] += 3
+        cont[st] = c
+    n = len(cont)
+    if n < 2:
+        return []
+    df = Counter(w for c in cont.values() for w in c)
+    vec = {}
+    for st, c in cont.items():
+        v = {w: (1 + math.log(k)) * math.log(n / df[w]) for w, k in c.items() if df[w] <= n * 0.5}
+        norma = math.sqrt(sum(x * x for x in v.values())) or 1.0
+        vec[st] = {w: x / norma for w, x in v.items()}
+    sts = sorted(vec)
+    pares = {}
+    for a in sts:
+        va = vec[a]
+        viz = []
+        for b in sts:
+            if b != a:
+                vb = vec[b]
+                menor, maior = (va, vb) if len(va) < len(vb) else (vb, va)
+                sc = sum(x * maior.get(w, 0.0) for w, x in menor.items())
+                if sc >= minimo:
+                    viz.append((sc, b))
+        for sc, b in sorted(viz, reverse=True)[:topk]:
+            pares[tuple(sorted((a, b)))] = round(sc, 3)
+    return [(a, b, sc) for (a, b), sc in sorted(pares.items(), key=lambda x: -x[1])]
+
+
 def ler_env_banco(caminho_env):
     """Do .env lê SOMENTE DB_CONNECTION e DB_DATABASE (nunca senha/chave)."""
     conn, db = "", ""
@@ -197,10 +243,13 @@ def monta_grafo(home=None, www=None, nginx_dir=None, systemd_dir=None, cron_font
             nos[nid] = d
         return nid
 
-    def add_aresta(de, para, rel):
+    def add_aresta(de, para, rel, score=None):
         if de and para and (de, para, rel) not in arestas_set:
             arestas_set.add((de, para, rel))
-            arestas.append({"de": de, "para": para, "rel": rel})
+            ar = {"de": de, "para": para, "rel": rel}
+            if score is not None:
+                ar["score"] = score
+            arestas.append(ar)
 
     # 1. Projetos prod (subpastas de www, kit_prod e prod_extra do config) e dev (~/dev/*)
     prod_por_chave = {}
@@ -338,7 +387,8 @@ def monta_grafo(home=None, www=None, nginx_dir=None, systemd_dir=None, cron_font
         proj = d.get("projeto", "GERAL")
         eid = add_no(
             f"estado:{stem}", "estado", d.get("assunto") or stem, _rel_home(r["path"]), proj,
-            {"status": d.get("status", ""), "urgencia": d.get("urgencia", ""), "resumo": d.get("resumo", "")}
+            {"status": d.get("status", ""), "urgencia": d.get("urgencia", ""), "resumo": d.get("resumo", ""),
+             "palavras": d.get("palavras", ""), "relaciona": d.get("relaciona", "")}
         )
         ch_p = _norm(proj).replace("-", "").replace("v2", "")
         for k, (dnid, _, _) in dev_por_chave.items():
@@ -349,6 +399,16 @@ def monta_grafo(home=None, www=None, nginx_dir=None, systemd_dir=None, cron_font
                 add_aresta(eid, pnid, "trata_de")
         for rel_est in mod_mapa.lista(d.get("relaciona")):
             add_aresta(eid, f"estado:{rel_est}", "relaciona")
+
+    # 6b. Relação automática entre ESTADOs (TF-IDF local; o `relaciona:` manual prevalece)
+    docs_auto = {}
+    for r in regs:
+        docs_auto.setdefault(r["path"].stem, (r.get("d") or {}, r.get("texto") or ""))
+    manuais = {frozenset((a["de"], a["para"])) for a in arestas if a["rel"] == "relaciona"}
+    for a, b, sc in relaciona_auto(docs_auto):
+        ea, eb = f"estado:{a}", f"estado:{b}"
+        if frozenset((ea, eb)) not in manuais:
+            add_aresta(ea, eb, "relaciona_auto", sc)
 
     # 7. Sessões (~/docs/sessoes.json)
     sess_arq = home / "docs/sessoes.json"
@@ -426,7 +486,7 @@ def busca_grafo(grafo, termo, limite=10, canal=None):
     nos_por_id = {n["id"]: n for n in grafo.get("nos", [])}
     achados = []
     for n in grafo.get("nos", []):
-        alvo = _norm(f"{n.get('id','')} {n.get('nome','')} {n.get('caminho','')} {n.get('projeto','')} {n.get('resumo','')}")
+        alvo = _norm(f"{n.get('id','')} {n.get('nome','')} {n.get('caminho','')} {n.get('projeto','')} {n.get('resumo','')} {n.get('palavras','')}")
         if t in alvo:
             achados.append(n)
     # Prioriza projetos (dev/prod), vhosts, servicos e estados ativos
@@ -436,7 +496,7 @@ def busca_grafo(grafo, termo, limite=10, canal=None):
     for n in achados[:limite]:
         linhas.append(_formata_no(n, canal))
         viz = []
-        for ar in grafo.get("arestas", []):
+        for ar in sorted(grafo.get("arestas", []), key=lambda x: x["rel"] == "relaciona_auto"):
             if ar["de"] == n["id"] and ar["para"] in nos_por_id:
                 v = nos_por_id[ar["para"]]
                 viz.append(f"{ar['rel']}→{v['tipo']}:{v['nome']} ({v.get('caminho','')})")
@@ -449,12 +509,79 @@ def busca_grafo(grafo, termo, limite=10, canal=None):
     return linhas, len(achados)
 
 
-def _grafo_velho(max_horas=24):
-    """True se o grafo.json não existe ou tem mais de max_horas (mtime)."""
+def _trecho_com(arq, t):
+    """Primeira linha de arq que contém t (já normalizado), recortada no texto original; None se não há."""
     try:
-        return time.time() - GRAFO_JSON.stat().st_mtime > max_horas * 3600
+        linhas = arq.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return None
+    for ln in linhas:
+        if t in ln.lower() or t in _norm(ln):
+            # recorte no texto original: acha por palavra normalizada, sem depender de posição
+            ini = max(0, ln.lower().find(t) - 40)
+            return ln[ini:ini + 110].strip()
+    return None
+
+
+def citado_em(grafo, termo, excluir_ids=(), limite=8, home=None):
+    """ESTADOs que citam o termo no texto (corpo, cabeçalho, `relaciona:`) e não são achado direto.
+    Depois dos ESTADOs, se ainda couber, olha o HISTORICO_<SUF>.md ao lado de cada ESTADO_<SUF>.md
+    (trecho prefixado por "(histórico) ", nó = o ESTADO dono). Só lê quando alguém busca.
+    Lê só os arquivos dos nós tipo estado; devolve ([(nó, trecho)], total). Termo < 3 letras: vazio.
+    Para de ler depois de limite+1 citações (total = limite+1 quer dizer 'mais de limite')."""
+    t = _norm(termo).strip()
+    if len(t) < 3:
+        return [], 0
+    home = Path(home or Path.home())
+    out = []
+    estados = []
+    for n in grafo.get("nos", []):
+        if n.get("tipo") != "estado":
+            continue
+        cam = n.get("caminho", "")
+        arq = home / cam[2:] if cam.startswith("~/") else Path(cam)
+        estados.append((n, arq))
+        if n["id"] in excluir_ids:
+            continue
+        tr = _trecho_com(arq, t)
+        if tr is not None:
+            out.append((n, tr))
+        if len(out) > limite:
+            break
+    if len(out) <= limite:
+        for n, arq in estados:
+            if not arq.name.startswith("ESTADO_"):
+                continue
+            tr = _trecho_com(arq.with_name("HISTORICO_" + arq.name[len("ESTADO_"):]), t)
+            if tr is not None:
+                out.append((n, "(histórico) " + tr))
+            if len(out) > limite:
+                break
+    return out[:limite], len(out)
+
+
+def _fontes_estado():
+    """Arquivos cuja mudança invalida o grafo: todo ESTADO_*.md (via mapa.py) e sessoes.json."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mapa", Path(__file__).with_name("mapa.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return list(m.achar()) + [Path.home() / "docs/sessoes.json"]
+
+
+def _grafo_velho(max_horas=24):
+    """True se o grafo.json não existe, tem mais de max_horas (mtime) OU algum ESTADO_*.md /
+    sessoes.json é mais novo que ele (gatilho por mudança: o cache se refaz sozinho, ~0,1 s)."""
+    try:
+        gm = GRAFO_JSON.stat().st_mtime
     except OSError:
         return True
+    if time.time() - gm > max_horas * 3600:
+        return True
+    try:
+        return any(f.stat().st_mtime > gm for f in _fontes_estado() if f.exists())
+    except Exception:
+        return False
 
 
 def cmd_busca(a):
@@ -464,12 +591,22 @@ def cmd_busca(a):
     termo = " ".join(a.termo)
     canal = getattr(a, "canal", None)
     linhas, total = busca_grafo(g, termo, limite=10, canal=canal)
-    if not linhas:
+    diretos = {n["id"] for n in g.get("nos", []) if len(_norm(termo)) >= 3
+               if _norm(termo) in _norm(f"{n.get('id','')} {n.get('nome','')} {n.get('caminho','')} {n.get('projeto','')} {n.get('resumo','')} {n.get('palavras','')}")}
+    cit, ncit = citado_em(g, termo, excluir_ids=diretos)
+    if not linhas and not cit:
         print(f"nada achado para '{termo}'")
         return
-    print("\n".join(linhas))
-    if total > 10:
-        print(f"... +{total - 10} resultado(s)")
+    if linhas:
+        print("\n".join(linhas))
+        if total > 10:
+            print(f"... +{total - 10} resultado(s)")
+    if cit:
+        print("citado em:")
+        for n, tr in cit:
+            print(f"• estado · {n['nome']} · {n.get('caminho','')}  «{tr}»")
+        if ncit > len(cit):
+            print(f"... +{ncit - len(cit)} citação(ões)")
 
 
 def cmd_vizinhos(a):
@@ -483,10 +620,11 @@ def cmd_vizinhos(a):
         return
     n = nos_por_id[nid]
     print(f"{n['tipo']} · {n['nome']} · {n.get('caminho','')} [{n.get('projeto','')}]")
-    for ar in g.get("arestas", []):
+    for ar in sorted(g.get("arestas", []), key=lambda x: x["rel"] == "relaciona_auto"):
+        sc = f" {ar['score']:.2f}" if "score" in ar else ""
         if ar["de"] == nid and ar["para"] in nos_por_id:
             v = nos_por_id[ar["para"]]
-            print(f"  --({ar['rel']})--> {v['id']} ({v.get('caminho','')})")
+            print(f"  --({ar['rel']}{sc})--> {v['id']} ({v.get('caminho','')})")
         elif ar["para"] == nid and ar["de"] in nos_por_id:
             v = nos_por_id[ar["de"]]
-            print(f"  <--({ar['rel']})-- {v['id']} ({v.get('caminho','')})")
+            print(f"  <--({ar['rel']}{sc})-- {v['id']} ({v.get('caminho','')})")

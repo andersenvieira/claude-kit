@@ -60,7 +60,17 @@ def uso_da_conta():
             "Authorization": "Bearer " + cred["claudeAiOauth"]["accessToken"],
             "anthropic-beta": "oauth-2025-04-20"})
         d = json.load(urllib.request.urlopen(req, timeout=3))
-        c = {"t": time.time(), "h5": d["five_hour"]["utilization"], "sem": d["seven_day"]["utilization"]}
+        c = {"t": time.time(), "h5": d["five_hour"]["utilization"], "sem": d["seven_day"]["utilization"],
+             # franquia semanal separada por modelo: campos seven_day_<modelo> (antigos) e a lista
+             # "limits" (kind weekly_scoped, scope.model.display_name), quando a conta devolve
+             "por_modelo": {
+                 **{k[10:]: v["utilization"] for k, v in d.items()
+                    if k.startswith("seven_day_") and isinstance(v, dict)
+                    and v.get("utilization") is not None},
+                 **{lim["scope"]["model"]["display_name"].lower(): lim["percent"]
+                    for lim in d.get("limits") or []
+                    if lim.get("kind") == "weekly_scoped" and lim.get("percent") is not None
+                    and ((lim.get("scope") or {}).get("model") or {}).get("display_name")}}}
         ESTADO_DIR.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(c), encoding="utf-8")
         return c
@@ -86,7 +96,10 @@ def responder(evento, contexto=None, mensagem=None):
 
 
 def _pendente_path(cwd):
-    return ESTADO_DIR / ("pendente-" + re.sub(r"[^A-Za-z0-9]+", "_", str(cwd)).strip("_") + ".json")
+    """Pastas genéricas (/, /home, ~) valem a mesma chave: o pedido guardado numa delas
+    precisa ser achado por uma sessão nova aberta em outra."""
+    c = "~" if pasta_generica(cwd) else str(cwd).rstrip("/\\") or "/"
+    return ESTADO_DIR / ("pendente-" + re.sub(r"[^A-Za-z0-9]+", "_", c).strip("_") + ".json")
 
 
 def ler_pendente(cwd, sessao):
@@ -127,10 +140,18 @@ def entregar_pendente(cwd, sessao):
             "Na 1ª resposta, diga em 1 linha o que vai fazer antes de editar qualquer coisa.")
 
 
+def eh_retorno_de_agente(prompt):
+    """Hand-back de subagente/tarefa em segundo plano chega como UserPromptSubmit; não é pedido do usuário."""
+    p = prompt.lstrip()
+    return p.startswith(("<agent-message", "<task-notification")) or "[Subagent hand-back]" in p[:400]
+
+
 def travar(dados, m, ja_avisado):
     """Depois do pedido de /clear (ponto único): guarda o pedido e bloqueia. Devolve True se bloqueou."""
     prompt = str(dados.get("prompt") or "")
     if not ja_avisado or not passou(m, CLEAR) or prompt.lstrip().startswith((FURA_TRAVA, "/")):
+        return False
+    if eh_retorno_de_agente(prompt):  # relatório de agente nunca é barrado: a sessão consolida antes do /clear
         return False
     cwd = dados.get("cwd") or os.getcwd()
     sessao = dados.get("session_id") or "sem-sessao"
@@ -164,7 +185,8 @@ def arquivos_de_retomada(cwd):
     if pasta_generica(cwd):
         bases.append(Path.home())
     for base in bases:
-        for p in base.glob("docs/ESTADO*.md"):
+        # docs/cerebro/ é o lugar novo dos ESTADO de projeto; arquivo/ fica de fora.
+        for p in [*base.glob("docs/ESTADO*.md"), *base.glob("docs/cerebro/ESTADO*.md")]:
             if p not in achados:
                 achados.append(p)
     # Mais recente primeiro: o assunto em andamento não pode ficar fora dos 5.
@@ -346,10 +368,9 @@ def eh_pedido_vago(prompt):
         return False
     padroes_vagos = [
         r'^(ainda\s+)?tem(os)?\s+pend[eê]ncia',
-        r'\b(o\s+que\s+(mais\s+)?(d[aá]|podemos|falta|fazer)|como\s+est[aá]|como\s+t[aá])\b',
-        r'\b(melhor[ae]|arrum[ae]|ajust[ae]|otimiz[ae]|organiz[ae])(\s+(isso|aqui|o\s+sistema|tudo))?\b',
-        r'\b(d[aá]\s+uma\s+olhada|veja\s+a[ií]|d[eê]\s+uma\s+olhada)\b',
-        r'\b(preciso\s+de\s+um|crie?\s+um|fa[çc][ae]\s+um)\b'
+        r'\b(o\s+que\s+(mais\s+)?(d[aá]\s+(pra|para)\s+fazer|podemos|falta|fazer))\b',
+        r'\b(melhor[ae]|arrum[ae]|ajust[ae]|otimiz[ae]|organiz[ae])\s+(isso|aqui|o\s+sistema|tudo)\s*[.!?]?$',
+        r'\b(d[aá]|d[eê])\s+uma\s+olhada\s+(em\s+)?(tudo|geral|no\s+sistema)\b',
     ]
     for padrao in padroes_vagos:
         if re.search(padrao, p):
@@ -447,6 +468,10 @@ def a_cada_mensagem(dados):
     medidor = f"💬{m['ctx_k']:.0f}k · {familia(m['atual']) or '?'}"
     if uso:
         medidor += f" · 5h {uso['h5']:.0f}%{delta('h5', uso['h5'])} · sem {uso['sem']:.0f}%{delta('sem', uso['sem'])}"
+        fam = familia(m['atual'])
+        do_modelo = next((v for k, v in (uso.get("por_modelo") or {}).items() if fam and fam in k), None)
+        if do_modelo is not None:
+            medidor += f" · sem {fam} {do_modelo:.0f}%"
     contexto, mensagem = "", None
     queda = ""
     if caiu_de_modelo(m) and visto.get("queda") != m["atual"]:
@@ -460,7 +485,7 @@ def a_cada_mensagem(dados):
 
     if nivel == "clear":
         contexto = (
-            f"[fiscal-economia] HORA DO /clear: {resumo}. Esta é a última resposta da sessão (a próxima "
+            f"[fiscal-economia] HORA DO /clear: {resumo}. Se houver agente em segundo plano rodando, NÃO feche ainda: espere todos voltarem (o retorno deles não é barrado) e entregue UMA resposta consolidada com o resultado de cada um; só então a linha do /clear. Esta é a última resposta da sessão (a próxima "
             "mensagem do usuário fica travada e guardada pelo hook). Faça o mínimo para fechar o pedido atual, "
             "grave o estado no docs/ESTADO_*.md (feito, falta, decisões, número da suíte; pergunta em aberto vai "
             "para lá — não pergunte nada). Não fale de /clear no meio do texto. " + LINHA_CLEAR +

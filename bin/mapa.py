@@ -91,8 +91,29 @@ def lista(valor):
 def registros():
     out = []
     for p in achar():
-        d, _, n = ler(p)
-        out.append({"path": p, "linhas": n, "d": d})
+        d, texto, n = ler(p)
+        out.append({"path": p, "linhas": n, "d": d, "texto": texto})
+    return out
+
+
+RX_FALTA = re.compile(r"^##\s*(falta|pend[eê]ncias?|pr[oó]xima a[cç][aã]o|pendente)[^\n]*\n(.*?)(?=^## |\Z)",
+                       re.S | re.M | re.I)
+RX_ITEM = re.compile(r"(?m)^([0-9]+[a-z]?|[A-Z])\.\s")
+LIMITE_ITEM = 700
+LIMITE_CHARS = 8200
+
+
+def itens_falta(texto):
+    """[(chave, tamanho_em_caracteres), ...] de cada item do '## Falta' (ou seção equivalente)."""
+    m = RX_FALTA.search(texto)
+    if not m:
+        return []
+    corpo = m.group(2)
+    marcas = list(RX_ITEM.finditer(corpo))
+    out = []
+    for i, mm in enumerate(marcas):
+        fim = marcas[i + 1].start() if i + 1 < len(marcas) else len(corpo)
+        out.append((mm.group(1), fim - mm.start()))
     return out
 
 
@@ -215,13 +236,16 @@ def marcar(nome, status):
 
 
 def abertura(teto=1200):
-    """Bloco curto para o início de sessão: prioridade 1, depois urgência alta, depois os mais recentes."""
+    """Bloco curto para o início de sessão: os mais recentes primeiro (mtime). Prioridade 1 que ficar fora dos 5 sai numa linha "Fixo"."""
+    try:
+        from cerebro_custo import franquia_alta
+        aviso = franquia_alta()
+    except Exception:
+        aviso = None
+    if aviso:
+        print(aviso)
     abs_ = [r for r in registros() if r["d"] and r["d"].get("status") == "aberto"]
-    def chave(r):
-        d = r["d"]
-        return (d.get("prioridade") != "1", d.get("urgencia") != "alta",
-                -r["path"].stat().st_mtime)
-    abs_.sort(key=chave)
+    abs_.sort(key=lambda r: -r["path"].stat().st_mtime)
     por_proj = {}
     for r in abs_:
         pj = r["d"].get("projeto", "?")
@@ -230,14 +254,21 @@ def abertura(teto=1200):
         f"{k} {v}" for k, v in sorted(por_proj.items(), key=lambda kv: -kv[1]))
     rodape = f"\n{contagem} (total {len(abs_)})\n0. assunto novo · ver 10 · ver 15 · ver todos (`mapa.py abertos`)"
     itens = abs_[:5]
-    cab = "Retomada (prioridade 1 e urgência alta primeiro; ESTADO = caminho abaixo):"
+    fora = [r for r in abs_[5:] if r["d"].get("prioridade") == "1"]
+    linha_fixo = ""
+    if fora:
+        linha_fixo = "\nFixo: " + " · ".join(
+            f"{r['d'].get('projeto')}/{r['d'].get('assunto')} (prioridade 1, {str(r['path']).replace(str(HOME), '~')})"
+            for r in fora)
+    cab = "Retomada (mais recente primeiro; ESTADO = caminho abaixo):"
+    rodape = linha_fixo + rodape
     fixo = len(cab) + len(rodape)
     def item(i, r, corte):
         d = r["d"]
-        dt = datetime.fromtimestamp(r["path"].stat().st_mtime).strftime("%d/%m")
+        dt = datetime.fromtimestamp(r["path"].stat().st_mtime).strftime("%d/%m %H:%M")
         res = d.get("resumo", "")
         res = res if len(res) <= corte else res[:corte - 1] + "…"
-        longo = " LONGO" if r["linhas"] > LIMITE else ""
+        longo = " LONGO" if r["linhas"] > LIMITE or len(r["texto"]) > LIMITE_CHARS else ""
         return f"\n{i}. {dt} {d.get('projeto')}/{d.get('assunto')}: {res} ({str(r['path']).replace(str(HOME), '~')}){longo}"
     for corte in (110, 90, 70, 50, 30):
         corpo = "".join(item(i, r, corte) for i, r in enumerate(itens, 1))
@@ -260,6 +291,13 @@ def checar():
                 probs.append(f"campo '{c}' vazio: {p}")
         if r["linhas"] > LIMITE and d.get("status") != "arquivado":
             probs.append(f"{r['linhas']} linhas (>{LIMITE}): {p}")
+        if d.get("status") != "arquivado":
+            n_chars = len(r["texto"])
+            if n_chars > LIMITE_CHARS:
+                probs.append(f"{n_chars} caracteres (>{LIMITE_CHARS}): {p}")
+            for chave, tam in itens_falta(r["texto"]):
+                if tam > LIMITE_ITEM:
+                    probs.append(f"item '{chave}' com {tam} caracteres (>{LIMITE_ITEM}): {p}")
         for x in lista(d.get("relaciona")):
             if x not in nomes:
                 probs.append(f"relaciona inexistente '{x}': {p}")

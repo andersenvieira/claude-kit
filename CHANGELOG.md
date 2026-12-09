@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## v2.3 — 2026-12-08
+Núcleo reescrito com base em evidência e sem regras que se contradizem. Ordem nova: entender o pedido → entregar
+certo e verificado → gastar pouco; economia nunca derruba qualidade. Modelo pela tarefa (forte em plano, segurança,
+texto ao cliente, preço, diagnóstico e revisão; sonnet em código com plano; haiku só busca). Estilo de resposta
+apoiado em estudo (memória de trabalho, recompensa imediata, noção de tempo, intenção de implementação) e marcado
+como "em teste" até o usuário confirmar. Saem: regra de pessoa gramatical, "próxima ação de até 2 min" (sem estudo),
+"passo N de M", "compensa?" em toda tarefa. Entra a seção Fontes (NIST/NVD, OWASP, PTAX/BCB, IPCA/IBGE, com data).
+Bloco de entrega com 4 rótulos.
+Também: `bin/drill.py` e `modelos/LICOES.md` (treino a partir de erros reais), `modulos/vps/hipertrofia.py` (replay de
+alertas de silêncio, só leitura), retomada que injeta só o fim do ESTADO, executar/implementador com prova antes de
+"pronto" e teste falhando primeiro; testes novos de drill, fiscal, grafo, hipertrofia, mapa e regras.
+
 ## v2.2 — 2026-12-06
 /clear em ponto único (100k de contexto ou 60 imagens): sai o aviso de 60k e o alerta repetido a cada 20k. No ponto,
 o fiscal pede uma última resposta que fecha o pedido, grava o ESTADO e termina com a linha "👉 Digite `/clear` e cole"

@@ -37,6 +37,7 @@ quando precisar de um valor real.
 - `sentinela-vps.py` — vigia de ociosidade/disponibilidade da sessão (hook).
 - `ai-heartbeat.sh` — heartbeat usado pelo sentinela nos eventos de hook.
 - `sessoes.py` — inventário de sessões do Claude nesta máquina.
+- `hipertrofia.py` — saúde semanal (disco com previsão, backup, eventos); instalação e config em `LEIA-HIPERTROFIA.md`.
 
 Instalar este módulo só quando o usuário pedir ("aplique o kit com vps") ou quando a detecção acima
 disparar — nunca por padrão. Se já existir versão desses scripts na máquina, usar a que já está lá

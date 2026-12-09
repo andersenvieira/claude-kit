@@ -42,7 +42,7 @@ from cerebro_custo import (
 )
 from cerebro_grafo import (
     GRAFO_JSON, GRAFO_VAR, IGNORAR_PASTAS,
-    ler_env_banco, monta_grafo, busca_grafo, _salva_json,
+    ler_env_banco, monta_grafo, busca_grafo, citado_em, _salva_json,
     cmd_inventario, cmd_busca, cmd_vizinhos,
 )
 from cerebro_kanban import monta_kanban
