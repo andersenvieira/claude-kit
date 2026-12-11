@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## v3.0-beta.2 — 2026-12-11 (branch v3, ajuste depois da instalação na VPS)
+- Hook novo `guarda-producao`: gravar na pasta `prod` do config (Edit/Write ou Bash com rm, cp, mv, rsync, tee, >,
+  sed -i, git que muda arquivo, composer, artisan que muda estado) pergunta ao dono, mesmo em bypassPermissions.
+  Ler e `deploy.sh` passam. Antes, nada impunha a regra "produção não se edita".
+- `kit migrar`, `iniciar`, `frente`, `concluir` e `conferir` não gravam nem cobram na produção. Antes, projeto sem
+  cópia em dev caía na pasta de produção (`p["dev"] or p["prod"]`).
+- `situacao-em-dia` (Stop) só cobra os arquivos de situação mexidos agora. Antes, qualquer pendência antiga do
+  projeto travava o fim de toda resposta (na VPS, 27 pendências só no FILACARD). Calado na pasta de produção.
+- `aviso-risco`: `grep`, `awk`, `sed`, `cut`... em `.env` também bloqueiam; `git -C <pasta> reset --hard` avisa.
+- `settings.md`: regra de caminho absoluto com duas barras e deny de `.env` da produção.
+Testes: produção (32 casos), situação (+6).
+
 ## v3.0-beta — 2026-12-11 (branch v3, em teste)
 Kit refeito para o Claude Code puro: núcleo de 3,4 KB, time de agentes com papéis travados, perguntas com resposta
 recomendada e fluxo com branch, PR e versão.

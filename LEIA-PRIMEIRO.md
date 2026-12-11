@@ -82,6 +82,7 @@ Nunca grave essas respostas no repositório do kit: ele é público.
 ~/.claude/hooks/aviso-risco.py          (se houver Python)
 ~/.claude/hooks/comando-ditado.py       (se houver Python)
 ~/.claude/hooks/guarda-fluxo.py         (se houver Python)
+~/.claude/hooks/guarda-producao.py      (se houver Python)
 ~/.claude/hooks/projeto-citado.py       (se houver Python)
 ~/.claude/hooks/situacao-em-dia.py      (se houver Python)
 ```

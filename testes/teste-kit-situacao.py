@@ -181,6 +181,36 @@ with tempfile.TemporaryDirectory() as h:
     caso("Stop: situação em dia -> silêncio", out == "", out + err)
     cod, out, err = roda(S, {"cwd": str(home), "stop_hook_active": False}, cwd=home)
     caso("Stop: fora de projeto -> silêncio", cod == 0 and out == "", out + err)
+    # dívida antiga em arquivo não mexido: o Stop não cobra (fica para o kit conferir)
+    longa = FRENTE.format(nome="relatorios", apelidos="", status="pausado", resumo="relatório mensal") + "- x\n" * 90
+    escreve(proj / "docs/frentes/relatorios.md", longa)
+    subprocess.run(["git", "-C", str(proj), "add", "."], env=env, capture_output=True)
+    subprocess.run(["git", "-C", str(proj), "commit", "-qm", "divida"], env=env, capture_output=True)
+    escreve(proj / "app/Login.php", "<?php // mudou de novo\n")
+    os.utime(proj / "docs/frentes/login.md", None)
+    cod, out, err = roda(S, {"cwd": str(proj), "stop_hook_active": False})
+    caso("Stop: frente longa antiga não mexida -> não cobra", out == "", out + err)
+    escreve(proj / "docs/frentes/relatorios.md", longa + "- y\n")
+    cod, out, err = roda(S, {"cwd": str(proj), "stop_hook_active": False})
+    caso("Stop: frente longa mexida agora -> cobra", '"block"' in out and "relatorios.md" in out, out + err)
+    subprocess.run(["git", "-C", str(proj), "checkout", "-q", "--", "docs/frentes/relatorios.md"], env=env)
+
+    # 6. produção: o kit não grava lá e o Stop não pede para mexer
+    pprod = www / "filacard"
+    escreve(pprod / "docs/ESTADO_X.md", "---\nassunto: x\nstatus: em andamento\natualizado: 2026-11-01\n---\n## Falta\n- a\n")
+    cod, out, err = kit("migrar", str(pprod), "--aplicar")
+    caso("migrar recusa pasta de produção", cod == 1 and not (pprod / "docs/frentes").exists(), out + err)
+    cod, out, err = kit("iniciar", str(pprod))
+    caso("iniciar recusa pasta de produção", cod == 1 and not (pprod / "docs/situacao.md").exists(), out + err)
+    so = www / "soprod"
+    escreve(so / "docs/ESTADO_Y.md", "---\nassunto: y\n---\n## Falta\n- b\n")
+    cod, out, err = kit("migrar", "--aplicar")
+    caso("migrar geral pula projeto só de produção", "soprod" in out and not (so / "docs/frentes").exists(), out + err)
+    escreve(pprod / "docs/situacao.md", SIT)
+    subprocess.run(["git", "-C", str(pprod), "init", "-q"], env=env)
+    escreve(pprod / "app/x.php", "<?php\n")
+    cod, out, err = roda(S, {"cwd": str(pprod), "stop_hook_active": False}, cwd=pprod)
+    caso("Stop: pasta de produção -> silêncio", out == "", out + err)
 
 print(f"{ok}/{total}")
 sys.exit(0 if ok == total else 1)

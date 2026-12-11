@@ -57,6 +57,26 @@ resumo: {resumo}
 """
 
 
+def em_producao(base):
+    """True se a pasta fica dentro da pasta de produção do config (o kit nunca grava lá)."""
+    prod = (config().get("prod") or "").strip()
+    if not prod:
+        return False
+    try:
+        Path(base).resolve().relative_to(Path(prod).expanduser().resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def recusa_producao(base):
+    """Para o comando que grava se a pasta for de produção. Devolve True quando recusou."""
+    if em_producao(base):
+        print(f"{curto(base)} fica na produção: o kit não grava lá. Rode na cópia de desenvolvimento (~/dev).")
+        return True
+    return False
+
+
 def raiz_projeto(pasta=None):
     """Pasta do projeto: raiz do git a partir de `pasta` (ou da pasta atual)."""
     p = Path(pasta or ".").resolve()
@@ -168,7 +188,7 @@ def cmd_pendencias(_):
 def cmd_conferir(args):
     alvos = [raiz_projeto(args[0])] if args else None
     if alvos is None:
-        alvos = [(p["dev"] or p["prod"]) for p in projetos() if p["situacao"]]
+        alvos = [p["dev"] for p in projetos() if p["situacao"] and p["dev"]]
         base_atual = raiz_projeto()
         if (base_atual / "docs/situacao.md").is_file() and base_atual not in alvos:
             alvos.insert(0, base_atual)
@@ -186,6 +206,8 @@ def cmd_conferir(args):
 
 def cmd_iniciar(args):
     base = raiz_projeto(args[0] if args else None)
+    if recusa_producao(base):
+        return 1
     sit = base / "docs/situacao.md"
     if sit.exists():
         print(f"Já existe: {curto(sit)}")
@@ -224,6 +246,8 @@ def cmd_frente(args):
         print("uso: kit frente <nome> [resumo]")
         return 2
     base = raiz_projeto()
+    if recusa_producao(base):
+        return 1
     sit = base / "docs/situacao.md"
     if not sit.is_file():
         print("Projeto sem docs/situacao.md: rode `kit iniciar` antes.")
@@ -247,6 +271,8 @@ def cmd_concluir(args):
         print("uso: kit concluir <frente>")
         return 2
     base = raiz_projeto()
+    if recusa_producao(base):
+        return 1
     nome = _nome_frente(args[0])
     arq = base / "docs/frentes" / f"{nome}.md"
     sit = base / "docs/situacao.md"
@@ -280,7 +306,16 @@ def cmd_migrar(args):
     """Cria frentes a partir dos ESTADO_*.md antigos. Não apaga nem sobrescreve nada."""
     aplicar = "--aplicar" in args
     resto = [a for a in args if a != "--aplicar"]
-    bases = [raiz_projeto(resto[0])] if resto else [(p["dev"] or p["prod"]) for p in projetos()]
+    if resto:
+        bases = [raiz_projeto(resto[0])]
+        if recusa_producao(bases[0]):
+            return 1
+    else:
+        todos = projetos()
+        bases = [p["dev"] for p in todos if p["dev"]]
+        so_prod = [p["nome"] for p in todos if not p["dev"] and p["prod"] and _estados_antigos(p["prod"])]
+        if so_prod:
+            print(f"Sem cópia em dev, pulei (o kit não grava na produção): {', '.join(so_prod)}")
     n = 0
     for base in bases:
         for est in _estados_antigos(base):

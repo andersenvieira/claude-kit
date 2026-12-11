@@ -47,7 +47,7 @@ PADROES = [
      "push força sobrescrita do histórico remoto — revise antes de rodar: git push --force"),
     (r"\bgit\s+push\b.*--force-with-lease\b",
      "push sobrescreve o remoto (mesmo com --force-with-lease) — revise antes de rodar"),
-    (r"\bgit\s+reset\s+--hard\b",
+    (r"\bgit\s+(?:-C\s+\S+\s+)?reset\s+--hard\b",
      "reset duro descarta alterações locais sem volta — revise antes de rodar: git reset --hard"),
     (r"\b(drop\s+table|drop\s+database|truncate)\b",
      "comando apaga tabela/banco inteiro no SQL — revise antes de rodar"),
@@ -134,7 +134,7 @@ BLOQUEAR_EXTRA += [
     (_P + r"systemctl\s+(?:--user\s+)?(?:stop|kill|restart)\s+[^;&|]*\b(?:claude|remote-control|tmux)", "parar o serviço da sessão remota"),
 ]
 BLOQUEAR_EXTRA += [
-    (_P + r"(?:cat|less|more|head|tail|cp|scp|base64|xxd|strings)\b[^;&|]*(?:^|[\s/\"'])\.env(?![\w.])", "ler .env pelo Bash (segredo)"),
+    (_P + r"(?:cat|less|more|head|tail|cp|scp|base64|xxd|strings|grep|egrep|fgrep|rg|awk|sed|cut|nl|tac|od)\b[^;&|]*(?:^|[\s/\"'])\.env(?![\w.])", "ler .env pelo Bash (segredo)"),
 ]
 BLOQUEAR += BLOQUEAR_EXTRA
 

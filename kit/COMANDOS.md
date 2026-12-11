@@ -38,6 +38,9 @@ Apelidos (`apelidos:` no cabeçalho) são outros jeitos de chamar: "fila card", 
 `extras`: outras pastas de projeto. O site (domínio) é lido do nginx sozinho.
 
 ## Automático (hooks)
+- `guarda-producao`: comando ou edição que grava na pasta de produção pergunta ao dono antes. Ler e
+  publicar pelo `deploy.sh` passam. O kit também não grava `docs/` na produção (`migrar`, `iniciar`, `frente`).
 - `projeto-citado`: você citou um projeto, ele acrescenta uma linha com pastas, situação e onde está o Falta.
 - `situacao-em-dia`: no fim da resposta, se o código mudou e a frente não, ou se um documento mudou de nome
-  ou apareceu sem registro, pede ao Claude para acertar antes de encerrar.
+  ou apareceu sem registro, pede ao Claude para acertar antes de encerrar. Só cobra os arquivos de situação
+  mexidos agora; pendência antiga aparece no `kit conferir`.
