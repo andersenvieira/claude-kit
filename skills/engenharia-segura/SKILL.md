@@ -1,12 +1,12 @@
 ---
 name: engenharia-segura
-description: Pedido com etiqueta `seg` (login/permissão, entrada externa, SQL dinâmico, pagamento, credencial, infraestrutura) — desenhar ou revisar com foco em segurança e em sistema que aguenta crescer, não só "funciona agora".
+description: Pedido que toca segurança (login/permissão, entrada externa, SQL dinâmico, pagamento, credencial, infraestrutura) — desenhar ou revisar com foco em segurança e em sistema que aguenta crescer, não só "funciona agora".
 effort: high
 ---
 
 # Engenharia segura e escalável
 
-Carregada só quando o pedido tem a etiqueta `seg`. Objetivo: pensar como quem vai manter o sistema
+Carregada quando o pedido toca login, permissão, dado externo, pagamento, credencial ou servidor. Objetivo: pensar como quem vai manter o sistema
 daqui a um ano com 100x mais uso, não só fazer passar no teste de hoje.
 
 ## 1. Desenho (antes do código)
