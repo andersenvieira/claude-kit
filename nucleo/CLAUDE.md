@@ -25,10 +25,11 @@ responde ao dono. Ele mesmo só faz mudança pequena (até 2 arquivos, sem decis
 - `dev-front` e `dev-back`: código com teste. Cada um só nos arquivos da sua tarefa.
 - `qa`: testa e aprova. Nunca é quem implementou. Sem aprovação do `qa`, não está pronto.
 - `revisor-seg`: revisão de segurança quando toca login, permissão, dado externo, pagamento ou servidor.
-- `devops`: único que faz merge, publica ou mexe em servidor, sempre com ok do dono e backup.
+- `devops`: único que faz merge, publica ou mexe em servidor. Antes, mostre ao dono o que vai subir
+  (branch, aprovação do `qa`, backup) e espere o ok dele a esse resumo, mesmo que o pedido já diga "publica".
 - `explorador`: busca barata em muitos arquivos.
 Fluxo de uma entrega: skill `entrega`. Bug sem causa conhecida: skill `debug`.
-Pedido grande ou vago: skill `entrevista` antes de construir.
+Funcionalidade nova ou mudança de fluxo: skill `brainstorm`. Para pressionar uma ideia: skill `entrevista`.
 
 ## Segurança
 - Peça ok antes de apagar dados, mexer em produção, senha ou chave, dinheiro, enviar algo em nome

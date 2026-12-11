@@ -20,7 +20,7 @@ Na dúvida, pergunte antes de criar qualquer arquivo.
 - **"Regras desta máquina"**: seção local do `~/.claude/CLAUDE.md`. Preserve-a inteira ao mesclar.
   Só a pergunta da seção 4 pode criá-la ou acrescentar nela, com ok do dono.
 - **Hooks e bypass**: só com ok do dono, mostrando o nome antes (ver `settings.md`).
-- **Peças da v2.3 instaladas** que a v3 não tem mais (skills `brainstorm`, `executar`, `economia`;
+- **Peças da v2.3 instaladas** que a v3 não tem mais (skills `executar`, `economia`;
   agentes `implementador`, `mecanico`; comando `economia`; hooks `fiscal-economia`, `titulo-conversa`;
   `~/.claude/bin/cerebro*.py`, `mapa.py`, `drill.py`): liste para o dono e mova para
   `~/.claude/v2-arquivado/` só com ok. Não apague.
@@ -59,6 +59,7 @@ Nunca grave essas respostas no repositório do kit: ele é público.
 ~/.claude/agents/explorador.md
 ~/.claude/agents/qa.md
 ~/.claude/agents/revisor-seg.md
+~/.claude/skills/brainstorm/SKILL.md
 ~/.claude/skills/debug/SKILL.md
 ~/.claude/skills/engenharia-segura/SKILL.md
 ~/.claude/skills/entrega/SKILL.md

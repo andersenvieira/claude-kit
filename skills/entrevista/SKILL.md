@@ -1,6 +1,6 @@
 ---
 name: entrevista
-description: Pedido grande, vago ou com decisão em aberto. Antes de construir, faz rodadas curtas de perguntas numeradas, cada uma com a resposta recomendada, até não sobrar decisão que mude o resultado. Também quando o dono diz "me entrevista", "me questiona" ou "pressiona a ideia".
+description: Quando o dono quer a ideia pressionada ("me entrevista", "me questiona", "pressiona a ideia") ou um pedido grande tem muitas decisões em aberto. Faz rodadas curtas de perguntas numeradas, cada uma com a resposta recomendada, até não sobrar decisão que mude o resultado.
 ---
 # Entrevista antes de construir
 
@@ -16,6 +16,6 @@ Objetivo: o dono decide o que só ele sabe, sem precisar saber como decidir.
 4. Discorde quando a ideia tiver um risco claro (custo, segurança, prazo, usuário confuso). Diga o risco e uma saída.
 5. Pare quando não houver decisão aberta que mude o resultado. Resuma em até 10 linhas: o que será feito,
    o que fica fora, os riscos aceitos.
-6. Com o ok do dono no resumo, siga para a skill `entrega` (o `analista` transforma o resumo em regras e critérios).
+6. Com o ok do dono no resumo, siga para a skill `brainstorm` (passo 6, o PLANO) ou direto para `entrega` se já estiver claro.
 
 Nunca comece a construir no meio da entrevista.
