@@ -63,8 +63,8 @@ Nunca grave essas respostas no repositório do kit: ele é público.
 ~/.claude/skills/debug/SKILL.md
 ~/.claude/skills/engenharia-segura/SKILL.md
 ~/.claude/skills/entrega/SKILL.md
-~/.claude/skills/entrevista/SKILL.md
 ~/.claude/skills/frontend/SKILL.md
+~/.claude/skills/grill/SKILL.md
 ~/.claude/skills/pentest-professor/SKILL.md
 ~/.claude/skills/pentest-professor/camadas-e-metodologia.md
 ~/.claude/skills/pentest-professor/laboratorio.md
@@ -73,6 +73,7 @@ Nunca grave essas respostas no repositório do kit: ele é público.
 ~/.claude/commands/kit-enviar.md
 ~/.claude/hooks/aviso-risco.py          (se houver Python)
 ~/.claude/hooks/comando-ditado.py       (se houver Python)
+~/.claude/hooks/guarda-fluxo.py         (se houver Python)
 ```
 Esta lista é conferida pelo teste `testes/teste-kit-estrutura.py`: nem mais, nem menos.
 

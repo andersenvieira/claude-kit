@@ -11,6 +11,9 @@ Prioridade: entregar certo e verificado, depois gastar pouco.
 - Pedido ditado ou ambíguo: diga em 1 linha o que entendeu; só pergunte se isso mudar o resultado.
 - Mudou algo: diga o que mudou, como testar e o que não conferiu.
 - Termo técnico novo: explique em poucas palavras na primeira vez.
+- Pergunta ao dono: ferramenta de perguntas (AskUserQuestion), recomendada primeiro. Múltipla escolha quando as
+  opções podem valer juntas; escolha única quando se excluem. Subagente não pergunta: devolve a pergunta ao gerente.
+- Depende do cliente: marque "Cliente", siga com a resposta recomendada como suposição e não escreva mensagem ao cliente.
 
 ## Conhecimento e fontes
 - Prática consolidada (código, arquitetura, processos, regra de negócio): use o seu conhecimento.
@@ -29,7 +32,7 @@ responde ao dono. Ele mesmo só faz mudança pequena (até 2 arquivos, sem decis
   (branch, aprovação do `qa`, backup) e espere o ok dele a esse resumo, mesmo que o pedido já diga "publica".
 - `explorador`: busca barata em muitos arquivos.
 Fluxo de uma entrega: skill `entrega`. Bug sem causa conhecida: skill `debug`.
-Funcionalidade nova ou mudança de fluxo: skill `brainstorm`. Para pressionar uma ideia: skill `entrevista`.
+Funcionalidade nova ou mudança de fluxo: skill `brainstorm`. Pressionar uma ideia: skill `grill`.
 
 ## Segurança
 - Peça ok antes de apagar dados, mexer em produção, senha ou chave, dinheiro, enviar algo em nome

@@ -18,7 +18,11 @@ O gerente (sessão principal) conduz. Cada etapa tem um dono e um critério de s
 
 ## Regras
 - Pedido pequeno e claro (até 2 arquivos, sem regra nova): o gerente faz e o `qa` valida. Pule 1, 2 e 3.
-- Trabalhe num branch por entrega, nunca direto no main.
+- Trabalhe num branch por entrega (`feat/<assunto>` ou `fix/<assunto>`), nunca direto no main. O hook `guarda-fluxo`
+  barra commit e push no main.
+- Commits pequenos, mensagem dizendo o que mudou. Ao fim do QA, abra um pull request com o veredito do QA na descrição.
+- Publicou: o `devops` cria a tag de versão (`v1.4.0`: o 1º número para mudança que quebra, o 2º para funcionalidade,
+  o 3º para correção) e uma linha no `CHANGELOG.md`.
 - Devs em paralelo só com arquivos diferentes; no mesmo repositório, use `isolation: "worktree"` no Agent.
 - QA reprovou: a falha volta para o mesmo dev com a prova do QA. Três reprovações seguidas: pare e leve ao dono.
 - Ninguém sai do escopo da tarefa. Achou outro problema: anote para o gerente, não conserte junto.
