@@ -1,13 +1,13 @@
 # /kit-enviar
 
 Manda de volta para o repositório público do kit uma melhoria feita na config local
-(`~/.claude/CLAUDE.md`, `skills/`, `agents/`, `commands/`, `hooks/`, `bin/`, `settings.md`, módulos).
+(`~/.claude/CLAUDE.md`, `skills/`, `agents/`, `commands/`, `hooks/`, `settings.md`).
 
 Passos:
 
 1. **Clone e pull antes de tudo**: procure o clone local do repositório do kit (pasta com `VERSAO`,
    `LEIA-PRIMEIRO.md` e remoto `claude-kit`). Se não houver, clone numa pasta temporária com
-   `gh repo clone <conta>/claude-kit` (a conta é a do endereço de onde o kit foi aplicado; na dúvida, perguntar). Depois
+   `gh repo clone <conta>/claude-kit` (a conta é a do endereço de onde o kit foi aplicado; na dúvida, perguntar). Use o branch que a máquina aplicou (`v3` enquanto estiver em teste, senão `main`). Depois
    `git pull` — conflito entre máquinas se resolve pelo próprio git, não por esta skill.
 2. **Comparar local × repositório**: para cada arquivo que o kit instalou em `~/.claude/` (ou
    equivalente), olhar a versão atual na máquina contra a versão no clone do repositório. Ignorar
