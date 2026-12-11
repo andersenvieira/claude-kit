@@ -1,6 +1,6 @@
 ---
 name: arquiteto
-description: Desenho ou pesquisa pesada e ISOLADA, cujo contexto cabe no prompt — auditoria de arquitetura, pesquisa longa em documentação oficial, comparação de alternativas com fonte. Só lê; grava apenas em docs/. Desenho que depende da conversa vai no modo plano (Prancheta), não aqui.
+description: Desenho ou pesquisa pesada e isolada que vira um documento em docs/ — arquitetura, comparação de alternativas com fonte, pesquisa longa em documentação oficial. Só lê o código; grava apenas em docs/.
 model: opus
 effort: high
 tools: Read, Grep, Glob, Bash, WebSearch, WebFetch, Write
