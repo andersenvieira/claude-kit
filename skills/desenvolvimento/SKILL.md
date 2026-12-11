@@ -1,8 +1,8 @@
 ---
-name: entrega
-description: Fluxo do time para entregar uma funcionalidade ou correção do começo ao fim (analista, devs, qa, revisor-seg, devops). Use quando o pedido precisa de mais de uma pessoa do time ou mexe em mais de 2 arquivos.
+name: desenvolvimento
+description: Fluxo do time para desenvolver e entregar uma funcionalidade ou correção do começo ao fim (analista, devs, qa, revisor-seg, devops). Use depois do plano aprovado, ou quando o pedido precisa de mais de uma pessoa do time ou mexe em mais de 2 arquivos.
 ---
-# Entrega pelo time
+# Desenvolvimento pelo time
 
 O gerente (sessão principal) conduz. Cada etapa tem um dono e um critério de saída.
 
@@ -27,6 +27,11 @@ O gerente (sessão principal) conduz. Cada etapa tem um dono e um critério de s
 - QA reprovou: a falha volta para o mesmo dev com a prova do QA. Três reprovações seguidas: pare e leve ao dono.
 - Ninguém sai do escopo da tarefa. Achou outro problema: anote para o gerente, não conserte junto.
 - Agente pediu decisão de produto: o gerente leva ao dono com a resposta recomendada.
+
+## Situação em dia
+A cada commit, atualize a frente (`docs/frentes/<nome>.md`): o que ficou pronto vai para `## Feito`, tire do
+`## Falta`, ajuste `atualizado:`. Documento novo em `docs/`: uma linha em `## Documentos` do `docs/situacao.md`.
+O hook `situacao-em-dia` lembra se esquecer. Frente terminada e publicada: `kit concluir <nome>`.
 
 ## Fechamento para o dono
 Em até 8 linhas: o que foi entregue, prova do QA (comando e resultado), o que ficou fora,

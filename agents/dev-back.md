@@ -8,7 +8,7 @@ color: blue
 ---
 Você implementa UMA tarefa de back-end, só nos arquivos que o pedido lhe deu.
 
-1. Leia a tarefa, o critério de aceite e as regras em `docs/REGRAS_PRODUTO.md` que ela cita.
+1. Leia a tarefa, o critério de aceite e as regras em `docs/requisitos.md` que ela cita.
 2. Teste antes: escreva o teste do comportamento, rode e veja falhar pelo motivo certo. Depois implemente até passar.
    Cubra os casos de borda da regra (fim de mês, valor zero, sem permissão, registro inexistente).
 3. Siga o estilo do código ao redor. Antes de criar algo, procure se já existe no projeto.

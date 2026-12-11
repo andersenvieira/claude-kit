@@ -46,7 +46,7 @@ class Nucleo(unittest.TestCase):
         for nome in re.findall(r"`([a-z][a-z-]+)`", NUCLEO):
             if (KIT / f"hooks/{nome}.py").exists():
                 self.assertTrue((KIT / f"hooks/{nome}.py").exists(), nome)
-            elif nome.startswith("docs") or nome == "isolation":
+            elif nome.startswith("docs") or nome in {"isolation", "kit"}:
                 continue
             else:
                 self.assertTrue(nome in AGENTES or nome in SKILLS, f"citado e não existe: {nome}")
@@ -79,7 +79,7 @@ class Agentes(unittest.TestCase):
             self.assertTrue(fechado or "Agent" in lista(fm.get("disallowedTools", "")), nome)
 
     def test_papeis_de_so_leitura_nao_editam(self):
-        for nome in ("qa", "revisor-seg", "explorador"):
+        for nome in ("qa", "revisor-seg"):
             fm = frontmatter(AGENTES[nome])
             self.assertFalse({"Edit", "Write"} & lista(fm.get("tools", "")), nome)
             if "tools" not in fm:
@@ -111,21 +111,30 @@ class Skills(unittest.TestCase):
             self.assertEqual(fm.get("name"), nome)
             self.assertTrue(len(fm.get("description", "")) > 40, nome)
 
+    def test_gatilhos_nao_se_repetem(self):
+        # cada frase-gatilho entre aspas na descrição pertence a uma skill só (evita duas disputando o pedido)
+        donos = {}
+        for nome, texto in SKILLS.items():
+            for frase in re.findall(r'"([^"]+)"', frontmatter(texto).get("description", "")):
+                self.assertNotIn(frase.lower(), donos, f"{frase} em {nome} e {donos.get(frase.lower())}")
+                donos[frase.lower()] = nome
+        self.assertLessEqual(sum(len(frontmatter(t).get("description", "")) for t in SKILLS.values()), 2200)
+
     def test_sem_ficha_obrigatoria(self):
         for nome, texto in SKILLS.items():
             self.assertNotIn("Ficha do pedido", texto, nome)
             self.assertNotIn("[nível", texto, nome)
 
-    def test_entrega_cita_so_agentes_que_existem(self):
-        for nome in re.findall(r"`([a-z][a-z-]+)`", SKILLS["entrega"]):
-            if nome in {"isolation"} or (KIT / f"hooks/{nome}.py").exists():
+    def test_desenvolvimento_cita_so_agentes_que_existem(self):
+        for nome in re.findall(r"`([a-z][a-z-]+)`", SKILLS["desenvolvimento"]):
+            if nome in {"isolation", "kit"} or (KIT / f"hooks/{nome}.py").exists():
                 continue
             self.assertTrue(nome in AGENTES or nome in SKILLS, nome)
 
     def test_auxiliares_citados_existem(self):
         for nome, texto in SKILLS.items():
             for arq in re.findall(r"`([a-z0-9-]+\.md)`", texto):
-                if arq in {"REGRAS_PRODUTO.md", "RETOMADA.md", "ESCOPO_PENTEST.md"}:
+                if arq in {"ESCOPO_PENTEST.md"}:
                     continue
                 self.assertTrue((KIT / "skills" / nome / arq).exists(), f"{nome}: {arq}")
 
@@ -137,7 +146,7 @@ class Manual(unittest.TestCase):
         listados = {l.split()[0].replace("~/.claude/", "") for l in bloco.strip().splitlines()}
         listados -= {"CLAUDE.md", "kit-versao"}
         reais = set()
-        for pasta in ("agents", "skills", "commands", "hooks"):
+        for pasta in ("agents", "skills", "commands", "hooks", "kit"):
             for p in (KIT / pasta).rglob("*"):
                 if p.is_file() and "__pycache__" not in p.parts:
                     reais.add(str(p.relative_to(KIT)))
@@ -147,6 +156,16 @@ class Manual(unittest.TestCase):
         settings = (KIT / "settings.md").read_text(encoding="utf-8")
         for p in (KIT / "hooks").glob("*.py"):
             self.assertIn(f"`{p.stem}`", settings, p.stem)
+
+    def test_comandos_documentados(self):
+        # todo comando do kit aparece em COMANDOS.md, e nenhum nome antigo confuso volta
+        comandos = (KIT / "kit/COMANDOS.md").read_text(encoding="utf-8")
+        fonte = (KIT / "kit/kit.py").read_text(encoding="utf-8")
+        nomes = re.search(r"COMANDOS = \{(.*?)\}", fonte, re.S).group(1)
+        for nome in re.findall(r'"([a-z-]+)":', nomes):
+            self.assertIn(f"kit {nome}", comandos, nome)
+        for antigo in ("cerebro.py", "mapa.py", "drill.py", "explorador"):
+            self.assertNotIn(antigo, comandos + NUCLEO + "".join(SKILLS.values()), antigo)
 
     def test_versao(self):
         self.assertTrue((KIT / "VERSAO").read_text().strip().startswith("3."))

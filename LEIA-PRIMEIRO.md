@@ -22,8 +22,10 @@ Na dúvida, pergunte antes de criar qualquer arquivo.
 - **Hooks e bypass**: só com ok do dono, mostrando o nome antes (ver `settings.md`).
 - **Peças da v2.3 instaladas** que a v3 não tem mais (skills `executar`, `economia`;
   agentes `implementador`, `mecanico`; comando `economia`; hooks `fiscal-economia`, `titulo-conversa`;
-  `~/.claude/bin/cerebro*.py`, `mapa.py`, `drill.py`): liste para o dono e mova para
-  `~/.claude/v2-arquivado/` só com ok. Não apague.
+  `~/.claude/bin/cerebro*.py`, `mapa.py`, `drill.py`; skills v3 antigas `brainstorm`, `grill`, `entrega`, `debug`;
+  agente `explorador`): liste para o dono e mova para `~/.claude/v2-arquivado/` só com ok. Não apague.
+- **Estado dos projetos da v2.3** (`docs/ESTADO_*.md`): rode `python3 ~/.claude/kit/kit.py migrar` e mostre ao dono
+  o que seria criado. Só rode com `--aplicar` depois do ok. Os arquivos antigos ficam onde estão.
 
 ## 3. Ordem
 1. Leia `VERSAO` e guarde o número.
@@ -31,11 +33,12 @@ Na dúvida, pergunte antes de criar qualquer arquivo.
 3. Copie `skills/*` para `~/.claude/skills/` (uma pasta por skill, com os arquivos auxiliares).
 4. Copie `agents/*.md` para `~/.claude/agents/`.
 5. Copie `commands/*.md` para `~/.claude/commands/`.
-6. Com Python 3.7+ (`python3 --version`, `py --version` ou `python --version`): copie `hooks/*.py`
+6. Copie `kit/*` para `~/.claude/kit/` (o comando `kit` e a explicação `COMANDOS.md`).
+7. Com Python 3.7+ (`python3 --version`, `py --version` ou `python --version`): copie `hooks/*.py`
    para `~/.claude/hooks/` e ligue no `settings.json` conforme `settings.md`. Sem Python, pule e avise.
-7. Faça a pergunta da seção 4 se couber.
-8. Grave a versão em `~/.claude/kit-versao`.
-9. Liste ao dono: arquivos criados, backups, peças antigas arquivadas ou mantidas, hooks pendentes de ok.
+8. Faça a pergunta da seção 4 se couber.
+9. Grave a versão em `~/.claude/kit-versao`.
+10. Liste ao dono: arquivos criados, backups, peças antigas arquivadas ou mantidas, hooks pendentes de ok.
 
 ## 4. Regras desta máquina (1ª vez)
 Quando não existe `~/.claude/kit-versao` ou o dono disse "refaça a entrevista". Pergunte numa rodada,
@@ -45,6 +48,8 @@ com a resposta proposta em cada item (o dono pode responder "ok"):
 3. Quem aprova o que é arriscado (proposto: só o dono).
 4. Pasta dos projetos (proposta: `~/dev` ou onde houver pastas com `.git`) e se há produção nesta máquina.
 Grave uma linha por resposta em `## Regras desta máquina`, no fim do `~/.claude/CLAUDE.md`.
+Com a resposta 4, crie `~/.config/kit/config.json` (formato em `kit/COMANDOS.md`): `dev` = pasta dos projetos,
+`prod` = pasta-mãe dos sites em produção ou `""`. Depois rode `kit projetos` e mostre o mapa ao dono.
 Nunca grave essas respostas no repositório do kit: ele é público.
 
 ## 5. Arquivos que o kit cria
@@ -56,24 +61,29 @@ Nunca grave essas respostas no repositório do kit: ele é público.
 ~/.claude/agents/dev-back.md
 ~/.claude/agents/dev-front.md
 ~/.claude/agents/devops.md
-~/.claude/agents/explorador.md
 ~/.claude/agents/qa.md
 ~/.claude/agents/revisor-seg.md
-~/.claude/skills/brainstorm/SKILL.md
-~/.claude/skills/debug/SKILL.md
+~/.claude/skills/depuracao/SKILL.md
+~/.claude/skills/desenvolvimento/SKILL.md
 ~/.claude/skills/engenharia-segura/SKILL.md
-~/.claude/skills/entrega/SKILL.md
 ~/.claude/skills/frontend/SKILL.md
-~/.claude/skills/grill/SKILL.md
 ~/.claude/skills/pentest-professor/SKILL.md
 ~/.claude/skills/pentest-professor/camadas-e-metodologia.md
 ~/.claude/skills/pentest-professor/laboratorio.md
 ~/.claude/skills/pentest-professor/relatorio.md
+~/.claude/skills/planejamento/SKILL.md
+~/.claude/skills/requisitos/SKILL.md
 ~/.claude/skills/retomada/SKILL.md
 ~/.claude/commands/kit-enviar.md
+~/.claude/kit/COMANDOS.md
+~/.claude/kit/kit.py
+~/.claude/kit/kit_projetos.py
+~/.claude/kit/kit_situacao.py
 ~/.claude/hooks/aviso-risco.py          (se houver Python)
 ~/.claude/hooks/comando-ditado.py       (se houver Python)
 ~/.claude/hooks/guarda-fluxo.py         (se houver Python)
+~/.claude/hooks/projeto-citado.py       (se houver Python)
+~/.claude/hooks/situacao-em-dia.py      (se houver Python)
 ```
 Esta lista é conferida pelo teste `testes/teste-kit-estrutura.py`: nem mais, nem menos.
 

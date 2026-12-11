@@ -1,8 +1,8 @@
 ---
-name: grill
-description: Pressionar um plano, ideia ou decisão com rodadas de perguntas pela ordem de dependência, cada uma com a resposta recomendada, até não sobrar decisão que mude o resultado. Use quando o dono pedir "me questiona", "grill", "pressiona a ideia", ou quando o brainstorm tiver decisão cara ou arriscada em aberto. Inspirada no grill-me de Matt Pocock, com parada e registro.
+name: requisitos
+description: Levantar requisitos pressionando uma ideia, plano ou decisão com rodadas de perguntas pela ordem de dependência, cada uma com a resposta recomendada, até não sobrar decisão que mude o resultado. Use quando o dono pedir "me questiona", "pressiona a ideia", "levanta os requisitos", ou quando o planejamento tiver decisão cara ou arriscada em aberto. Inspirada no grill-me de Matt Pocock, com parada e registro.
 ---
-# Grill
+# Requisitos
 
 Objetivo: achar as decisões que o dono ainda não tomou, sem cansar e sem perder o que foi decidido.
 
@@ -17,7 +17,8 @@ Objetivo: achar as decisões que o dono ainda não tomou, sem cansar e sem perde
    risco e a saída numa linha.
 5. **Parada.** Pare quando a próxima rodada só teria decisões baratas de mudar, ou depois de 3 rodadas. O que sobrou
    vira suposição com a resposta recomendada.
-6. **Registro.** Grave `docs/DECISOES_<assunto>.md`: decisões, suposições e riscos aceitos, uma linha cada.
-   Mostre ao dono só o resumo em até 8 linhas e a próxima ação (normalmente o `brainstorm` passo 6, o PLANO).
+6. **Registro.** Decisões, suposições e riscos aceitos, uma linha cada, no `## Decisões` da frente
+   (`docs/frentes/<nome>.md`). Regra de negócio nova vai para `docs/requisitos.md` (quem escreve é o `analista`).
+   Mostre ao dono só o resumo em até 8 linhas e a próxima ação (normalmente o `planejamento` passo 6, o plano).
 
-Nunca construa no meio do grill.
+Nunca construa no meio do levantamento.

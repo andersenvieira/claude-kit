@@ -9,10 +9,13 @@ Não é um `settings.json` pronto. É como misturar o kit no `~/.claude/settings
    `Bash(dd:*)`, `Bash(shred:*)`, `Bash(*migrate:fresh*)`, `Bash(*migrate:refresh*)`, `Bash(*db:wipe*)`
    e o bloqueio de leitura de chave SSH (`Read(~/.ssh/id_*)`).
 3. **`permissions.defaultMode`**: `bypassPermissions` só com ok explícito do dono. Sem ok, fica o padrão.
-4. **`hooks`** (o kit v3 tem três, nenhum injeta texto no contexto do modelo):
+4. **`hooks`** (o kit v3 tem cinco; só o `projeto-citado` põe texto no contexto, e só uma linha quando o pedido cita um projeto):
    - `aviso-risco` em `PreToolUse`, matcher `Bash`: bloqueia o catastrófico, avisa o arriscado.
    - `comando-ditado` em `UserPromptSubmit`: barra "/clear." ditado com pontuação.
    - `guarda-fluxo` em `PreToolUse`, matcher `Bash`: barra commit e push direto no main/master.
+   - `projeto-citado` em `UserPromptSubmit`: pedido cita um projeto, acrescenta uma linha com pastas e situação.
+   - `situacao-em-dia` em `Stop`: código mudou e a situação do projeto não, pede para atualizar (uma vez por resposta).
+   Os dois últimos precisam da pasta `~/.claude/kit/`.
    Para cada um: se não existe, mostre o nome e o que faz, espere o ok e acrescente à lista do evento
    (sem substituir hooks que já estavam lá). Se existe com outro conteúdo, mostre a diferença e pergunte.
    Nunca apague hook que não é do kit.

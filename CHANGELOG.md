@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## v3.0-beta — 2026-12-11 (branch v3, em teste)
+Kit refeito para o Claude Code puro: núcleo de 3,4 KB, time de agentes com papéis travados, perguntas com resposta
+recomendada e fluxo com branch, PR e versão.
+Cérebro novo, no lugar de `cerebro.py`, `mapa.py` e da injeção de 70 linhas do ESTADO no início da sessão:
+- Estado por projeto em `docs/situacao.md` (índice, até 40 linhas) e uma frente por arquivo em `docs/frentes/`
+  (até 80 linhas). Concluída vai para `docs/frentes/arquivo/` e uma linha em `docs/historico.md`.
+- Identidade pela pasta e pelo nome do arquivo; `apelidos:` no cabeçalho. Um leitor só (`kit/kit_situacao.py`)
+  com teste que recusa campo antigo ou errado.
+- Hook `projeto-citado`: o pedido cita o projeto, entra uma linha (dev, produção, site, situação, linhas do Falta).
+  Apelido em dois projetos: pede para escolher. Nada citado: nada entra.
+- Hook `situacao-em-dia` (Stop): código mudou e a frente não, frente renomeada ou documento novo sem registro,
+  pede para acertar antes de encerrar, uma vez por resposta.
+- Comando único `kit` (onde, projetos, pendencias, conferir, iniciar, frente, concluir, migrar), em `COMANDOS.md`.
+  `kit migrar` converte os ESTADO antigos sem apagar.
+Skills com o nome das fases: `brainstorm` virou `planejamento`, `grill` virou `requisitos`, `entrega` virou
+`desenvolvimento`, `debug` virou `depuracao`. `docs/REGRAS_PRODUTO.md` virou `docs/requisitos.md`. Sai o agente
+`explorador` (o Claude Code já tem o Explore). `pentest-professor` só roda quando chamado pelo nome.
+Testes: estrutura, guarda, hooks, aviso-risco e situação (28 casos novos).
+
 ## v2.3 — 2026-12-08
 Núcleo reescrito com base em evidência e sem regras que se contradizem. Ordem nova: entender o pedido → entregar
 certo e verificado → gastar pouco; economia nunca derruba qualidade. Modelo pela tarefa (forte em plano, segurança,

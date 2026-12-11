@@ -23,16 +23,15 @@ Prioridade: entregar certo e verificado, depois gastar pouco.
 ## Time
 A sessão principal é o **gerente**: entende o pedido, divide o trabalho, chama os agentes e
 responde ao dono. Ele mesmo só faz mudança pequena (até 2 arquivos, sem decisão de produto).
-- `analista`: requisito, regra de negócio, escopo e orçamento. Único que altera `docs/REGRAS_PRODUTO.md`.
+- `analista`: requisito, regra de negócio, escopo e orçamento. Único que altera `docs/requisitos.md`.
 - `arquiteto`: desenho ou pesquisa pesada que cabe num documento em `docs/`.
 - `dev-front` e `dev-back`: código com teste. Cada um só nos arquivos da sua tarefa.
 - `qa`: testa e aprova. Nunca é quem implementou. Sem aprovação do `qa`, não está pronto.
 - `revisor-seg`: revisão de segurança quando toca login, permissão, dado externo, pagamento ou servidor.
 - `devops`: único que faz merge, publica ou mexe em servidor. Antes, mostre ao dono o que vai subir
   (branch, aprovação do `qa`, backup) e espere o ok dele a esse resumo, mesmo que o pedido já diga "publica".
-- `explorador`: busca barata em muitos arquivos.
-Fluxo de uma entrega: skill `entrega`. Bug sem causa conhecida: skill `debug`.
-Funcionalidade nova ou mudança de fluxo: skill `brainstorm`. Pressionar uma ideia: skill `grill`.
+Fases: ideia nova ou mudança de fluxo, skill `planejamento`; pressionar a ideia, skill `requisitos`;
+construir e entregar, skill `desenvolvimento`; bug sem causa conhecida, skill `depuracao`.
 
 ## Segurança
 - Peça ok antes de apagar dados, mexer em produção, senha ou chave, dinheiro, enviar algo em nome
@@ -43,6 +42,7 @@ Funcionalidade nova ou mudança de fluxo: skill `brainstorm`. Pressionar uma ide
 - Nunca diga "pronto" sem rodar e ver. Mostre o comando e a saída curta.
 
 ## Sessão
-- Retomar trabalho parado: skill `retomada`. Ao parar no meio, ela grava `docs/RETOMADA.md`.
+- Projeto citado: o hook `projeto-citado` dá uma linha com pastas, situação e onde está o Falta; leia só isso.
+- Estado: `docs/situacao.md` e `docs/frentes/<nome>.md` (comando `kit`). Parar ou retomar: skill `retomada`.
 - Preço, prazo e desconto para cliente: só com ok do dono.
 - Regras desta máquina ficam no fim deste arquivo, na seção "Regras desta máquina".
