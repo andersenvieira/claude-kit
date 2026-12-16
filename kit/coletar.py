@@ -33,6 +33,9 @@ LARGURA = 110
 LINHAS_SERVICOS, LINHAS_PORTAS, LINHAS_DISCO, LINHAS_MUDANCAS = 12, 5, 3, 10
 PONTOS_DISCO = 5
 FAIXAS_DISCO = (80, 90)
+# Porta de origem temporaria (efemera): serve conexao de passagem e muda a cada coleta. Fica na lista do resumo,
+# mas nao conta como "mudou" (Linux a partir de 32768, Windows a partir de 49152).
+PORTA_EFEMERA = {"Windows": 49152, "Linux": 32768}
 LIMITE_RETRATO = 1_000_000
 RX_VERSAO = re.compile(r"(?<![\w.])(\d{1,4}(?:\.\d{1,5}){1,3})")
 RX_DF_NAO_E_DISCO = re.compile(r"^(?:tmpfs|devtmpfs|udev|overlay|squashfs|efivarfs|none|shm|ramfs|proc|sysfs|cgroup\S*)$", re.I)
@@ -65,12 +68,12 @@ def comandos_estado(sistema):
 
 
 def executar_de(sistema=None, timeout=8):
-    """Executor de verdade: acha o programa no PATH (no Windows, .exe/.cmd) e roda sem shell; saida decodificada."""
+    """Executor de verdade: programa do sistema por caminho completo, git/claude so pelo PATH absoluto (nunca pela
+    pasta atual); roda sem shell; saida decodificada. Nao achou o programa: a fonte fica 'nao coletada'."""
     sistema = sistema or pf.sistema_atual()
 
     def executar(args):
-        exe = shutil.which(args[0]) or args[0]
-        return pf._executar([exe] + list(args[1:]), timeout=timeout, sistema=sistema)
+        return pf._executar(list(args), timeout=timeout, sistema=sistema)
 
     return executar
 
@@ -198,6 +201,12 @@ def _faixa(p):
     return sum(1 for f in FAIXAS_DISCO if p >= f)
 
 
+def _efemera(item, sistema):
+    """'50000/rede' -> True se a porta e temporaria no sistema (so para comparar; nunca esconde da lista)."""
+    porta = str(item).split("/")[0]
+    return porta.isdigit() and int(porta) >= PORTA_EFEMERA.get(sistema, PORTA_EFEMERA["Linux"])
+
+
 def _cortar(itens, limite=6):
     itens = list(itens)
     return ", ".join(pf._item(i) for i in itens[:limite]) + (f" (+{len(itens) - limite})" if len(itens) > limite else "")
@@ -214,6 +223,9 @@ def mudancas(antes, depois):
         if isinstance(a, list) and isinstance(b, list):
             # o retrato guarda o nome ja filtrado; os dois lados passam pelo mesmo filtro
             a, b = {pf._item(i) for i in a}, {pf._item(i) for i in b}
+            if chave == "portas":
+                sistema = depois.get("sistema")
+                a, b = {i for i in a if not _efemera(i, sistema)}, {i for i in b if not _efemera(i, sistema)}
             novos, fora = sorted(b - a), sorted(a - b)
             if novos:
                 saida.append(f"{rotulo_novo}: {_cortar(novos)}")

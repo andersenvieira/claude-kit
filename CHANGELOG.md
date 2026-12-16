@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## 4.0-beta.3
+Rodada 3 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real.
+- `aviso-risco.py` (tempo): comando com mais de 16 KB não passa pelas regex e vira "revisar" (nega com texto curto: dividir
+  ou pedir ok ao dono; vai para o log). Abaixo disso as regex são lineares (valores e caminhos com teto, `trechos_de_texto`
+  sem cópia do resto a cada aspa, padrões do mesmo prefixo conferidos juntos) e, no Linux/macOS, um alarme de 1,5 s corta
+  a análise (nega com "passou do tempo"). Teste: `A=1;` x 2500 + comando perigoso em menos de 1 s; 150 KB responde rápido.
+  Limite de atribuições antes do comando: de 8 para 16 (custo medido: nenhum); dentro de um comando o padrão olha até 2000
+  caracteres adiante. Tudo em `settings.md`.
+- `aviso-risco.py` (escrita em `~/.claude`): o aviso agora cobre caminho relativo depois de `cd`/`pushd`/`Set-Location`
+  em `hooks` ou `backups`, `chmod`/`chown`/`touch`, `mv`/`rm` da pasta inteira, `$CLAUDE_CONFIG_DIR` (e `${...}`,
+  `$env:`, `%...%`), `git -C ~/.claude` com checkout/stash/pull etc., `cp`/`install`/`mv -t`, `tar x ... -C` e
+  `truncate`. A mensagem do `truncate` deixou de ser a de SQL (e o aviso do kit passa na frente do aviso do verbo).
+- `aviso-risco.py` (falso positivo): `echo if reboot then` não bloqueia mais; `if`/`while`/`until` só valem em posição de
+  comando (início, depois de `;` `&&` `||` `|` `(` `{`).
+- `aviso-risco.py` (artisan): `php ./artisan`, `php /x/artisan` e `php -d x artisan` com `migrate:fresh`, `migrate:refresh`
+  e `db:wipe` bloqueiam.
+- `kit/coletar.py` e `kit/perfil.py`: no Windows `netstat`, `sc`, `schtasks`, `nltest`, `hostname` e `powershell` rodam por
+  caminho completo em `%SystemRoot%\System32` (a partir do ambiente), sem procurar na pasta atual; `git`/`claude`/`docker`
+  só em pastas absolutas do PATH. Teste com `.bat`/`.cmd` plantado na pasta atual.
+- `kit/coletar.py`: portas efêmeras (32768 ou mais no Linux, 49152 ou mais no Windows) não contam como "mudou".
+- `instalar.py`: `--voltar` sem pasta só considera `kit-AAAAMMDD-HHMMSS` válido e confere link também em `arquivos/` e
+  `novos/`; teste da mensagem "mudou depois da instalação" do `settings.json` na simulação.
+- Negação de leitura de `.env` também para `.env.bak`, `.backup`, `.old`, `.ci` e `.live`; `settings.md` diz que a lista
+  não é uma barreira completa.
+
 ## 4.0-beta.2
 Rodada 2 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real.
 - `aviso-risco.py`: prefixos que antes derrubavam o bloqueio agora valem como se não existissem: `X=1 cmd`, `\cmd`,

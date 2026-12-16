@@ -260,7 +260,8 @@ class TestColeta(unittest.TestCase):
                      ".ssh", ".credentials", "zabbix_server.conf", "psutil", "tasklist", "wmic"]:
             self.assertNotIn(ruim, fonte, ruim)
         usos = re.findall(r"os\.environ[^\n]*", fonte)
-        self.assertTrue(all("CLAUDE_CONFIG_DIR" in u for u in usos), usos)
+        # so CLAUDE_CONFIG_DIR e, para achar o programa a rodar, PATH/SystemRoot/windir (nunca o ambiente inteiro)
+        self.assertTrue(all("CLAUDE_CONFIG_DIR" in u or '("PATH", "SystemRoot", "windir")' in u for u in usos), usos)
 
     def test_crontab_nao_vaza_conteudo(self):
         with casa_falsa() as (home, _):

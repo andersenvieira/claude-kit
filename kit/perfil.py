@@ -29,6 +29,7 @@ import argparse
 import difflib
 import ipaddress
 import codecs
+import ntpath
 import os
 import re
 import socket
@@ -179,16 +180,59 @@ def decodificar(dados, codificacao):
     return bytes(dados).decode(codificacao or "utf-8", errors="replace")
 
 
+# Programas do Windows que ficam em %SystemRoot%\System32: chamados SEMPRE por caminho completo, nunca por nome
+# (nome solto deixaria o Windows achar um netstat.exe plantado na pasta atual).
+_SYSTEM32 = {"netstat": "netstat.exe", "sc": "sc.exe", "schtasks": "schtasks.exe", "nltest": "nltest.exe",
+             "hostname": "hostname.exe", "powershell": r"WindowsPowerShell\v1.0\powershell.exe"}
+RX_NOME_PROGRAMA = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}")
+_EXTENSOES_WINDOWS = (".exe", ".com", ".cmd", ".bat")
+
+
+def resolver_programa(nome, sistema=None, env=None, cwd=None):
+    """Caminho do programa a rodar, ou None (nao achou / nome estranho). Nunca procura na pasta atual.
+    Windows: netstat, sc, schtasks, powershell... vao por %SystemRoot%\\System32 (sem checar se existe: se faltar, a
+    execucao falha e a fonte fica 'nao coletada'). Outros (git, claude, docker...): so pastas ABSOLUTAS do PATH,
+    sem entrada vazia, '.' nem a propria pasta atual."""
+    sistema = sistema or sistema_atual()
+    env = env if env is not None else {k: os.environ[k] for k in ("PATH", "SystemRoot", "windir") if k in os.environ}
+    if not isinstance(nome, str) or not RX_NOME_PROGRAMA.fullmatch(nome):
+        return None
+    windows = sistema == "Windows"
+    base = nome[:-4] if windows and nome.lower().endswith(".exe") else nome
+    if windows and base.lower() in _SYSTEM32:
+        raiz = env.get("SystemRoot") or env.get("windir") or "C:\\Windows"
+        return ntpath.join(raiz, "System32", _SYSTEM32[base.lower()])
+    try:
+        atual = os.path.normcase(os.path.abspath(cwd if cwd is not None else os.getcwd()))
+    except OSError:
+        atual = None
+    tem_ext = windows and nome.lower().endswith(_EXTENSOES_WINDOWS)
+    nomes = [nome] if (not windows or tem_ext) else [nome + e for e in _EXTENSOES_WINDOWS]
+    for pasta in str(env.get("PATH") or "").split(os.pathsep):
+        pasta = pasta.strip().strip('"')
+        if not pasta or not os.path.isabs(pasta) or os.path.normcase(os.path.abspath(pasta)) == atual:
+            continue
+        for n in nomes:
+            candidato = os.path.join(pasta, n)
+            if os.path.isfile(candidato) and (windows or os.access(candidato, os.X_OK)):
+                return candidato
+    return None
+
+
 def _executar(args, timeout=5, sistema=None):
     """Roda 1 comando de leitura, sem shell. Qualquer falha devolve None."""
     sistema = sistema or sistema_atual()
+    codificacao = codificacao_de(args[0], sistema)
+    exe = resolver_programa(args[0], sistema)
+    if exe is None:
+        return None
     try:
-        p = subprocess.run(args, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, shell=False)
+        p = subprocess.run([exe] + list(args[1:]), capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, shell=False)
     except Exception:
         return None
     if p.returncode != 0:
         return None
-    return decodificar(p.stdout, codificacao_de(args[0], sistema))
+    return decodificar(p.stdout, codificacao)
 
 
 # ---------- leitura da saida dos comandos ----------

@@ -1002,6 +1002,117 @@ class TestNegacoesDeEnvComSufixo(unittest.TestCase):
             self.assertTrue(r.startswith("Read(") and r.endswith(")"), r)
 
 
+class TestRodada3Voltar(unittest.TestCase):
+    """Rodada 3: --voltar sem pasta aplica o nome do backup, links nas subpastas de arquivos/ e novos/ e a
+    mensagem do settings.json. Mutacao conferida: `mexeu = False` na simulacao do settings faz o 1o teste falhar."""
+
+    def rodar(self, home, *args, **kw):
+        return rodar(INSTALAR, *args, home=home, **kw)
+
+    def test_simulacao_do_settings_diz_que_mudou_depois_da_instalacao(self):
+        with casa_falsa() as (home, claude):
+            montar_ambiente(claude)
+            self.rodar(home, "--aplicar")
+            r = self.rodar(home, "--voltar")
+            self.assertIn("settings.json: devolve o de antes", r.stdout)
+            linha = [l for l in r.stdout.splitlines() if "settings.json: devolve" in l][0]
+            self.assertNotIn("mudou depois", linha, "settings intacto nao pode dizer que mudou")
+            s = json.loads((claude / "settings.json").read_text(encoding="utf-8"))
+            s["model"] = "mudei-depois"
+            (claude / "settings.json").write_text(json.dumps(s), encoding="utf-8")
+            r = self.rodar(home, "--voltar")
+            linha = [l for l in r.stdout.splitlines() if "settings.json: devolve" in l][0]
+            self.assertIn("(mudou depois da instalação: o atual vai para novos/)", linha)
+
+    def test_simulacao_do_settings_criado_pelo_kit_tambem_avisa(self):
+        with casa_falsa() as (home, claude):
+            self.rodar(home, "--aplicar")  # sem settings antes: o kit cria
+            (claude / "settings.json").write_text('{"model": "x"}', encoding="utf-8")
+            r = self.rodar(home, "--voltar")
+            linha = [l for l in r.stdout.splitlines() if "settings.json: move o criado" in l][0]
+            self.assertIn("mudou depois da instalação", linha)
+
+    def test_voltar_sem_pasta_ignora_pasta_com_nome_fora_do_padrao(self):
+        with casa_falsa() as (home, claude):
+            montar_ambiente(claude)
+            self.rodar(home, "--aplicar")
+            real = next((claude / "backups").glob("kit-*"))
+            shutil.copytree(real, claude / "backups" / "kit-zzz")
+            shutil.copytree(real, claude / "backups" / "kit-9999")
+            r = self.rodar(home, "--voltar")
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn(real.name, r.stdout)
+            self.assertNotIn("kit-zzz", r.stdout)
+            self.assertNotIn("kit-9999", r.stdout)
+
+    def test_voltar_sem_pasta_ignora_backup_que_e_link(self):
+        with casa_falsa() as (home, claude):
+            montar_ambiente(claude)
+            self.rodar(home, "--aplicar")
+            real = next((claude / "backups").glob("kit-*"))
+            fora = home / "fora" / "kit-20990101-000000"
+            fora.parent.mkdir()
+            shutil.copytree(real, fora)
+            try:
+                (claude / "backups" / "kit-20990101-000000").symlink_to(fora, target_is_directory=True)
+            except OSError:
+                self.skipTest("sem link simbólico")
+            r = self.rodar(home, "--voltar")
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn(real.name, r.stdout)
+            self.assertNotIn("20990101", r.stdout)
+
+    def test_subpasta_de_arquivos_que_e_link_aborta_sem_mexer(self):
+        with casa_falsa() as (home, claude):
+            montar_ambiente(claude)
+            self.rodar(home, "--aplicar")
+            backup = next((claude / "backups").glob("kit-*"))
+            fora = home / "fora"
+            shutil.move(str(backup / "arquivos" / "agents"), str(fora))
+            try:
+                (backup / "arquivos" / "agents").symlink_to(fora, target_is_directory=True)
+            except OSError:
+                self.skipTest("sem link simbólico")
+            antes = snapshot(claude)
+            r = self.rodar(home, "--voltar", "--aplicar")
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn("link", r.stdout)
+            self.assertEqual(snapshot(claude), antes)
+
+    def test_subpasta_de_novos_que_e_link_aborta_e_nao_escreve_fora(self):
+        with casa_falsa() as (home, claude):
+            montar_ambiente(claude)
+            self.rodar(home, "--aplicar")
+            backup = next((claude / "backups").glob("kit-*"))
+            fora = home / "fora"
+            fora.mkdir()
+            (backup / "novos").mkdir(exist_ok=True)
+            try:
+                (backup / "novos" / "agents").symlink_to(fora, target_is_directory=True)
+            except OSError:
+                self.skipTest("sem link simbólico")
+            antes = snapshot(claude)
+            r = self.rodar(home, "--voltar", "--aplicar")
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn("link", r.stdout)
+            self.assertEqual(list(fora.iterdir()), [], "escreveu através do link")
+            self.assertEqual(snapshot(claude), antes)
+
+
+class TestNegacoesDeEnvBackup(unittest.TestCase):
+    def test_cobre_copias_comuns_de_env(self):
+        regras = " ".join(inst.NEGACOES_LEITURA)
+        for suf in ("bak", "backup", "old", "ci", "live"):
+            self.assertIn(f"Read(//**/.env.{suf})", regras, suf)
+
+    def test_settings_md_documenta_o_limite_da_lista(self):
+        t = (RAIZ / "settings.md").read_text(encoding="utf-8")
+        for suf in ("bak", "backup", "old", "ci", "live"):
+            self.assertIn(f"`{suf}`", t)
+        self.assertIn("fora da lista", t)
+        self.assertIn("não é uma barreira completa", t)
+
+
 class TestTravaDeHash(unittest.TestCase):
     def test_mudou_rules_durante_a_instalacao_desfaz_o_kit(self):
         with casa_falsa() as (home, claude):

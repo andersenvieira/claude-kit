@@ -66,7 +66,8 @@ MARCA_KIT = "<!-- claude-kit"  # primeira linha do CLAUDE.md que o kit instala
 # "**/.env" so vale a partir da pasta onde a sessao comecou; "//**/.env" vale em qualquer lugar do disco.
 # Lista explicita de sufixos (e nao ".env.*"): deny vence allow e a regra "!" so vale a partir da pasta da sessao,
 # entao um curinga negaria tambem o .env.example. Sufixo fora da lista segue legivel: o dono acrescenta o dele.
-_SUFIXOS_ENV = ("local", "production", "development", "staging", "test", "prod", "dev", "stage", "homolog")
+_SUFIXOS_ENV = ("local", "production", "development", "staging", "test", "prod", "dev", "stage", "homolog",
+                "bak", "backup", "old", "ci", "live")
 NEGACOES_LEITURA = (("Read(//**/.env)",)
                     + tuple(f"Read(//**/.env.{s})" for s in _SUFIXOS_ENV)
                     + ("Read(//**/.env.*.local)", "Read(~/.ssh/**)"))
@@ -527,6 +528,17 @@ def _conferir_links_da_volta(backup, destino, m):
         _recusar_link(destino / rel, rel)
     for rel in m.get("substituidos", []):
         _recusar_link(backup / "arquivos" / rel, f"cópia de {rel} no backup")
+    # pastas de DENTRO de arquivos/ e novos/ (hooks/, agents/...): link ali levaria a escrita para fora
+    for rel in m.get("substituidos", []):
+        pai = _pai_que_e_link(backup / "arquivos" / rel, rel)
+        if pai is not None:
+            raise ErroInstalacao(f"cópia de {rel} no backup: a pasta '{pai.name}' é um link simbólico; "
+                                 "não escrevo através de link e não mexi em nada.")
+    for rel in list(m.get("criados", [])) + list(m.get("substituidos", [])) + ["settings.json"]:
+        pai = _pai_que_e_link(backup / "novos" / rel, rel)
+        if pai is not None:
+            raise ErroInstalacao(f"novos/{rel}: a pasta '{pai.name}' é um link simbólico; "
+                                 "não escrevo através de link e não mexi em nada.")
     if m.get("settings", {}).get("mudou"):
         _recusar_link(destino / "settings.json", "settings.json")
         _recusar_link(backup / "arquivos" / "settings.json", "cópia do settings.json no backup")
@@ -655,6 +667,10 @@ def escolher_backup(destino, pedido):
         return p
     candidatos = sorted(pasta.glob("kit-*"), reverse=True) if pasta.is_dir() else []
     for c in candidatos:
+        try:
+            _conferir_pasta_de_backup(c, pasta)  # so kit-AAAAMMDD-HHMMSS, dentro de backups/ e sem link
+        except ErroInstalacao:
+            continue
         try:
             m = json.loads((c / "manifesto.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):

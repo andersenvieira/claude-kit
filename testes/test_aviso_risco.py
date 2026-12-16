@@ -429,6 +429,256 @@ class TestEscritaNoClaude(unittest.TestCase):
             self.assertNotEqual(classificar(c, "Bash"), BLOQUEIA, c)
 
 
+def _tempo(f):
+    import time
+    t0 = time.time()
+    r = f()
+    return time.time() - t0, r
+
+
+def _grande(trecho, n=16000):
+    return (trecho * (n // len(trecho) + 1))[:n]
+
+
+class TestDesempenhoEOrcamento(unittest.TestCase):
+    """Rodada 3: o hook tem 5 s no settings; o orcamento do hook inteiro e 2 s. Comando acima de LIMITE_COMANDO nem passa
+    pelas regex (vira "revisar": deny curto). Abaixo do limite, nenhuma entrada ruim pode levar mais de 1 s."""
+
+    PESADOS = ["A=1;", 'X="', "A='", "x;", "$(", "'", '"', "`", "\\", "a b ", "b\"a ", "env ", "sudo ", "! ", "if ", "$a = ",
+               "x\n", "rm -r ", "ssh a ", "-c ", "cat ", "tee ", "cp ", ".claude ", "sed -i ", "<<E\n", "x=1 sudo ",
+               "(", "{", "A=$(", "A=1(", "\"rm ", "'rm -rf ", "rm -rf a ", "git push ", "\"\\\"", "php -d x ",
+               "cd ~/.claude/hooks; ", "tar x -C ", "truncate ", "chmod ", "A=\"x\" ", "A=1 ", "do ", "then ", "|", "&&",
+               "; ", "<<<", "<<'E' "]
+
+    def test_a_1_repetido_com_comando_perigoso_no_fim_bloqueia_em_menos_de_1s(self):
+        for tool, perigoso in (("PowerShell", r"Remove-Item -Recurse -Force C:\Users"), ("Bash", "reboot"),
+                               ("Bash", "rm -rf /"), ("PowerShell", "Stop-Computer")):
+            cmd = "A=1;" * 2500 + perigoso
+            self.assertLess(len(cmd), hook.LIMITE_COMANDO)
+            t, r = _tempo(lambda: classificar(cmd, tool))
+            self.assertLess(t, 1.0, (tool, perigoso, t))
+            self.assertEqual(r, BLOQUEIA, (tool, perigoso))
+
+    def test_entradas_ruins_no_limite_nao_passam_de_1s(self):
+        lentos = []
+        for trecho in self.PESADOS:
+            cmd = _grande(trecho, hook.LIMITE_COMANDO)
+            for tool in ("Bash", "PowerShell"):
+                t, _ = _tempo(lambda: classificar(cmd, tool))
+                if t >= 1.0:
+                    lentos.append(f"{tool} {trecho!r}: {t:.2f}s")
+        self.assertEqual(lentos, [])
+
+    def test_ruim_no_inicio_e_perigoso_no_fim_tambem(self):
+        lentos = []
+        for trecho in self.PESADOS:
+            cmd = _grande(trecho, hook.LIMITE_COMANDO - 40) + "\nreboot"
+            t, _ = _tempo(lambda: classificar(cmd, "Bash"))
+            if t >= 1.0:
+                lentos.append(f"{trecho!r}: {t:.2f}s")
+        self.assertEqual(lentos, [])
+
+    def test_acima_do_limite_pede_revisao_sem_analisar(self):
+        for cmd in ("echo ola " * 3000, "A=1;" * 40000, "a" * 150_000, "x\n" * 80_000 + "reboot"):
+            self.assertGreater(len(cmd), hook.LIMITE_COMANDO)
+            t, r = _tempo(lambda: hook.decidir({"tool_name": "Bash", "tool_input": {"command": cmd}}))
+            self.assertLess(t, 0.5, len(cmd))
+            self.assertEqual(r[0], "deny")
+            self.assertIn("grande demais", r[1])
+            self.assertLess(len(r[1]), 200, "texto curto")
+
+    def test_no_limite_exato_ainda_analisa_e_um_a_mais_pede_revisao(self):
+        base = "echo " + "a" * (hook.LIMITE_COMANDO - 5)
+        self.assertEqual(len(base), hook.LIMITE_COMANDO)
+        self.assertEqual(classificar(base), PASSA)
+        self.assertEqual(classificar(base + "a"), BLOQUEIA)
+        self.assertEqual(classificar("reboot; " + "a" * (hook.LIMITE_COMANDO - 8)), BLOQUEIA)
+
+    def test_limite_e_de_16_kb(self):
+        self.assertEqual(hook.LIMITE_COMANDO, 16 * 1024)
+
+    def test_processo_com_150_kb_devolve_deny_rapido(self):
+        with casa_falsa() as (home, _):
+            cmd = "A=1;" * 40000 + "echo oi"
+            t, r = _tempo(lambda: rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(
+                {"tool_name": "Bash", "tool_input": {"command": cmd}}), AVISO_RISCO_LOG=str(Path(home) / "log.txt")))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertLess(t, 1.5)
+            saida = json.loads(r.stdout)["hookSpecificOutput"]
+            self.assertEqual(saida["permissionDecision"], "deny")
+            self.assertIn("grande demais", saida["permissionDecisionReason"])
+            log = (Path(home) / "log.txt").read_text(encoding="utf-8")
+            self.assertIn("grande demais", log)
+            self.assertLess(len(log), 600, "o log guarda so um trecho do comando")
+
+    def test_processo_com_entrada_ruim_dentro_do_limite_responde_dentro_do_orcamento(self):
+        with casa_falsa() as (home, _):
+            for cmd in ("A=1;" * 2500 + "reboot", "'" * 16000, 'X="' * 5000):
+                t, r = _tempo(lambda: rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(
+                    {"tool_name": "Bash", "tool_input": {"command": cmd}}), AVISO_RISCO_LOG=str(Path(home) / "log.txt")))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertLess(t, 2.0, cmd[:12])
+
+    def test_corte_de_seguranca_por_tempo_vira_revisar(self):
+        # defesa em profundidade (POSIX): se a analise passar do orcamento, o hook pede revisao em vez de estourar
+        import re
+        import signal
+        if not hasattr(signal, "setitimer"):
+            self.skipTest("sem setitimer")
+        antigo = hook.BLOQUEAR
+        try:
+            hook.BLOQUEAR = [(re.compile(r"(a+)+$"), "lento")]  # backtracking exponencial de proposito
+            t, r = _tempo(lambda: hook.decidir({"tool_name": "Bash", "tool_input": {"command": "a" * 60 + "b"}}))
+        finally:
+            hook.BLOQUEAR = antigo
+        self.assertLess(t, 3.0)
+        self.assertEqual(r[0], "deny")
+        self.assertIn("tempo", r[1])
+
+
+class TestIfWhileUntilSoEmPosicaoDeComando(unittest.TestCase):
+    def test_palavra_solta_nao_bloqueia(self):
+        for c in ("echo if reboot then", "echo while reboot", "echo until reboot", "echo oi if reboot",
+                  "printf '%s' if reboot", "grep if reboot arquivo", "cat arquivo while reboot", "ls elif reboot",
+                  "echo a b if rm -rf / x"):
+            self.assertNotEqual(classificar(c), BLOQUEIA, c)
+
+    def test_em_posicao_de_comando_continua_bloqueando(self):
+        for c in ("if reboot; then :; fi", "while reboot; do :; done", "until reboot; do :; done",
+                  "echo oi; if reboot; then :; fi", "true && if reboot; then :; fi", "x | while reboot; do :; done",
+                  "(if reboot; then :; fi)", "{ if reboot; then :; fi; }", "echo a\nif reboot; then :; fi",
+                  "if ! reboot; then :; fi", "if X=1 reboot; then :; fi", "if sudo reboot; then :; fi",
+                  "elif reboot; then :", "if rm -rf /; then :; fi", "  if reboot; then :; fi",
+                  "bash -c 'if reboot; then :; fi'", "ssh h 'while reboot; do :; done'"):
+            self.assertEqual(classificar(c), BLOQUEIA, c)
+
+
+class TestPhpArtisanComCaminhoEOpcoes(unittest.TestCase):
+    def test_bloqueia(self):
+        for sub in ("migrate:fresh", "migrate:refresh", "db:wipe"):
+            for pre in ("php artisan {}", "php ./artisan {}", "php /var/www/app/artisan {}",
+                        "php -d memory_limit=-1 artisan {}", "php -d x artisan {}", "php8.2 ./artisan {}",
+                        "php -d a=1 -d b=2 /x/artisan {}", "./artisan {}", "/var/www/app/artisan {}",
+                        "sudo php /x/artisan {} --force", "cd app && php ./artisan {}", "php artisan --env=local {}",
+                        "php ./artisan {} --seed", "X=1 php ./artisan {}", "php.exe artisan {}", r"php C:\app\artisan {}"):
+                c = pre.format(sub)
+                self.assertEqual(classificar(c), BLOQUEIA, c)
+
+    def test_outros_comandos_artisan_e_texto_nao_bloqueiam(self):
+        for c in ("php artisan migrate", "php ./artisan route:list", "php -d x artisan cache:clear",
+                  "./artisan migrate --force", "php -v", "php script.php migrate:fresh-nao",
+                  "echo php ./artisan migrate:fresh", "git commit -m 'php ./artisan migrate:fresh'",
+                  "grep -rn 'artisan migrate:fresh' docs"):
+            self.assertNotEqual(classificar(c), BLOQUEIA, c)
+
+
+class TestAtribuicoesAntesDoComando(unittest.TestCase):
+    """Limite de atribuicoes VAR=valor antes do comando: 16 (era 8). Acima disso o comando fica fora do padrao."""
+
+    def test_ate_16_atribuicoes_bloqueiam(self):
+        for n in (1, 8, 9, 12, 16):
+            pre = " ".join(f"V{i}=1" for i in range(n)) + " "
+            for c in ("reboot", "rm -rf /", "pkill claude"):
+                self.assertEqual(classificar(pre + c), BLOQUEIA, (n, c))
+
+    def test_valor_com_aspas_e_espacos_nas_atribuicoes(self):
+        self.assertEqual(classificar('A="a b" B=\'c d\' C=1 reboot'), BLOQUEIA)
+
+    def test_limite_esta_documentado(self):
+        self.assertEqual(hook.MAX_ATRIBUICOES, 16)
+        pre = " ".join(f"V{i}=1" for i in range(hook.MAX_ATRIBUICOES + 1)) + " "
+        self.assertNotEqual(classificar(pre + "reboot"), BLOQUEIA, "acima do limite: documentado como fora do padrao")
+
+
+KIT_ESCREVE_AVISA_R3 = [
+    # caminho relativo depois de cd/pushd
+    "cd ~/.claude/hooks && echo x > aviso-risco.py", "cd ~/.claude/hooks; sed -i s/a/b/ aviso-risco.py",
+    "cd $HOME/.claude/hooks && cp /tmp/x.py aviso-risco.py", "cd ~/.claude/hooks && rm aviso-risco.py",
+    "cd ~/.claude/backups/kit-1 && rm manifesto.json", "pushd ~/.claude/hooks && echo x | tee freio-pausa.py",
+    "cd ~/.claude/hooks && chmod 000 aviso-risco.py", "cd ~/.claude/hooks && touch novo.py",
+    "cd ~/.claude/hooks && tar xzf /tmp/b.tgz", "cd /home/maria/.claude/hooks && mv /tmp/a.py a.py",
+    "cd '~/.claude/hooks' && echo x >> aviso-risco.py", "cd ~/.claude/hooks/ && perl -pi -e s/a/b/ aviso-risco.py",
+    "cd ~/.claude && git checkout -- hooks", "cd ~/.claude && git stash",
+    # chmod, mv da pasta toda
+    "chmod 000 ~/.claude/hooks/x.py", "chmod -R 777 ~/.claude/hooks", "chown root ~/.claude/settings.json",
+    "mv ~/.claude ~/.claude.old", "mv ~/.claude /tmp/claude-velho", "rm -rf ~/.claude", "mv $HOME/.claude $HOME/.claude-x",
+    # CLAUDE_CONFIG_DIR
+    "echo x > $CLAUDE_CONFIG_DIR/settings.json", "echo x > ${CLAUDE_CONFIG_DIR}/hooks/a.py",
+    "sed -i s/a/b/ $CLAUDE_CONFIG_DIR/settings.json", "cp x.py $CLAUDE_CONFIG_DIR/hooks/x.py",
+    "rm $CLAUDE_CONFIG_DIR/hooks/x.py", "chmod 000 \"$CLAUDE_CONFIG_DIR/hooks/x.py\"",
+    "export CLAUDE_CONFIG_DIR=/x; echo x > $CLAUDE_CONFIG_DIR/settings.json",
+    # git -C, cp -t, install -t, tar -C
+    "git -C ~/.claude checkout hooks", "git -C ~/.claude checkout -- hooks/aviso-risco.py", "git -C ~/.claude stash",
+    "git -C $HOME/.claude/hooks apply /tmp/p.diff", "git -C ~/.claude pull",
+    "cp -t ~/.claude/hooks /tmp/x.py", "cp --target-directory=~/.claude/hooks x.py", "cp -r -t ~/.claude/hooks/ a b",
+    "install -t ~/.claude/hooks x.py", "mv -t ~/.claude/hooks x.py",
+    "tar -C ~/.claude xzf /tmp/b.tgz", "tar xzf /tmp/b.tgz -C ~/.claude/hooks", "tar -xf /tmp/b.tar --directory ~/.claude",
+    "tar -x -f /tmp/b.tar -C $HOME/.claude/backups", "tar --extract --file /tmp/b.tar -C ~/.claude/hooks",
+    # truncate
+    "truncate -s 0 ~/.claude/settings.json", "truncate -s0 ~/.claude/hooks/aviso-risco.py",
+]
+KIT_ESCREVE_AVISA_PS_R3 = [
+    r"cd $HOME\.claude\hooks; Set-Content aviso-risco.py x", r"Set-Location ~\.claude\hooks; Remove-Item aviso-risco.py",
+    r"cd $HOME\.claude\hooks; echo x > aviso-risco.py", r"Set-Content $env:CLAUDE_CONFIG_DIR\settings.json x",
+    r"Move-Item $HOME\.claude $HOME\.claude.old", r"Remove-Item -Recurse $HOME\.claude",
+    r"'x' | Out-File $env:CLAUDE_CONFIG_DIR\hooks\a.py", r"echo x > %CLAUDE_CONFIG_DIR%\settings.json",
+    r"pushd $HOME\.claude\hooks; Add-Content a.py x",
+]
+KIT_PASSA_R3 = [
+    "cd ~/.claude/hooks && ls", "cd ~/.claude/hooks && cat aviso-risco.py", "cd ~/.claude/hooks && grep -n foo aviso-risco.py",
+    "cd ~/.claude/hooks && python3 aviso-risco.py < /tmp/x", "cd ~/.claude/hooks && cp aviso-risco.py /tmp/x.py",
+    "cd ~/.claude/hooks && echo x > /tmp/y", "cd ~/.claude && git status", "cd ~/.claude && git log --oneline",
+    "cd ~/.claude && git diff", "git -C ~/.claude status", "git -C ~/.claude log --oneline", "git -C ~/.claude diff",
+    "tar czf /tmp/b.tgz -C ~/.claude hooks", "tar -C ~/.claude -czf /tmp/b.tgz hooks", "tar tzf /tmp/b.tgz -C ~/.claude",
+    "cp ~/.claude/hooks/x.py /tmp/", "cat $CLAUDE_CONFIG_DIR/settings.json", "ls $CLAUDE_CONFIG_DIR/hooks",
+    "echo x > $CLAUDE_CONFIG_DIR/local/estado.md", "mv /tmp/a /tmp/b", "chmod 600 /tmp/x", "echo hi > ~/.claude/local/x",
+    "cd ~/.claude/local && echo x > estado.md", "cd ~/.claude && sed -i s/a/b/ agents/dev.md", "cd /tmp && echo x > hooks.txt",
+    "cd ~/.claude/hooks && cd /tmp && echo x > y.txt", "cp -t /tmp/dest ~/.claude/hooks/x.py", "ls ~/.claude",
+    "chmod +x ~/.claude/local/x.sh",
+]
+KIT_PASSA_PS_R3 = [
+    r"cd $HOME\.claude\hooks; Get-Content aviso-risco.py", r"Get-Content $env:CLAUDE_CONFIG_DIR\settings.json",
+    r"Set-Location ~\.claude\hooks; Get-ChildItem", r"Set-Content $env:CLAUDE_CONFIG_DIR\local\x.md x",
+]
+
+
+class TestEscritaNoClaudeRodada3(unittest.TestCase):
+    def test_bash_avisa(self):
+        erros = [c for c in KIT_ESCREVE_AVISA_R3 if classificar(c, "Bash") != AVISA]
+        self.assertEqual(erros, [])
+
+    def test_powershell_avisa(self):
+        erros = [c for c in KIT_ESCREVE_AVISA_PS_R3 if classificar(c, "PowerShell") != AVISA]
+        self.assertEqual(erros, [])
+
+    def test_leitura_e_fora_do_kit_passa_calado(self):
+        erros = [c for c in KIT_PASSA_R3 if classificar(c, "Bash") != PASSA]
+        self.assertEqual(erros, [])
+        erros = [c for c in KIT_PASSA_PS_R3 if classificar(c, "PowerShell") != PASSA]
+        self.assertEqual(erros, [])
+
+    def test_nada_disso_vira_bloqueio(self):
+        for c in KIT_ESCREVE_AVISA_R3:
+            self.assertNotEqual(classificar(c, "Bash"), BLOQUEIA, c)
+
+    def test_truncate_no_claude_nao_usa_a_mensagem_de_sql(self):
+        for c in ("truncate -s 0 ~/.claude/settings.json", "truncate -s0 $CLAUDE_CONFIG_DIR/hooks/x.py"):
+            r = hook.decidir({"tool_name": "Bash", "tool_input": {"command": c}})
+            self.assertEqual(r[0], "warn", c)
+            self.assertNotIn("SQL", r[1], c)
+            self.assertIn("settings, hooks ou backups", r[1])
+
+    def test_truncate_de_arquivo_comum_tambem_nao_diz_sql_e_sql_continua_dizendo(self):
+        r = hook.decidir({"tool_name": "Bash", "tool_input": {"command": "truncate -s 0 /tmp/x.log"}})
+        self.assertEqual(r[0], "warn")
+        self.assertNotIn("SQL", r[1])
+        self.assertIn("arquivo", r[1])
+        for c in ("TRUNCATE TABLE users", "echo 'x'; DROP TABLE users", "drop database x"):
+            r = hook.decidir({"tool_name": "Bash", "tool_input": {"command": c}})
+            self.assertEqual(r[0], "warn", c)
+            self.assertIn("SQL", r[1], c)
+
+
 class TestEntrada(unittest.TestCase):
     def test_ferramentas_aceitas_e_ignoradas(self):
         self.assertIsNotNone(hook.decidir({"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}))

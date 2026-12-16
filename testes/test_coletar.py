@@ -3,6 +3,7 @@ Nada roda comando de verdade: o executor é falso (ou o subprocess é trocado po
 Windows: SIMULADO (não testado em Windows real)."""
 import io
 import json
+import ntpath
 import os
 import re
 import stat
@@ -145,7 +146,7 @@ class TestColeta(unittest.TestCase):
     def test_windows_com_saida_nativa_em_cp850_e_powershell_em_utf8(self):
         """Pipeline de verdade (decodificação), subprocess trocado por bytes: netstat em cp850 com byte inválido."""
         def run(args, **kw):
-            prog = os.path.basename(args[0]).lower()
+            prog = ntpath.basename(args[0]).lower()
             if prog.startswith("netstat"):
                 return mock.Mock(returncode=0, stdout=NETSTAT_CP850)
             if prog.startswith("schtasks"):
@@ -267,6 +268,28 @@ class TestMudancas(unittest.TestCase):
         self.assertIn("/: 50% -> 63%", junto)            # 13 pontos
         self.assertIn("/var/www: 85% -> 92%", junto)     # cruzou 90%
         self.assertNotIn("/home", junto)                 # 40 -> 41: ruído, não conta
+
+    def test_porta_efemera_nao_conta_como_mudanca(self):
+        base = {"sistema": "Linux", "portas": ["22/rede", "40000/local", "32767/rede"]}
+        for so, efemeras, normais in (("Linux", ["32768/local", "45000/rede", "60999/local"], ["32767/rede"]),
+                                      ("Windows", ["49152/rede", "50000/local", "65535/rede"], ["49151/rede", "32768/rede"])):
+            antes = {"portas": ["22/rede"]}
+            depois = {"sistema": so, "portas": ["22/rede"] + efemeras}
+            self.assertEqual(co.mudancas(antes, depois), [], so)
+            self.assertEqual(co.mudancas({"portas": ["22/rede"] + efemeras}, {"sistema": so, "portas": ["22/rede"]}), [], so)
+            for n in normais:
+                ms = co.mudancas(antes, {"sistema": so, "portas": ["22/rede", n]})
+                self.assertEqual(len(ms), 1, (so, n))
+                self.assertIn(n, ms[0])
+        # porta de servico de verdade continua sendo mudanca
+        ms = co.mudancas({"portas": ["22/rede"]}, {"sistema": "Linux", "portas": ["22/rede", "5432/local", "50000/rede"]})
+        self.assertEqual(len(ms), 1)
+        self.assertIn("5432/local", ms[0])
+        self.assertNotIn("50000", ms[0])
+
+    def test_porta_efemera_continua_aparecendo_na_lista_do_resumo(self):
+        d = estado({**LINUX, "ss": SS + "LISTEN 0 128 0.0.0.0:40000 0.0.0.0:*\n"})
+        self.assertIn("40000/rede", d["portas"])
 
     def test_disco_limiares(self):
         def mud(a, b):
@@ -451,6 +474,82 @@ class TestComoProcesso(unittest.TestCase):
                 (claude / "local" / "estado-maquina.json").read_text(encoding="utf-8")
             for ruim in ("12345678901", "EMPRESA-CORP"):
                 self.assertNotIn(ruim, tudo)
+
+
+class TestProgramaPorCaminhoSeguro(unittest.TestCase):
+    """Rodada 3: no Windows os programas do sistema vao por caminho completo e git/claude nunca saem da pasta atual."""
+
+    ENV = {"SystemRoot": "C:\\Windows"}
+
+    def test_programas_do_sistema_vao_pelo_caminho_completo_no_windows(self):
+        esperado = {"netstat": "C:\\Windows\\System32\\netstat.exe", "sc": "C:\\Windows\\System32\\sc.exe",
+                    "schtasks": "C:\\Windows\\System32\\schtasks.exe",
+                    "powershell": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}
+        for nome, caminho in esperado.items():
+            self.assertEqual(pf.resolver_programa(nome, "Windows", env=self.ENV), caminho, nome)
+
+    def test_systemroot_vem_do_ambiente_e_tem_valor_padrao(self):
+        self.assertEqual(pf.resolver_programa("netstat", "Windows", env={"SystemRoot": "D:\\WIN"}),
+                         "D:\\WIN\\System32\\netstat.exe")
+        self.assertEqual(pf.resolver_programa("netstat", "Windows", env={}), "C:\\Windows\\System32\\netstat.exe")
+
+    def plantar(self, pasta, nomes):
+        for n in nomes:
+            (Path(pasta) / n).write_text("@echo plantado\n", encoding="utf-8")
+
+    def test_git_e_claude_nunca_resolvem_na_pasta_atual(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.plantar(d, ["git.bat", "git.cmd", "git.exe", "claude.cmd", "netstat.cmd", "netstat.bat"])
+            for path in ("", ".", os.pathsep + ".", os.pathsep.join(["", ".", "relativa"]), d, os.pathsep.join([".", d])):
+                env = dict(self.ENV, PATH=path)
+                for nome in ("git", "claude"):
+                    self.assertIsNone(pf.resolver_programa(nome, "Windows", env=env, cwd=d), (nome, path))
+                    self.assertIsNone(pf.resolver_programa(nome, "Linux", env=env, cwd=d), (nome, path))
+                self.assertEqual(pf.resolver_programa("netstat", "Windows", env=env, cwd=d),
+                                 "C:\\Windows\\System32\\netstat.exe")
+
+    def test_git_acha_no_path_absoluto_que_nao_e_a_pasta_atual(self):
+        with tempfile.TemporaryDirectory() as atual, tempfile.TemporaryDirectory() as bom:
+            self.plantar(atual, ["git.bat"])
+            self.plantar(bom, ["git.exe"])
+            env = dict(self.ENV, PATH=os.pathsep.join([".", atual, bom]))
+            self.assertEqual(pf.resolver_programa("git", "Windows", env=env, cwd=atual), os.path.join(bom, "git.exe"))
+
+    def test_nome_com_pasta_ou_estranho_e_recusado(self):
+        for nome in ("..\\git", "./git", "/bin/sh", "a b", "", "git;calc"):
+            self.assertIsNone(pf.resolver_programa(nome, "Windows", env=self.ENV), nome)
+
+    def test_executar_usa_o_caminho_completo_e_ignora_bat_plantado_na_pasta_atual(self):
+        chamadas = []
+
+        def run(args, **kw):
+            chamadas.append(list(args))
+            return mock.Mock(returncode=0, stdout=b"ok")
+
+        with tempfile.TemporaryDirectory() as d:
+            self.plantar(d, ["netstat.cmd", "netstat.bat", "sc.bat", "schtasks.cmd", "powershell.bat", "git.bat"])
+            antes = os.getcwd()
+            os.chdir(d)
+            try:
+                with mock.patch.dict(os.environ, {"SystemRoot": "C:\\Windows", "PATH": os.pathsep.join(["", "."])}), \
+                        mock.patch.object(pf.subprocess, "run", side_effect=run), mock.patch.object(pf, "_oem", return_value="cp850"):
+                    ex = co.executar_de(sistema="Windows")
+                    for args in (["netstat", "-ano", "-p", "TCP"], ["sc", "query"], ["schtasks", "/query"],
+                                 ["powershell", "-NoProfile", "-Command", "x"]):
+                        self.assertEqual(ex(args), "ok")
+                    self.assertIsNone(ex(["git", "--version"]))  # nao resolve na pasta atual: nem chega a rodar
+            finally:
+                os.chdir(antes)
+        self.assertEqual(len(chamadas), 4)
+        for c in chamadas:
+            self.assertTrue(c[0].startswith("C:\\Windows\\System32\\"), c)
+            self.assertTrue(c[0].lower().endswith(".exe"), c)
+
+    def test_fonte_nao_usa_shutil_which_na_resolucao(self):
+        for nome in ("coletar.py", "perfil.py"):
+            texto = (KIT / nome).read_text(encoding="utf-8")
+            codigo = "\n".join(l for l in texto.splitlines() if not l.lstrip().startswith("#"))
+            self.assertNotIn("shutil.which(", codigo, nome)
 
 
 class TestFonte(unittest.TestCase):

@@ -15,8 +15,10 @@ quem quer contornar (variável, alias, base64, nome montado em pedaços). O que 
 import json
 import os
 import re
+import signal
 import sys
 import time
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 
 # Registro dos bloqueios (um por linha, segredos mascarados). Para o teste: AVISO_RISCO_LOG=<arquivo>.
@@ -24,10 +26,23 @@ LOG = Path(os.environ.get("AVISO_RISCO_LOG") or (Path.home() / ".claude/state/av
 _SEGREDO = re.compile(r"(?i)(senha|password|passwd|token|secret|api[_-]?key)(\s*[=:]\s*|\s+)\S+|(?<=\s-p)\S+")
 
 
+# Orcamento do hook inteiro: 2 s (o settings.json dá 5 s e estourar deixaria o comando passar sem conferência).
+# Comando maior que o limite nem passa pelas regex: vira "revisar" (deny curto). Abaixo dele, as regex são
+# lineares (quantificadores com teto) e, no Linux/macOS, um alarme de ORCAMENTO_S corta a análise e também pede revisão.
+LIMITE_COMANDO = 16 * 1024
+ORCAMENTO_S = 1.5
+MAX_ATRIBUICOES = 16  # "A=1 B=2 ... comando": até 16 atribuições antes do comando; com mais, o comando fica fora do padrão
+MSG_GRANDE = "comando grande demais para conferir (mais de 16 KB): divida em partes menores ou peça ok ao dono"
+MSG_DEMOROU = "a conferência do comando passou do tempo: divida em partes menores ou peça ok ao dono"
+# Dentro de um mesmo comando ("rm ... -rf", "git push ... --force"), o regex olha no máximo TRECHO_MAX caracteres adiante.
+# Sem esse teto, "rm rm rm ..." (uma palavra repetida) faz o regex reler o resto do texto a cada repetição (tempo quadrático).
+TRECHO_MAX = 2000
+
+
 def registrar(motivo, comando):
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
-        c = _SEGREDO.sub(r"\1=[oculto]", comando).replace("\n", " ")[:200]
+        c = _SEGREDO.sub(r"\1=[oculto]", comando[:1000]).replace("\n", " ")[:200]
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\t" + motivo + "\t" + c + "\n")
         os.chmod(LOG, 0o600)
@@ -45,14 +60,23 @@ for _f in (sys.stdin, sys.stdout):
 # ------------------------------------------------------------- posição de comando
 # Início da linha, depois de ; & | ( { crase, $(, then/do/else, de "-c"/"eval"/"ssh host" (o texto que vai rodar),
 # opcionalmente com sudo/env/xargs... na frente. Evita bloquear a palavra solta em echo/grep/commit.
-_PREFIXO = (r"(?:^|[;&|(\n{`]\s*|[\"']|\$\(\s*|\bthen\s+|\bdo\s+|\belse\s+|\b(?:if|elif|while|until)\s+"
+def _teto(padrao):
+    """Troca "[^...]*" por "[^...]{0,TRECHO_MAX}" no texto do padrão (o "?" de preguiçoso, se houver, continua valendo)."""
+    return re.sub(r"(\[\^(?:[^\]\\]|\\.)*\])\*", lambda m: m.group(1) + "{0,%d}" % TRECHO_MAX, padrao)
+
+
+_PREFIXO = (r"(?:(?:^\s*|[;&|(\n{`]\s*|[\"']|\$\(\s*|\bthen\s+|\bdo\s+|\belse\s+"
             r"|(?<=\s)-\w*c\s+[\"']?"
-            r"|\b(?:eval|exec)\s+[\"']?|\bssh\s+(?:-\S+\s+)*\S+\s+[\"']?)")
-# Antes do nome do comando pode vir: "!" (nega o resultado), atribuições "X=1 Y='a b'" (no máximo 8, cada uma com
-# "=" obrigatório: sem ambiguidade, não trava), "builtin" e a barra "\\rm" (ignora alias). Sem repetição aninhada.
-_LEAD = r"(?:!\s*)?(?:[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|\S*)\s+){0,8}(?:builtin\s+)?\\?"
-_P = (_PREFIXO + _LEAD + r"(?:(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|builtin|exec|stdbuf|timeout)\b[^;&|\n]*?\s)?"
-      r"(?:!\s*)?\\?(?:\S*/)?")
+            r"|\b(?:eval|exec)\s+[\"']?|\bssh\s+(?:-\S+\s+)*\S+\s+[\"']?)"
+            # if/elif/while/until: so valem em posição de comando real (início, depois de ; & | ( { ou de aspas de -c/ssh)
+            r"(?:(?:if|elif|while|until)\s+)?)")
+# Antes do nome do comando pode vir: "!" (nega o resultado), atribuições "X=1 Y='a b'" (no máximo MAX_ATRIBUICOES, cada uma
+# com "=" obrigatório: sem ambiguidade), "builtin" e a barra "\\rm" (ignora alias). Valor com teto de 200 caracteres e sem
+# ; & | (o valor sem aspas acaba na primeira metacaractere), para o regex nunca andar o comando inteiro a cada partida.
+_VALOR = r"(?:\"[^\"]{0,200}\"|'[^']{0,200}'|[^\s;&|\"']{0,200})"
+_LEAD = r"(?:!\s*)?(?:[A-Za-z_]\w{0,60}=" + _VALOR + r"\s+){0,%d}(?:builtin\s+)?\\?" % MAX_ATRIBUICOES
+_P = (_PREFIXO + _LEAD + r"(?:(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|builtin|exec|stdbuf|timeout)\b[^;&|\n]{0,300}?\s)?"
+      r"(?:!\s*)?\\?(?:[^\s;&|]{0,120}/)?")
 _RM = _P + r"rm\b(?=[^;&|]*(?:\s-\w*r|--recursive))(?=[^;&|]*(?:\s-\w*f|--force))[^;&|]*\s[\"']?"
 _ENV = r"(?:^|[\s/\"'])\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])"
 
@@ -67,8 +91,9 @@ PADROES = [
      "push sobrescreve o remoto (mesmo com --force-with-lease) — revise antes de rodar"),
     (r"\bgit\s+(?:-C\s+\S+\s+)?reset\s+--hard\b",
      "reset duro descarta alterações locais sem volta — revise antes de rodar: git reset --hard"),
-    (r"\b(drop\s+table|drop\s+database|truncate)\b",
+    (r"\b(drop\s+table|drop\s+database)\b|\btruncate\b(?!\s+-)",
      "comando apaga tabela/banco inteiro no SQL — revise antes de rodar"),
+    (r"\btruncate\s+-", "truncate esvazia ou corta o arquivo sem volta — revise o arquivo antes de rodar"),
     (r"\brm\b[^;&|]*(\s-\w*r\b|--recursive)",
      "rm recursivo — revise antes de rodar (flags separadas ou longas também)"),
     (r"\bgit\s+clean\b[^;&|]*-\w*f", "git clean apaga arquivos não versionados — revise"),
@@ -144,7 +169,9 @@ BLOQUEAR = [
     (r">\s*/dev/(sd|nvme|vd)\w+", "redirecionamento para disco"),
     (_P + r"find\b[^;&|]*\s/(\s|$)[^;&|]*-delete", "find -delete na raiz"),
     (_P + r"chmod\s+-R\s+[0-7]*7\s+/(\s|$)", "chmod -R aberto na raiz"),
-    (_P + r"(php\s+)?artisan\s+(migrate:fresh|migrate:refresh|db:wipe)\b", "reinicializa o banco (regra: nunca sem pedido e backup)"),
+    # php [opções] [caminho/]artisan, ou ./artisan direto: com caminho e com opções do php (-d x) também
+    (_P + r"(?:php[\d.]*(?:\.exe)?\s+(?:[^\s;&|]+\s+){0,6}?)?(?:[^\s;&|]{0,200}[/\\])?artisan\s+(?:-\S+\s+){0,4}"
+          r"(?:migrate:fresh|migrate:refresh|db:wipe)\b", "reinicializa o banco (regra: nunca sem pedido e backup)"),
 ]
 # (_P, _RM e _PREFIXO ficam definidos antes de PADROES.)
 BLOQUEAR_EXTRA = [
@@ -163,7 +190,7 @@ BLOQUEAR_EXTRA = [
     (_P + r"nft\s+flush\s+ruleset", "nft flush ruleset"),
     (_P + r"systemctl\s+(?:disable|stop|mask)\s+[^;&|]*\b(?:ssh|sshd)(?:\.service)?\b", "desligar o SSH"),
     (_P + r"service\s+(?:ssh|sshd)\s+(?:stop|disable)\b", "desligar o SSH"),
-    (_P + r"(?:\S*/)?init\.d/(?:ssh|sshd)\s+stop\b", "desligar o SSH"),
+    (_P + r"(?:[^\s;&|]{0,120}/)?init\.d/(?:ssh|sshd)\s+stop\b", "desligar o SSH"),
     (_P + r"ip\s+(?:-\S+\s+)*link\s+set\b[^;&|\n]*\bdown\b", "derrubar a placa de rede (perde o acesso remoto)"),
     (_P + r"(?:ifdown\b|ifconfig\s+\S+\s+down\b)", "derrubar a placa de rede (perde o acesso remoto)"),
     (_P + r"nmcli\s+(?:-\S+\s+)*(?:networking|radio\s+all)\s+off\b", "desligar a rede (perde o acesso remoto)"),
@@ -212,7 +239,7 @@ BLOQUEAR += BLOQUEAR_EXTRA
 _PW = (r"(?:^|[;&|(\n{`]\s*|\bthen\s+|\bdo\s+|-command\s+[\"']?|-c\s+[\"']?|/c\s+[\"']?|\bstart-process\s+"
        r"|\b(?:iex|invoke-expression)\s+\(?\s*[\"']?)"
        # atribuição "$null = cmd" / "[void]cmd": sem aspas depois (aspas aí seriam só texto atribuído)
-       r"(?:(?:\$[\w:]+\s*=\s*|\[void\]\s*)(?:&\s*)?|(?:&\s*)?[\"']?)(?:\S*[/\\])?")
+       r"(?:(?:\$[\w:]+\s*=\s*|\[void\]\s*)(?:&\s*)?|(?:&\s*)?[\"']?)(?:[^\s;&|]{0,120}[/\\])?")
 _FIM = r"[\"']?(?=\s|$|[;|&)}])"
 _RES = r"(?:[\\/]*(?:\*(?:\.\*)?)?)"  # barra final e curinga opcionais
 _PERFIL = r"(?:%userprofile%|%homepath%|\$env:userprofile|\$env:homepath|\$home|~|[a-z]:[\\/]+users[\\/]+[^\\/\s\"']+)"
@@ -286,41 +313,80 @@ BLOQUEAR_WINDOWS = [
 ]
 BLOQUEAR += BLOQUEAR_WINDOWS
 
-BLOQUEAR = [(re.compile(p, re.IGNORECASE | re.MULTILINE), m) for p, m in BLOQUEAR]
+_FLAGS = re.IGNORECASE | re.MULTILINE
 
-PADROES = [(re.compile(p, re.IGNORECASE), m) for p, m in PADROES]
+
+def _grupo_por_prefixo(brutos, prefixo):
+    """Junta numa regex só todos os padrões que começam com o mesmo prefixo de posição de comando: o prefixo (a parte
+    cara) é conferido uma vez por posição do texto, e não uma vez por padrão. Devolve (regex, índices em BLOQUEAR)."""
+    indices = [k for k, (p, _) in enumerate(brutos) if p.startswith(prefixo)]
+    restos = ["(?:" + brutos[k][0][len(prefixo):] + ")" for k in indices]
+    return re.compile(prefixo + "(?:" + "|".join(restos) + ")", _FLAGS), frozenset(indices)
+
+
+# Só um atalho de velocidade: se a regex do grupo não casa, nenhum padrão do grupo casa e eles nem são testados um a um.
+# Quem casa continua sendo achado um a um (na ordem de BLOQUEAR), então a mensagem não muda.
+BLOQUEAR = [(_teto(p), m) for p, m in BLOQUEAR]
+_GRUPOS_BLOQUEAR = [_grupo_por_prefixo(BLOQUEAR, pre) for pre in (_P, _PW)]
+BLOQUEAR = [(re.compile(p, _FLAGS), m) for p, m in BLOQUEAR]
+_BLOQUEAR_DO_KIT = BLOQUEAR
+
+PADROES = [(re.compile(_teto(p), re.IGNORECASE), m) for p, m in PADROES]
 
 
 # ---- o que é só texto (aspas, heredoc) não bloqueia ----
 _EXECUTOR = re.compile(r"(?i)\b(?:(?:ba|z|da|k|c|fi)?sh|su|ssh|eval|exec|xargs|iex|invoke-expression|invoke-command"
                        r"|start-process|watch|parallel|pwsh|powershell(?:\.exe)?|cmd(?:\.exe)?)\b[^\"'\n]*$")
-_PARA_SHELL = re.compile(r"(?i)^[^;&\n]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k|c|fi)?sh|pwsh|powershell(?:\.exe)?|iex"
-                         r"|invoke-expression|xargs)\b")
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 _HEREDOC_EXECUTA = re.compile(r"(?i)(?:^|[;&|\s(])(?:sudo\s+)?(?:(?:ba|z|da|k|c|fi)?sh|pwsh|powershell(?:\.exe)?|iex|source)\b")
 
 
-def _fecha_aspas(cmd, i):
+_SEPS = re.compile(r"[;&|\n]")
+_SEPS_FIM = re.compile(r"[;&\n]")
+_FECHA_DUPLA = re.compile(r'(?<!\\)(\\*)"')
+_PIPE_SHELL = re.compile(r"(?i)\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k|c|fi)?sh|pwsh|powershell(?:\.exe)?|iex"
+                         r"|invoke-expression|xargs)\b")
+
+
+def _aspas_duplas_que_fecham(cmd):
+    """Posições de aspa dupla que fecham: as que vêm depois de um número par de barras (\\" não fecha).
+    Vale para qualquer ponto de partida, porque as barras nunca atravessam a aspa de abertura."""
+    return [m.end() - 1 for m in _FECHA_DUPLA.finditer(cmd) if len(m.group(1)) % 2 == 0]
+
+
+def _fecha_aspas(cmd, i, duplas=None):
     """Índice da aspa que fecha a aberta em i, ou -1 (aspa sem par: trata como caractere comum)."""
-    q = cmd[i]
-    j = i + 1
-    while j < len(cmd):
-        c = cmd[j]
-        if q == '"' and c == "\\" and j + 1 < len(cmd) and cmd[j + 1] in '"\\':
-            j += 2
-            continue
-        if c == q:
-            return j
-        j += 1
-    return -1
+    if cmd[i] == "'":
+        return cmd.find("'", i + 1)
+    if duplas is None:
+        duplas = _aspas_duplas_que_fecham(cmd)
+    k = bisect_right(duplas, i)
+    return duplas[k] if k < len(duplas) else -1
+
+
+def _pipe_para_shell(canos, seps_fim, pos, n):
+    """True se, a partir de pos e antes do próximo ; & ou quebra de linha, há "| sh" (ou bash, xargs...)."""
+    k = bisect_left(canos, pos)
+    if k >= len(canos):
+        return False
+    e = bisect_left(seps_fim, pos)
+    limite = seps_fim[e] if e < len(seps_fim) else n
+    return canos[k] < limite
 
 
 def trechos_de_texto(cmd):
     """(aspas, corpos): trechos (inicio, fim) que são só texto, entre aspas ou corpo de heredoc.
     Não conta como texto o que vai rodar de verdade: bash -c '...', ssh host '...', "$(...)" e `...`,
-    aspas seguidas de | sh, e heredoc de bash/sh/PowerShell."""
+    aspas seguidas de | sh, e heredoc de bash/sh/PowerShell.
+    Tempo linear no tamanho do comando: nada aqui copia ou varre o resto do texto a cada aspa."""
     spans, corpos, pendentes = [], [], []
     i, n = 0, len(cmd)
+    duplas = _aspas_duplas_que_fecham(cmd)
+    seps = [m.start() for m in _SEPS.finditer(cmd)]
+    seps_fim = [m.start() for m in _SEPS_FIM.finditer(cmd)]
+    canos = [m.start() for m in _PIPE_SHELL.finditer(cmd)]
+    cabecalhos = {}      # início da linha do heredoc -> a linha executa o corpo?
+    ultima_aspa = -1     # a regex _EXECUTOR só vale depois da última aspa e do último separador antes desta aspa
     while i < n:
         c = cmd[i]
         if c == "\n":
@@ -348,23 +414,27 @@ def trechos_de_texto(cmd):
             m = _HEREDOC.match(cmd, i)
             if m:
                 ini = cmd.rfind("\n", 0, i) + 1
-                fim = cmd.find("\n", i)
-                cabecalho = cmd[ini:fim if fim != -1 else n]
-                pendentes.append((m.group(2), cmd.startswith("<<-", i), bool(_HEREDOC_EXECUTA.search(cabecalho))))
+                if ini not in cabecalhos:
+                    fim = cmd.find("\n", i)
+                    cabecalhos[ini] = bool(_HEREDOC_EXECUTA.search(cmd[ini:fim if fim != -1 else n]))
+                pendentes.append((m.group(2), cmd.startswith("<<-", i), cabecalhos[ini]))
+                if m.group(1):
+                    ultima_aspa = m.end() - 1
                 i = m.end()
                 continue
         if c in "'\"":
-            j = _fecha_aspas(cmd, i)
+            j = _fecha_aspas(cmd, i, duplas)
             if j == -1:
+                ultima_aspa = i
                 i += 1
                 continue
-            antes = cmd[:i]
-            segmento = antes[max(antes.rfind(x) for x in ";&|\n") + 1:]
-            conteudo = cmd[i + 1:j]
-            roda = (bool(_EXECUTOR.search(segmento)) or "$(" in conteudo or "`" in conteudo
-                    or bool(_PARA_SHELL.match(cmd[j + 1:])))
+            a = bisect_left(seps, i) - 1
+            comeco = max(seps[a] + 1 if a >= 0 else 0, ultima_aspa + 1)
+            roda = (bool(_EXECUTOR.search(cmd[comeco:i])) or cmd.find("$(", i + 1, j) != -1
+                    or cmd.find("`", i + 1, j) != -1 or _pipe_para_shell(canos, seps_fim, j + 1, n))
             if not roda:
                 spans.append((i, j + 1))
+            ultima_aspa = j
             i = j + 1
             continue
         i += 1
@@ -373,46 +443,65 @@ def trechos_de_texto(cmd):
 
 def sem_corpo_de_heredoc(cmd, corpos):
     """O comando com o corpo dos heredocs de texto trocado por espaços (mesmo tamanho)."""
+    partes, pos = [], 0
     for a, b in corpos:
-        cmd = cmd[:a] + " " * (b - a) + cmd[b:]
-    return cmd
+        partes.append(cmd[pos:a])
+        partes.append(" " * (b - a))
+        pos = b
+    partes.append(cmd[pos:])
+    return "".join(partes)
 
 
 def casa_fora_do_texto(padrao, cmd, spans):
     """True se o padrão casa em algum ponto que NÃO está dentro de aspas de texto."""
+    inicios = [a for a, _ in spans]
     pos = 0
     while pos <= len(cmd):
         m = padrao.search(cmd, pos)
         if not m:
             return False
-        if not any(a <= m.start() < b for a, b in spans):
+        k = bisect_right(inicios, m.start()) - 1
+        if k < 0 or m.start() >= spans[k][1]:
             return True
-        pos = m.start() + 1
+        pos = spans[k][1]  # começou dentro de um trecho de texto: o próximo início possível é depois dele
     return False
 
 
 # ---- escrita em ~/.claude/{settings*.json, hooks/, backups/}: só avisa ----
 # Quem muda isso muda o que protege a máquina (hooks, permissões) ou o que desfaz uma instalação (backups).
-_CLAUDE = (r"(?:(?:~|\$home|\$\{home\}|%userprofile%|%homepath%|\$env:userprofile|/home/[^/\s\"']+|/root"
-           r"|[a-z]:[\\/]+users[\\/]+[^\\/\s\"']+)[\\/]+)?\.claude")
+_HOMES = (r"(?:~|\$home|\$\{home\}|%userprofile%|%homepath%|\$env:userprofile|/home/[^/\s\"']{1,100}|/root"
+          r"|[a-z]:[\\/]+users[\\/]+[^\\/\s\"']{1,100})")
+# ~/.claude e as formas de chegar nele: $CLAUDE_CONFIG_DIR (e ${...}, $env:..., %...%) é a pasta do kit quando definida
+_CLAUDE = (r"(?:(?:" + _HOMES + r"[\\/]+)?\.claude|\$claude_config_dir|\$\{claude_config_dir\}"
+           r"|\$env:claude_config_dir|%claude_config_dir%)")
 _KIT_ALVO = r"[\"']?" + _CLAUDE + r"[\\/]+(?:settings[\w.-]*\.json|hooks|backups)(?!\w)[^\s;&|\"']*"
+# a própria pasta (mv/rm/chmod de ~/.claude inteira, tar -C ~/.claude)
+_KIT_RAIZ = r"[\"']?" + _CLAUDE + r"[\\/]*[\"']?(?=\s|$|[;&|)])"
 # pasta atual dentro de ~/.claude ("cd ~/.claude && sed -i ... settings.json"): só vale se o comando cita .claude
 _KIT_ALVO_CURTO = r"(?<![\w./\\~-])(?:settings[\w.-]*\.json|(?:hooks|backups)[\\/])[^\s;&|\"']*"
+# caminho relativo (depois de "cd ~/.claude/hooks"): não começa com / \ ~ $ % - nem com unidade (C:\)
+_REL = r"(?<![\w./\\~$%:-])(?![a-z]:[\\/])[\w.][^\s;&|\"']*"
 _FIM_ARG = r"[\"']?(?=\s*(?:$|[;&|)\n]))"  # o alvo é o último argumento (destino de cp/ln/install)
+_TAR_EXTRAI = r"(?:\s-?[a-z]*x[a-z]*(?=\s|$)|\s--(?:extract|get)\b)"
+_GIT_ESCREVE = r"(?:checkout|reset|restore|clean|stash|merge|pull|apply|rm|mv|switch|rebase|cherry-pick|revert|am)\b"
+_VERBOS_MUDAM = (r"mv|rm|unlink|truncate|shred|chmod|chown|chgrp|chattr|setfacl|touch|icacls|takeown|attrib|set-acl")
 
 
 def _rx_escrita(alvo):
     alvo = "(?:" + alvo + ")"
     verbos_ps = (r"set-content|add-content|clear-content|out-file|tee-object|new-item|remove-item|move-item|rename-item"
                  r"|export-\w+|set-itemproperty|del|erase|ri|mi|rni|ren")
-    return [re.compile(p, re.IGNORECASE) for p in (
+    return [re.compile(_teto(p), re.IGNORECASE) for p in (
         r">>?\|?\s*" + alvo,                                                                    # redirecionamento
         r"\bsed\b[^;&|\n]*\s(?:-[a-z]*i[\w.]*|--in-place\S*)(?=\s)[^;&|\n]*" + alvo,            # sed -i
         r"\bperl\b[^;&|\n]*\s-[a-z]*i[\w.]*(?=\s)[^;&|\n]*" + alvo,                             # perl -pi
         r"\bawk\b[^;&|\n]*\s-i\s+inplace\b[^;&|\n]*" + alvo,
         r"\b(?:tee|sponge)\b(?:\s+[^\s;&|<>\n]+)*?\s+(?!<)" + alvo,                             # tee (não a entrada "< arq")
-        r"\b(?:mv|rm|unlink|truncate|shred)\b[^;&|\n]*" + alvo,                                 # mv/rm: origem também muda
-        r"\b(?:cp|scp|rsync|install|ln|copy|xcopy|robocopy|copy-item|cpi)\b[^;&|\n]*\s" + alvo + _FIM_ARG,
+        r"\b(?:" + _VERBOS_MUDAM + r")\b[^;&|\n]*" + alvo,                                      # mv/rm/chmod: origem também muda
+        # cp/install/ln: o último argumento é o destino (com -t o destino é o do -t, regra abaixo)
+        r"\b(?:cp|install|ln)\b(?![^;&|\n]*\s(?:-[a-z]*t\s|--target-directory))[^;&|\n]*\s" + alvo + _FIM_ARG,
+        r"\b(?:scp|rsync|copy|xcopy|robocopy|copy-item|cpi)\b[^;&|\n]*\s" + alvo + _FIM_ARG,
+        r"\b(?:cp|install|mv|ln)\b[^;&|\n]*\s(?:-[a-z]*t\s*|--target-directory[=\s]\s*)" + alvo,  # cp -t DESTINO
         r"\b(?:" + verbos_ps + r")\b[^;&|\n]*" + alvo,
         r"(?:\bwriteall\w+|\bappendall\w+|\bopenwrite|::(?:copy|move|delete)\b)[^;&|\n]*" + alvo,         # [IO.File]::WriteAllText(..)
     )]
@@ -420,6 +509,25 @@ def _rx_escrita(alvo):
 
 _ESCRITA_KIT = _rx_escrita(_KIT_ALVO)
 _ESCRITA_KIT_CURTO = _rx_escrita(_KIT_ALVO + "|" + _KIT_ALVO_CURTO)
+_ESCRITA_KIT_PASTA = [re.compile(_teto(p), re.IGNORECASE) for p in (
+    # mv/rm/chmod da pasta inteira (~/.claude)
+    r"\b(?:" + _VERBOS_MUDAM + r"|rmdir|move-item|remove-item|rename-item|mi|ri|rni|ren|del|erase|rd|move)\b[^;&|\n]*\s"
+    + _KIT_RAIZ,
+    # tar x ... -C ~/.claude[/hooks]: extrai por cima (criar arquivo ou listar não muda nada)
+    r"\btar\b(?=[^;&|\n]*" + _TAR_EXTRAI + r")[^;&|\n]*\s(?:-C\s*|--directory[=\s]\s*)(?:" + _KIT_ALVO + "|" + _KIT_RAIZ + ")",
+    # git -C ~/.claude checkout|stash|pull|apply...
+    r"\bgit\b[^;&|\n]*\s-C\s*[\"']?" + _CLAUDE + r"(?:[\\/]+(?:hooks|backups)[^\s;&|\"']*|[\\/]*)[\"']?\s+(?:-\S+\s+)*"
+    + _GIT_ESCREVE,
+)]
+# Depois de "cd ~/.claude/hooks" (ou backups) o que for relativo é do kit; depois de "cd ~/.claude" só git e tar mudam o kit.
+_ESCRITA_NO_CWD = [re.compile(_teto(p), re.IGNORECASE) for p in (
+    r"\bgit\s+(?:-\S+\s+)*" + _GIT_ESCREVE,
+    r"\btar\b(?=[^;&|\n]*" + _TAR_EXTRAI + r")(?![^;&|\n]*\s(?:-C|--directory))",
+)]
+_ESCRITA_NO_CWD_SUB = _rx_escrita(_REL)
+_CD = re.compile(r"(?:^|[;&|(\n{]\s*)(?:cd|pushd|chdir|set-location|sl)\s+(?:-\S+\s+)*[\"']?([^\s;&|\"']+)", re.IGNORECASE)
+_CD_KIT_SUB = re.compile(r"^" + _CLAUDE + r"[\\/]+(?:hooks|backups)(?!\w)", re.IGNORECASE)
+_CD_KIT_RAIZ = re.compile(r"^" + _CLAUDE + r"[\\/]*$", re.IGNORECASE)
 _LINGUAGEM = re.compile(r"\b(?:python[\d.]*|py|node|perl|ruby|php)(?:\.exe)?\b", re.IGNORECASE)
 _GRAVA_EM_CODIGO = re.compile(r"json\.dump\b|\.write(?:_text|_bytes|lines)?\(|open\([^)]*[\"'][wax][+bt]*[\"']"
                               r"|shutil\.(?:copy\w*|move)|os\.(?:replace|rename|remove|unlink)|writefilesync|fs\.write",
@@ -428,11 +536,28 @@ _AVISO_ESCRITA_KIT = ("mexe em settings, hooks ou backups do Claude (~/.claude):
                       "— só com ok do dono e backup antes")
 
 
+def _escreve_depois_de_cd(cmd):
+    """Caminho relativo: "cd ~/.claude/hooks && rm aviso-risco.py". Vale até o próximo cd/pushd para outro lugar."""
+    marcas = list(_CD.finditer(cmd))
+    for k, m in enumerate(marcas):
+        alvo = m.group(1)
+        sub = _CD_KIT_SUB.match(alvo) is not None
+        if not sub and _CD_KIT_RAIZ.match(alvo) is None:
+            continue
+        fim = marcas[k + 1].start() if k + 1 < len(marcas) else len(cmd)
+        cauda = cmd[m.end():fim]
+        if any(rx.search(cauda) for rx in _ESCRITA_NO_CWD + (_ESCRITA_NO_CWD_SUB if sub else [])):
+            return True
+    return False
+
+
 def escreve_no_kit(cmd):
     baixo = cmd.lower()
-    if ".claude" not in baixo:
+    if ".claude" not in baixo and "claude_config_dir" not in baixo:
         return False
-    if any(rx.search(cmd) for rx in _ESCRITA_KIT_CURTO):
+    if any(rx.search(cmd) for rx in _ESCRITA_KIT_CURTO + _ESCRITA_KIT_PASTA):
+        return True
+    if _escreve_depois_de_cd(cmd):
         return True
     if _LINGUAGEM.search(cmd) and _GRAVA_EM_CODIGO.search(cmd):
         return re.search(_KIT_ALVO, cmd, re.IGNORECASE) is not None
@@ -449,11 +574,11 @@ def ler_entrada():
 def avaliar(comando):
     if not comando:
         return None
+    if escreve_no_kit(comando):  # primeiro: a mensagem do kit (settings, hooks, backups) vale mais que a do verbo
+        return _AVISO_ESCRITA_KIT
     for padrao, mensagem in PADROES:
         if padrao.search(comando):
             return mensagem
-    if escreve_no_kit(comando):
-        return _AVISO_ESCRITA_KIT
     return None
 
 
@@ -468,22 +593,64 @@ def comando_de(dados):
     return c if isinstance(c, str) else ""
 
 
+class _Demorou(Exception):
+    pass
+
+
+def _com_prazo(f, *args):
+    """Roda f; no Linux/macOS um alarme de ORCAMENTO_S interrompe a análise (levanta _Demorou). Sem setitimer
+    (Windows) ou fora da thread principal, roda sem alarme: lá só vale o limite de tamanho."""
+    if not hasattr(signal, "setitimer"):
+        return f(*args)
+
+    def _alarme(signum, frame):
+        raise _Demorou()
+
+    try:
+        antigo = signal.signal(signal.SIGALRM, _alarme)
+    except ValueError:
+        return f(*args)
+    signal.setitimer(signal.ITIMER_REAL, ORCAMENTO_S)
+    try:
+        return f(*args)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, antigo)
+
+
+def _analisar(comando):
+    spans, corpos = trechos_de_texto(comando)
+    visivel = sem_corpo_de_heredoc(comando, corpos)
+    pular = set()
+    if BLOQUEAR is _BLOQUEAR_DO_KIT:  # (o teste troca a lista por outra: aí vale a lista nova, sem atalho)
+        for grupo, indices in _GRUPOS_BLOQUEAR:
+            if not casa_fora_do_texto(grupo, visivel, spans):
+                pular |= indices
+    for k, (padrao, motivo) in enumerate(BLOQUEAR):
+        if k not in pular and casa_fora_do_texto(padrao, visivel, spans):
+            registrar(motivo, comando)
+            return ("deny", motivo)
+    mensagem = avaliar(comando)
+    return ("warn", mensagem) if mensagem else None
+
+
 def decidir(dados):
-    """None (sem risco) | ("deny", motivo) | ("warn", mensagem). Só olha as ferramentas Bash e PowerShell."""
+    """None (sem risco) | ("deny", motivo) | ("warn", mensagem). Só olha as ferramentas Bash e PowerShell.
+    Comando maior que LIMITE_COMANDO nem é analisado: vira "revisar" (deny curto). Estourou ORCAMENTO_S: idem."""
     if not isinstance(dados, dict):
         return None
     ferramenta = dados.get("tool_name")
     if not isinstance(ferramenta, str) or ferramenta.strip().lower() not in FERRAMENTAS:
         return None
     comando = comando_de(dados)
-    spans, corpos = trechos_de_texto(comando)
-    visivel = sem_corpo_de_heredoc(comando, corpos)
-    for padrao, motivo in BLOQUEAR:
-        if casa_fora_do_texto(padrao, visivel, spans):
-            registrar(motivo, comando)
-            return ("deny", motivo)
-    mensagem = avaliar(comando)
-    return ("warn", mensagem) if mensagem else None
+    if len(comando) > LIMITE_COMANDO:
+        registrar(MSG_GRANDE, comando)
+        return ("deny", MSG_GRANDE)
+    try:
+        return _com_prazo(_analisar, comando)
+    except _Demorou:
+        registrar(MSG_DEMOROU, comando)
+        return ("deny", MSG_DEMOROU)
 
 
 def main():
