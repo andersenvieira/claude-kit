@@ -448,7 +448,8 @@ class TestDesempenhoEOrcamento(unittest.TestCase):
                "x\n", "rm -r ", "ssh a ", "-c ", "cat ", "tee ", "cp ", ".claude ", "sed -i ", "<<E\n", "x=1 sudo ",
                "(", "{", "A=$(", "A=1(", "\"rm ", "'rm -rf ", "rm -rf a ", "git push ", "\"\\\"", "php -d x ",
                "cd ~/.claude/hooks; ", "tar x -C ", "truncate ", "chmod ", "A=\"x\" ", "A=1 ", "do ", "then ", "|", "&&",
-               "; ", "<<<", "<<'E' "]
+               "; ", "<<<", "<<'E' ",
+               "-a ", "-", "- ", "/a/", "A=" + "x" * 130 + " ", "x" * 125 + " ", "-a -b -c -d -e -f -g -h\n", "\"" + "y" * 250 + "\" "]
 
     def test_a_1_repetido_com_comando_perigoso_no_fim_bloqueia_em_menos_de_1s(self):
         for tool, perigoso in (("PowerShell", r"Remove-Item -Recurse -Force C:\Users"), ("Bash", "reboot"),
@@ -488,7 +489,7 @@ class TestDesempenhoEOrcamento(unittest.TestCase):
             self.assertLess(len(r[1]), 200, "texto curto")
 
     def test_no_limite_exato_ainda_analisa_e_um_a_mais_pede_revisao(self):
-        base = "echo " + "a" * (hook.LIMITE_COMANDO - 5)
+        base = ("echo a\n" * (hook.LIMITE_COMANDO // 7 + 1))[:hook.LIMITE_COMANDO - 1] + "a"  # linhas curtas: nenhum trecho passa de 2000
         self.assertEqual(len(base), hook.LIMITE_COMANDO)
         self.assertEqual(classificar(base), PASSA)
         self.assertEqual(classificar(base + "a"), BLOQUEIA)
@@ -726,6 +727,115 @@ class TestEntrada(unittest.TestCase):
         fonte = (HOOKS / "aviso-risco.py").read_text(encoding="utf-8").lower()
         for palavra in ("gmail", "send_message", "smtp", "e-mail", "email"):
             self.assertNotIn(palavra, fonte)
+
+
+class TestTetoEstouradoPedeRevisao(unittest.TestCase):
+    """Rodada 4 (achado medio do revisor-seg): os tetos das regex (TRECHO_MAX, valor, caminho, sudo) nao podem deixar o
+    comando passar sem aviso. Estourou o teto: "revisar" (deny curto), como no limite de 16 KB. Texto de verdade
+    (aspas, heredoc) nao conta."""
+
+    RF = "rm -rf /"
+
+    def casos_longos(self):
+        return {
+            "rm com 2100 caracteres antes das flags": "rm /tmp/" + "x" * 2100 + " -rf /",
+            "find com 2500 caracteres de opcoes": "find / " + "-name x " * 320 + "-delete",
+            "atribuicao de 300 caracteres": "A=" + "x" * 300 + " " + self.RF,
+            "atribuicao entre aspas de 300 caracteres": 'A="' + "x" * 300 + '" ' + self.RF,
+            "caminho de 130 caracteres": "/" + "a/" * 60 + "rm -rf /",
+            "sudo com 400 caracteres": "sudo " + "-E " * 140 + self.RF,
+            "300 caminhos antes da raiz": "rm -f " + "/tmp/a " * 300 + "-r /",
+            "caminho de 250 ate o artisan": "php " + "a" * 250 + "/artisan migrate:fresh",
+        }
+
+    def test_estouro_de_teto_pede_revisao(self):
+        for nome, cmd in self.casos_longos().items():
+            self.assertLess(len(cmd), hook.LIMITE_COMANDO, nome)
+            self.assertEqual(classificar(cmd), BLOQUEIA, nome)
+
+    def test_mensagem_e_curta_e_vai_para_o_log(self):
+        cmd = "rm -f " + "/tmp/a " * 300 + "-r /"
+        r = hook.decidir({"tool_name": "Bash", "tool_input": {"command": cmd}})
+        self.assertEqual(r[0], "deny")
+        self.assertIn("longo demais", r[1])
+        self.assertLess(len(r[1]), 220)
+        self.assertIn("longo demais", _LOG.read_text(encoding="utf-8"))
+
+    def test_logo_abaixo_dos_tetos_continua_como_antes(self):
+        for nome, cmd in {
+            "rm 1900": "rm /tmp/" + "x" * 1900 + " -rf /",
+            "atribuicao 150": "A=" + "x" * 150 + " " + self.RF,
+            "caminho 100": "/" + "a/" * 49 + "rm -rf /",
+            "sudo 250": "sudo " + "-E " * 80 + self.RF,
+        }.items():
+            self.assertEqual(classificar(cmd), BLOQUEIA, nome)
+
+    def test_comandos_legitimos_longos_continuam_passando(self):
+        corpo = "linha de texto qualquer com acentuação e pontuação, sem comando.\n"
+        for nome, cmd in {
+            "heredoc de 10 KB": "cat > /tmp/x.txt <<'EOF'\n" + corpo * 150 + "EOF",
+            "heredoc com $(cat <<EOF) no commit": 'git commit -m "$(cat <<\'EOF\'\n' + corpo * 100 + 'EOF\n)"',
+            "git commit -m com 14 KB": 'git commit -m "' + "texto de commit sem risco " * 540 + '"',
+            "git commit -m com aspas simples 14 KB": "git commit -m '" + "texto de commit sem risco " * 540 + "'",
+            "echo de 3000 caracteres": 'echo "' + "palavra " * 400 + '"',
+            "script de muitas linhas curtas": "".join(f"echo linha {i}\n" for i in range(700)),
+            "muitos comandos curtos com &&": " && ".join(f"echo {i}" for i in range(400)),
+            "url longa no curl": "curl -s https://exemplo.test/" + "a" * 160 + "?x=1",
+            "variavel longa dentro do docker run": "docker run -e TOKEN=" + "a" * 300 + " imagem",
+            "sudo normal": "sudo apt-get install -y curl git",
+            "atribuicao curta": "A=" + "x" * 150 + " echo ok",
+            "atribuicao de caminho com 250 caracteres": "SP=/tmp/" + "pasta-" * 40 + "/x; ls $SP",
+            "atribuicao de 300 caracteres seguida de comando comum": "SP=/tmp/" + "pasta-" * 50 + " ls -la",
+            "caminho longo como argumento": "ls -la /home/x/" + "dir/" * 60,
+            "muitas opcoes em serie": "ls " + "-a " * 40 + "/tmp",
+            "timeout com prompt longo": 'timeout 280 nice -n 19 claude -p "' + "pergunta " * 60 + '" --model haiku',
+            "sudo com sql longo": "sudo -u postgres psql -At -c \"" + "select 1 " * 60 + '"',
+            "grep em texto longo entre aspas": "grep -rn '" + "padrao " * 400 + "' docs",
+        }.items():
+            self.assertNotEqual(classificar(cmd), BLOQUEIA, nome)
+            self.assertLessEqual(len(cmd), hook.LIMITE_COMANDO, nome)
+
+    def test_comando_curto_nao_e_afetado(self):
+        for cmd in ("ls -la", "echo hello", "git status", "rm -rf build", "sudo apt update"):
+            self.assertNotEqual(classificar(cmd), BLOQUEIA, cmd)
+        self.assertEqual(classificar("ls -la"), PASSA)
+
+    def test_estouro_nao_atrapalha_o_tempo(self):
+        for cmd in ("x " * 7000 + "reboot", "A=" + "x" * 15000 + " reboot", "/" + "a/" * 7000 + "rm"):
+            t, r = _tempo(lambda: classificar(cmd))
+            self.assertLess(t, 1.0, cmd[:12])
+
+
+class TestArtisanPeloSailEPeloDocker(unittest.TestCase):
+    """Rodada 4: sail artisan e docker compose exec/docker exec ... php artisan com migrate:fresh|refresh|db:wipe bloqueiam."""
+
+    SUBS = ("migrate:fresh", "migrate:refresh", "db:wipe")
+
+    def test_bloqueia(self):
+        for sub in self.SUBS:
+            for pre in ("sail artisan {}", "./vendor/bin/sail artisan {}", "vendor/bin/sail artisan {} --seed",
+                        "sail php artisan {}", "sail artisan --env=local {}", "cd app && sail artisan {}",
+                        "docker compose exec app php artisan {}", "docker compose exec -T app php artisan {}",
+                        "docker-compose exec -u www-data app php artisan {}", "docker exec -it meu_app php artisan {} --seed",
+                        "docker exec app php -d memory_limit=-1 artisan {}", "docker compose run --rm app php artisan {}",
+                        "docker compose exec app artisan {}", "docker exec -w /var/www app php /var/www/artisan {}",
+                        "docker compose exec -e APP_ENV=local app php artisan {} --force",
+                        "docker compose -f docker-compose.yml exec app php artisan {}",
+                        "sudo docker exec app php artisan {}", "docker exec app ./artisan {}",
+                        "docker exec app sh -c 'php artisan {}'", 'docker compose exec app bash -c "php artisan {}"',
+                        "X=1 docker exec app php artisan {}"):
+                c = pre.format(sub)
+                self.assertEqual(classificar(c), BLOQUEIA, c)
+
+    def test_outros_comandos_e_texto_nao_bloqueiam(self):
+        for c in ("sail artisan migrate", "sail artisan migrate:status", "sail up -d", "sail artisan route:list",
+                  "docker compose exec app php artisan migrate", "docker exec app php artisan cache:clear",
+                  "docker exec app php artisan route:list", "docker compose exec app ls -la",
+                  "docker compose exec app php -v", "docker logs app",
+                  "echo 'docker exec app php artisan migrate:fresh'", 'echo "sail artisan migrate:fresh"',
+                  "git commit -m 'sail artisan migrate:fresh'", "docker logs app | grep 'migrate:fresh'",
+                  "grep -rn 'sail artisan db:wipe' docs", "docker exec app php artisan migrate:status"):
+            self.assertNotEqual(classificar(c), BLOQUEIA, c)
 
 
 if __name__ == "__main__":

@@ -33,10 +33,17 @@ LIMITE_COMANDO = 16 * 1024
 ORCAMENTO_S = 1.5
 MAX_ATRIBUICOES = 16  # "A=1 B=2 ... comando": até 16 atribuições antes do comando; com mais, o comando fica fora do padrão
 MSG_GRANDE = "comando grande demais para conferir (mais de 16 KB): divida em partes menores ou peça ok ao dono"
+MSG_TRECHO = "um trecho do comando é longo demais para conferir (mais de 2000 caracteres seguidos): divida em partes menores ou peça ok ao dono"
 MSG_DEMOROU = "a conferência do comando passou do tempo: divida em partes menores ou peça ok ao dono"
 # Dentro de um mesmo comando ("rm ... -rf", "git push ... --force"), o regex olha no máximo TRECHO_MAX caracteres adiante.
 # Sem esse teto, "rm rm rm ..." (uma palavra repetida) faz o regex reler o resto do texto a cada repetição (tempo quadrático).
 TRECHO_MAX = 2000
+# Tetos dos prefixos de posição de comando (_LEAD e _P): valor de atribuição, caminho antes do nome do comando e texto
+# entre "sudo/env/time..." e o comando. Passou de um deles, o padrão não enxerga o comando: o hook encolhe o comando e confere de novo (encolher).
+VALOR_MAX = 200
+CAMINHO_MAX = 120
+ENVOLTORIO_MAX = 300
+ARTISAN_CAMINHO_MAX = 200
 
 
 def registrar(motivo, comando):
@@ -73,10 +80,11 @@ _PREFIXO = (r"(?:(?:^\s*|[;&|(\n{`]\s*|[\"']|\$\(\s*|\bthen\s+|\bdo\s+|\belse\s+
 # Antes do nome do comando pode vir: "!" (nega o resultado), atribuições "X=1 Y='a b'" (no máximo MAX_ATRIBUICOES, cada uma
 # com "=" obrigatório: sem ambiguidade), "builtin" e a barra "\\rm" (ignora alias). Valor com teto de 200 caracteres e sem
 # ; & | (o valor sem aspas acaba na primeira metacaractere), para o regex nunca andar o comando inteiro a cada partida.
-_VALOR = r"(?:\"[^\"]{0,200}\"|'[^']{0,200}'|[^\s;&|\"']{0,200})"
+_VALOR = (r"(?:\"[^\"]{0,%d}\"|'[^']{0,%d}'|[^\s;&|\"']{0,%d})" % (VALOR_MAX, VALOR_MAX, VALOR_MAX))
 _LEAD = r"(?:!\s*)?(?:[A-Za-z_]\w{0,60}=" + _VALOR + r"\s+){0,%d}(?:builtin\s+)?\\?" % MAX_ATRIBUICOES
-_P = (_PREFIXO + _LEAD + r"(?:(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|builtin|exec|stdbuf|timeout)\b[^;&|\n]{0,300}?\s)?"
-      r"(?:!\s*)?\\?(?:[^\s;&|]{0,120}/)?")
+_ENVOLTORIOS = r"(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|builtin|exec|stdbuf|timeout)\b"
+_P = (_PREFIXO + _LEAD + r"(?:" + _ENVOLTORIOS + r"[^;&|\n]{0,%d}?\s)?" % ENVOLTORIO_MAX +
+      r"(?:!\s*)?\\?(?:[^\s;&|]{0,%d}/)?" % CAMINHO_MAX)
 _RM = _P + r"rm\b(?=[^;&|]*(?:\s-\w*r|--recursive))(?=[^;&|]*(?:\s-\w*f|--force))[^;&|]*\s[\"']?"
 _ENV = r"(?:^|[\s/\"'])\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])"
 
@@ -160,6 +168,10 @@ PADROES += [
     (r"\|\s*stop-process\b[^;&|\n]*\s-f", "Stop-Process -Force em pipeline — revise quais processos"),
 ]
 
+# php [opções] [caminho/]artisan <subcomando que apaga o banco>: pedaços usados pelo php direto, pelo Sail e pelo docker exec
+_ARTISAN_PHP = (r"(?:php[\d.]*(?:\.exe)?\s+(?:[^\s;&|]+\s+){0,6}?)?(?:[^\s;&|]{0,%d}[/\\])?" % ARTISAN_CAMINHO_MAX)
+_ARTISAN_SUB = r"artisan\s+(?:-\S+\s+){0,4}(?:migrate:fresh|migrate:refresh|db:wipe)\b"
+
 # Catastróficos: bloqueados. Cobre rm com flags separadas/longas, sudo/bash -c, find -delete etc.
 BLOQUEAR = [
     (_RM + r"(/|~|\$HOME|/home|/etc|/var|/usr|/opt)(/?\*?)[\"']?(?:\s|$|[)`;&|])", "rm recursivo em diretório de sistema/home"),
@@ -169,9 +181,12 @@ BLOQUEAR = [
     (r">\s*/dev/(sd|nvme|vd)\w+", "redirecionamento para disco"),
     (_P + r"find\b[^;&|]*\s/(\s|$)[^;&|]*-delete", "find -delete na raiz"),
     (_P + r"chmod\s+-R\s+[0-7]*7\s+/(\s|$)", "chmod -R aberto na raiz"),
-    # php [opções] [caminho/]artisan, ou ./artisan direto: com caminho e com opções do php (-d x) também
-    (_P + r"(?:php[\d.]*(?:\.exe)?\s+(?:[^\s;&|]+\s+){0,6}?)?(?:[^\s;&|]{0,200}[/\\])?artisan\s+(?:-\S+\s+){0,4}"
-          r"(?:migrate:fresh|migrate:refresh|db:wipe)\b", "reinicializa o banco (regra: nunca sem pedido e backup)"),
+    # php [opções] [caminho/]artisan, ou ./artisan direto: com caminho e com opções do php (-d x) também;
+    # e o mesmo pelo Sail ("sail artisan", "sail php artisan") e dentro do contêiner (docker [compose] exec|run ...)
+    (_P + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco (regra: nunca sem pedido e backup)"),
+    (_P + r"sail\s+" + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco pelo Sail (regra: nunca sem pedido e backup)"),
+    (_P + r"docker(?:-compose|\s+compose)?\b[^;&|\n]{0,300}?\s(?:exec|run)\s[^;&|\n]{0,300}?\s" + _ARTISAN_PHP + _ARTISAN_SUB,
+     "reinicializa o banco dentro do contêiner (regra: nunca sem pedido e backup)"),
 ]
 # (_P, _RM e _PREFIXO ficam definidos antes de PADROES.)
 BLOQUEAR_EXTRA = [
@@ -239,7 +254,7 @@ BLOQUEAR += BLOQUEAR_EXTRA
 _PW = (r"(?:^|[;&|(\n{`]\s*|\bthen\s+|\bdo\s+|-command\s+[\"']?|-c\s+[\"']?|/c\s+[\"']?|\bstart-process\s+"
        r"|\b(?:iex|invoke-expression)\s+\(?\s*[\"']?)"
        # atribuição "$null = cmd" / "[void]cmd": sem aspas depois (aspas aí seriam só texto atribuído)
-       r"(?:(?:\$[\w:]+\s*=\s*|\[void\]\s*)(?:&\s*)?|(?:&\s*)?[\"']?)(?:[^\s;&|]{0,120}[/\\])?")
+       r"(?:(?:\$[\w:]+\s*=\s*|\[void\]\s*)(?:&\s*)?|(?:&\s*)?[\"']?)(?:[^\s;&|]{0,%d}[/\\])?" % CAMINHO_MAX)
 _FIM = r"[\"']?(?=\s|$|[;|&)}])"
 _RES = r"(?:[\\/]*(?:\*(?:\.\*)?)?)"  # barra final e curinga opcionais
 _PERFIL = r"(?:%userprofile%|%homepath%|\$env:userprofile|\$env:homepath|\$home|~|[a-z]:[\\/]+users[\\/]+[^\\/\s\"']+)"
@@ -564,6 +579,56 @@ def escreve_no_kit(cmd):
     return False
 
 
+# ---- estouro dos tetos: o padrão não enxerga o comando, então o hook encolhe o que passou do teto e confere de novo ----
+# Valor de atribuição, caminho, opções em série e texto entre aspas acima do teto fazem os padrões de BLOQUEAR errarem o
+# comando ("A=<300 caracteres> rm -rf /"). O comando é então "encolhido" (cada pedaço longo vira um curto, mantendo o nome
+# do comando) e conferido de novo: se bloquearia, bloqueia com o motivo de verdade. O que ainda tiver um trecho acima de
+# TRECHO_MAX depois de encolhido (centenas de palavras curtas seguidas) vira "revisar". Só entra o que o regex lê:
+# o corpo de heredoc sai e o texto entre aspas até VALOR_MAX fica como está.
+_TOKEN_LONGO = re.compile(r"[^\s;&|]{%d,}" % (CAMINHO_MAX + 1))
+_ATRIBUICAO = re.compile(r"([A-Za-z_]\w{0,60}=)(.*)", re.DOTALL)
+_OPCOES_EM_SERIE = re.compile(r"(?<!\S)(?:-\S*[ \t]+){8,}")
+
+
+def _curto(t):
+    cauda = t[max(t.rfind("/"), t.rfind("\\")) + 1:]
+    return cauda if 0 < len(cauda) <= CAMINHO_MAX else "x"
+
+
+def _token_curto(m):
+    t = m.group(0)
+    a = _ATRIBUICAO.match(t)
+    return a.group(1) + _curto(a.group(2)) if a else _curto(t)
+
+
+def _opcoes_curtas(m):
+    t = m.group(0).split()
+    return " ".join(t[:3] + t[-3:]) + " "
+
+
+def encolher(cmd, spans, corpos):
+    """O comando com o que passa dos tetos trocado por pedaços curtos: corpo de heredoc só com a linha final, texto entre
+    aspas acima de VALOR_MAX vira "x", palavra acima de CAMINHO_MAX vira o último pedaço do caminho (ou o valor, se for
+    atribuição) e 8 ou mais opções seguidas viram as 3 primeiras e as 3 últimas."""
+    cortes = sorted([(a, b, True) for a, b in corpos] + [(a, b, False) for a, b in spans])
+    partes, pos = [], 0
+    for a, b, heredoc in cortes:
+        if a < pos:
+            continue
+        partes.append(cmd[pos:a])
+        trecho = cmd[a:b]
+        if heredoc:
+            corpo = trecho.rstrip("\r\n")
+            partes.append(corpo[corpo.rfind("\n") + 1:] + trecho[len(corpo):])
+        elif len(trecho) - 2 > VALOR_MAX:
+            partes.append(trecho[0] + "x" + trecho[-1])
+        else:
+            partes.append(trecho)
+        pos = b
+    partes.append(cmd[pos:])
+    return _OPCOES_EM_SERIE.sub(_opcoes_curtas, _TOKEN_LONGO.sub(_token_curto, "".join(partes)))
+
+
 def ler_entrada():
     try:
         return json.load(sys.stdin)
@@ -620,7 +685,25 @@ def _com_prazo(f, *args):
 
 def _analisar(comando):
     spans, corpos = trechos_de_texto(comando)
-    visivel = sem_corpo_de_heredoc(comando, corpos)
+    r = _confere_bloqueio(comando, spans, corpos)
+    if r:
+        return r
+    if len(comando) > CAMINHO_MAX:
+        curto = encolher(comando, spans, corpos)
+        if max(len(t) for t in _SEPS.split(curto)) > TRECHO_MAX:
+            registrar(MSG_TRECHO, comando)
+            return ("deny", MSG_TRECHO)
+        if curto != comando:
+            spans2, corpos2 = trechos_de_texto(curto)
+            r = _confere_bloqueio(curto, spans2, corpos2)
+            if r:
+                return r
+    mensagem = avaliar(comando)
+    return ("warn", mensagem) if mensagem else None
+
+
+def _confere_bloqueio(cmd, spans, corpos):
+    visivel = sem_corpo_de_heredoc(cmd, corpos)
     pular = set()
     if BLOQUEAR is _BLOQUEAR_DO_KIT:  # (o teste troca a lista por outra: aí vale a lista nova, sem atalho)
         for grupo, indices in _GRUPOS_BLOQUEAR:
@@ -628,10 +711,9 @@ def _analisar(comando):
                 pular |= indices
     for k, (padrao, motivo) in enumerate(BLOQUEAR):
         if k not in pular and casa_fora_do_texto(padrao, visivel, spans):
-            registrar(motivo, comando)
+            registrar(motivo, cmd)
             return ("deny", motivo)
-    mensagem = avaliar(comando)
-    return ("warn", mensagem) if mensagem else None
+    return None
 
 
 def decidir(dados):

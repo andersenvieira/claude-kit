@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## 4.0-beta.4
+Rodada 4 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real. Achado médio do `revisor-seg` na beta.3.
+- `aviso-risco.py` (tetos): antes, valor de atribuição com mais de 200 caracteres, caminho com mais de 120, texto com mais de
+  300 entre `sudo`/`env`/`time`... e o comando, ou um trecho com mais de 2000 caracteres faziam o padrão não ver o comando e
+  deixavam passar sem aviso (apagar com 2100 caracteres antes das flags, `find /` com 2500 caracteres de opções, atribuição
+  de 300 caracteres, caminho de 130, `sudo` com 400 caracteres, 300 caminhos antes de `/`). Agora o hook encolhe o que passou
+  do teto (valor, caminho e texto entre aspas viram pedaços curtos; 8 ou mais opções seguidas viram 6) e confere de novo: se
+  bloquearia, bloqueia com o motivo de verdade. O que ainda tiver um trecho com mais de 2000 caracteres depois de encolhido
+  (centenas de palavras curtas seguidas) vira "revisar" (nega com texto curto: dividir ou pedir ok ao dono; vai para o log).
+  Heredoc e texto entre aspas não contam: commit e echo grandes, heredoc de 10 KB e comando de até 16 KB sem trecho comprido
+  continuam passando (replay de 17.753 comandos reais desta máquina: nenhuma decisão mudou).
+- `aviso-risco.py` (artisan): `sail artisan`, `sail php artisan`, `docker compose exec|run <serviço> php artisan`,
+  `docker-compose exec ...` e `docker exec ... php artisan` (também sem `php`) com `migrate:fresh`, `migrate:refresh` e
+  `db:wipe` agora bloqueiam; antes só avisavam.
+- Teste de tempo ganhou entradas de opções e palavras compridas em série (nenhuma passa de 1 s).
+
 ## 4.0-beta.3
 Rodada 3 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real.
 - `aviso-risco.py` (tempo): comando com mais de 16 KB não passa pelas regex e vira "revisar" (nega com texto curto: dividir

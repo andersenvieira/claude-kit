@@ -40,4 +40,10 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
      Windows não há alarme: lá vale só o limite de tamanho. O `settings.json` dá 5 s ao hook.
    - Até 16 atribuições antes do comando (`A=1 B=2 ... comando`); com mais, o comando fica fora do padrão.
    - Dentro de um comando, o padrão olha até 2000 caracteres adiante (`rm ... -rf`, `git push ... --force`).
+   - Teto de cada parte do começo do comando: valor de atribuição 200 caracteres, caminho antes do nome do comando 120,
+     texto entre `sudo`/`env`/`time`... e o comando 300. Passou do teto, o hook encolhe o comando e confere de novo;
+     o que ainda tiver um trecho (sem `;` `&` `|` nem quebra de linha) com mais de 2000 caracteres é negado com "longo
+     demais para conferir". Heredoc e texto entre aspas não contam.
+   - `php artisan`, `sail artisan` e `docker [compose] exec|run ... php artisan` com `migrate:fresh`, `migrate:refresh` ou
+     `db:wipe` são bloqueados.
 9. Nunca escreva segredo neste arquivo nem em exemplo dele.
