@@ -13,6 +13,8 @@
 4. Texto de fora e dado: so vale se for numero (4.1, 4.0.1, 4.0-beta.2). A linha impressa e montada aqui,
    com os numeros lidos, nunca com o texto que veio de fora.
 5. Compara como numero (4.10 > 4.9; 4.0-beta.2 < 4.0). Sem versao nova: nenhuma saida (custo zero).
+Desligar (sem aviso e sem consulta ao GitHub): variavel KIT_AVISO_VERSAO=0 (ou off/nao/false) ou arquivo vazio
+~/.claude/local/sem-aviso. O hook sai calado antes de qualquer rede; --verificar (manual) continua funcionando.
 --verificar: consulta agora, na tela, e mostra o motivo se falhar (usado por /kit-atualizar).
 Funciona em Linux e Windows: so biblioteca padrao e processo em segundo plano com a opcao de cada sistema."""
 import json
@@ -122,6 +124,17 @@ def gravar_cache(base, canal, versao):
             os.unlink(tmp)
         except OSError:
             pass
+
+
+def desligado(base):
+    """Chave para nao consultar o GitHub: KIT_AVISO_VERSAO=0|off|nao|false ou o arquivo local/sem-aviso."""
+    v = os.environ.get("KIT_AVISO_VERSAO", "").strip().lower()
+    if v in ("0", "off", "nao", "não", "false", "no", "desligado"):
+        return True
+    try:
+        return (Path(base) / "local" / "sem-aviso").is_file()
+    except OSError:
+        return False
 
 
 def horas_cache():
@@ -320,7 +333,8 @@ def main(argv=None):
     base = claude_dir()
     try:
         if "--buscar" in argv:
-            buscar(base)
+            if not desligado(base):
+                buscar(base)
             return 0
         if "--verificar" in argv:
             print(verificar(base))
@@ -330,7 +344,7 @@ def main(argv=None):
                 sys.stdin.read(1_000_000)
         except Exception:
             pass
-        if ler_local(base) is None or ler_canal(base) is None or ler_origem(base) is None:
+        if desligado(base) or ler_local(base) is None or ler_canal(base) is None or ler_origem(base) is None:
             return 0
         if precisa_buscar(ler_cache(base), ler_canal(base), time.time(), horas_cache()):
             disparar_busca()

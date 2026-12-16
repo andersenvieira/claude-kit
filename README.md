@@ -17,7 +17,7 @@ Windows (PowerShell):
 git clone -b v4 https://github.com/andersenvieira/claude-kit $HOME\claude-kit; py $HOME\claude-kit\instalar.py
 ```
 Sem `--aplicar` o instalador só mostra o que faria (nada muda). Para instalar de verdade, repita o comando com
-`--aplicar` no fim. Para desfazer: `--voltar` mostra o que seria desfeito (nada muda) e `--voltar --aplicar` desfaz.
+`--aplicar` no fim. Para desfazer: `--voltar` mostra o que seria desfeito (nada muda) e `--voltar --aplicar` desfaz. A simulação mostra o diff do `settings.json` e dos hooks e imprime o comando com a pasta exata; `--voltar` só aceita pasta `backups/kit-AAAAMMDD-HHMMSS` dentro de `~/.claude`.
 Depois, abra uma sessão nova e rode `/kit-perfil`.
 
 ## O que o instalador garante
@@ -38,6 +38,11 @@ Depois, abra uma sessão nova e rode `/kit-perfil`.
 Dentro do Claude Code: `/kit-atualizar`. Ao abrir uma sessão, o kit avisa em 1 linha quando há versão nova
 (lê só um arquivo de cache; a busca roda em segundo plano e falha calada).
 
+**Consulta à internet:** a cada 12 horas (no máximo), o kit pergunta ao GitHub (`raw.githubusercontent.com`, e `gh` se
+existir) qual é a versão do canal que você instalou. Vai só o endereço do repositório, sem dado seu. Para desligar
+(sem aviso e sem consulta): defina `KIT_AVISO_VERSAO=0` no ambiente ou crie o arquivo vazio `~/.claude/local/sem-aviso`
+(`%USERPROFILE%\.claude\local\sem-aviso` no Windows). `/kit-atualizar` continua funcionando quando você pedir.
+
 ## Linux × Windows
 | Item | Linux | Windows |
 |---|---|---|
@@ -47,6 +52,7 @@ Dentro do Claude Code: `/kit-atualizar`. Ao abrir uma sessão, o kit avisa em 1 
 | Perfil: serviços | `systemctl` (sem systemd: "não coletado") | PowerShell `Get-Service`, ou `sc query` |
 | Perfil: portas | `ss -ltn` (só número e "local/rede") | `netstat -ano -p TCP` (sem endereço e sem PID) |
 | Perfil: agendamentos | `crontab -l` (só a contagem) | `schtasks /query` (só a contagem) |
+| Estado da máquina (`coletar.py`) | systemctl, ss, `crontab -l`, `df -P -l` | PowerShell (.NET, sem CIM/WMI), `netstat` (cp850), `schtasks` |
 | Perfil: containers | `docker ps` (se houver) | `docker ps` (se houver) |
 | Busca de versão em segundo plano | processo separado (`start_new_session`) | processo separado (`DETACHED_PROCESS`) |
 | Permissão dos arquivos de perfil | modo 600/700 | o modo vale pouco; vale a permissão da pasta do usuário |
@@ -57,7 +63,25 @@ Dentro do Claude Code: `/kit-atualizar`. Ao abrir uma sessão, o kit avisa em 1 
 ## Segurança e privacidade
 O `perfil.py` só lê, mostra tudo e só grava depois do ok. Nunca coleta `.env`, chaves, `~/.ssh`, credenciais,
 histórico, variáveis de ambiente, linha de comando de processo, conteúdo do crontab, IP, MAC nem arquivos do Zabbix;
-linha com senha, token, chave ou IP vira `[omitido]`.
+linha com senha, token, chave, credencial, e-mail, telefone, CPF ou IP vira `[omitido]`. Também não grava nome de
+usuário nem de domínio: do nome da máquina fica só o primeiro pedaço, e o domínio do Windows vira só "sim" ou "não".
+
+## Estado da máquina (`coletar.py`, sem IA)
+`python3 ~/.claude/kit/coletar.py` (no Windows, `py`) só lê e mostra o resumo na tela. Com `--atualizar` grava, em
+`~/.claude/local/estado-maquina.md` (até 40 linhas, modo 600): sistema e versões de python, git e claude, disco, tarefas
+agendadas (só a contagem), portas em escuta (sem endereço), serviços em execução e **o que mudou desde a coleta anterior**.
+O Claude lê esse arquivo antes de explorar a máquina (linha em `rules/maquina.md`, criada por `/kit-perfil`; máquina que já
+tem esse arquivo recebe a linha com `/kit-perfil` pedindo `--substituir`, que guarda cópia), em vez de rodar tudo de novo.
+Fonte que falha fica "não coletado" sem derrubar as outras. **O kit não instala agendamento.** Para
+rodar sozinho, quem decide e cria é o dono da máquina (agendar exige o ok dele). Exemplos (o caminho já usa `$HOME` / `%USERPROFILE%`):
+```
+# Linux (crontab -e): todo dia às 06:07
+7 6 * * * python3 "$HOME/.claude/kit/coletar.py" --atualizar >/dev/null 2>&1
+# Windows, no Prompt de Comando (cmd, não PowerShell): todo dia às 06:07
+schtasks /create /tn "kit-coletar" /sc daily /st 06:07 /tr "py \"%USERPROFILE%\.claude\kit\coletar.py\" --atualizar"
+```
+Para desfazer: `crontab -e` e apagar a linha, ou `schtasks /delete /tn "kit-coletar"`.
+Agendado, o `claude` costuma ficar fora do PATH e a versão dele some do resumo (some só ela). O exemplo do `schtasks` não foi testado em Windows real.
 
 ## Testes
 `python3 -m unittest discover -s testes -t .` (só biblioteca padrão; usa um HOME falso, nunca o seu `~/.claude`).

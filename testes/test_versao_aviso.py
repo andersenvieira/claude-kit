@@ -508,5 +508,62 @@ class TestHookComoProcesso(unittest.TestCase):
                 self.assertIn("em dia", r.stdout.lower())
 
 
+class TestDesligar(unittest.TestCase):
+    """Chave para desligar a consulta ao GitHub: variavel KIT_AVISO_VERSAO=0 ou arquivo ~/.claude/local/sem-aviso."""
+
+    def velho(self, claude):
+        preparar(claude, cache={"ts": 1, "canal": "v4", "versao": None})
+
+    def assert_calado_e_sem_rede(self, home, claude, s, **env):
+        r = rodar(HOOK, home=home, KIT_VERSAO_URL=s.url, **env)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+        time.sleep(1.0)  # daria tempo do filho em segundo plano (se existisse) chegar ao servidor
+        self.assertEqual(s.pedidos, [])
+        self.assertEqual(cache_do(claude), {"ts": 1, "canal": "v4", "versao": None})
+
+    def test_variavel_desliga_antes_de_disparar_a_busca(self):
+        for valor in ("0", "off", "nao", "false", "NÃO"):
+            with self.subTest(valor=valor), casa_falsa() as (home, claude), Servidor(b"9.9\n") as s:
+                self.velho(claude)
+                self.assert_calado_e_sem_rede(home, claude, s, KIT_AVISO_VERSAO=valor)
+
+    def test_arquivo_local_sem_aviso_desliga(self):
+        with casa_falsa() as (home, claude), Servidor(b"9.9\n") as s:
+            self.velho(claude)
+            (claude / "local").mkdir()
+            (claude / "local" / "sem-aviso").write_text("", encoding="utf-8")
+            self.assert_calado_e_sem_rede(home, claude, s)
+
+    def test_desligado_nao_mostra_nem_o_aviso_ja_guardado(self):
+        with casa_falsa() as (home, claude):
+            preparar(claude, cache={"ts": time.time(), "canal": "v4", "versao": "4.1"})
+            r = rodar(HOOK, home=home, KIT_AVISO_VERSAO="0")
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
+    def test_buscar_tambem_respeita_a_chave(self):
+        with casa_falsa() as (home, claude), Servidor(b"9.9\n") as s:
+            self.velho(claude)
+            r = rodar(HOOK, "--buscar", home=home, KIT_VERSAO_URL=s.url, KIT_AVISO_VERSAO="0")
+            self.assertEqual(r.returncode, 0)
+            self.assertEqual(s.pedidos, [])
+
+    def test_verificar_manual_continua_funcionando_com_a_chave_desligada(self):
+        with casa_falsa() as (home, claude), Servidor(b"4.5\n") as s:
+            preparar(claude)
+            r = rodar(HOOK, "--verificar", home=home, KIT_VERSAO_URL=s.url, KIT_AVISO_VERSAO="0")
+            self.assertIn("4.5", r.stdout)
+
+    def test_ligado_por_padrao_e_com_valor_1_ou_vazio(self):
+        for valor in (None, "1", "", "sim"):
+            with self.subTest(valor=valor), casa_falsa() as (home, claude), Servidor(b"9.9\n") as s:
+                self.velho(claude)
+                env = {} if valor is None else {"KIT_AVISO_VERSAO": valor}
+                rodar(HOOK, home=home, KIT_VERSAO_URL=s.url, **env)
+                limite = time.time() + 6
+                while time.time() < limite and not s.pedidos:
+                    time.sleep(0.1)
+                self.assertTrue(s.pedidos, valor)
+
+
 if __name__ == "__main__":
     unittest.main()

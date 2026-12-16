@@ -1,5 +1,5 @@
 # Lista fechada do pacote: so o que esta aqui e instalado. Formato: origem destino (destino relativo a ~/.claude).
-# Nunca listar destino em local/ nem em rules/ (camada local da maquina; so o perfil.py escreve nelas).
+# Nunca listar destino em local/ nem em rules/ (camada local da maquina; so o perfil.py e o coletar.py escrevem nelas).
 
 # Nucleo (CLAUDE.md global; recusado se a maquina ja tem a secao 'Regras desta maquina')
 nucleo/CLAUDE.md CLAUDE.md
@@ -21,6 +21,7 @@ skills/ficha-ferramenta/SKILL.md skills/ficha-ferramenta/SKILL.md
 skills/frontend/SKILL.md skills/frontend/SKILL.md
 skills/incidente/SKILL.md skills/incidente/SKILL.md
 skills/kit-atualizar/SKILL.md skills/kit-atualizar/SKILL.md
+skills/kit-coletar/SKILL.md skills/kit-coletar/SKILL.md
 skills/kit-estado/SKILL.md skills/kit-estado/SKILL.md
 skills/kit-glossario/SKILL.md skills/kit-glossario/SKILL.md
 skills/kit-pendencias/SKILL.md skills/kit-pendencias/SKILL.md
@@ -55,6 +56,7 @@ hooks/situacao-em-dia.py hooks/situacao-em-dia.py
 # Comandos e apoio (kit)
 kit/COMANDOS.md kit/COMANDOS.md
 kit/GLOSSARIO.md kit/GLOSSARIO.md
+kit/coletar.py kit/coletar.py
 kit/kit.py kit/kit.py
 kit/kit_contador.py kit/kit_contador.py
 kit/kit_projetos.py kit/kit_projetos.py

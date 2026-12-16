@@ -45,10 +45,14 @@ for _f in (sys.stdin, sys.stdout):
 # ------------------------------------------------------------- posição de comando
 # Início da linha, depois de ; & | ( { crase, $(, then/do/else, de "-c"/"eval"/"ssh host" (o texto que vai rodar),
 # opcionalmente com sudo/env/xargs... na frente. Evita bloquear a palavra solta em echo/grep/commit.
-_PREFIXO = (r"(?:^|[;&|(\n{`]\s*|[\"']|\$\(\s*|\bthen\s+|\bdo\s+|\belse\s+|(?<=\s)-\w*c\s+[\"']?"
+_PREFIXO = (r"(?:^|[;&|(\n{`]\s*|[\"']|\$\(\s*|\bthen\s+|\bdo\s+|\belse\s+|\b(?:if|elif|while|until)\s+"
+            r"|(?<=\s)-\w*c\s+[\"']?"
             r"|\b(?:eval|exec)\s+[\"']?|\bssh\s+(?:-\S+\s+)*\S+\s+[\"']?)")
-_P = (_PREFIXO + r"(?:(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|exec|stdbuf|timeout)\b[^;&|\n]*?\s)?"
-      r"(?:\S*/)?")
+# Antes do nome do comando pode vir: "!" (nega o resultado), atribuições "X=1 Y='a b'" (no máximo 8, cada uma com
+# "=" obrigatório: sem ambiguidade, não trava), "builtin" e a barra "\\rm" (ignora alias). Sem repetição aninhada.
+_LEAD = r"(?:!\s*)?(?:[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|\S*)\s+){0,8}(?:builtin\s+)?\\?"
+_P = (_PREFIXO + _LEAD + r"(?:(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|builtin|exec|stdbuf|timeout)\b[^;&|\n]*?\s)?"
+      r"(?:!\s*)?\\?(?:\S*/)?")
 _RM = _P + r"rm\b(?=[^;&|]*(?:\s-\w*r|--recursive))(?=[^;&|]*(?:\s-\w*f|--force))[^;&|]*\s[\"']?"
 _ENV = r"(?:^|[\s/\"'])\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])"
 
@@ -113,7 +117,7 @@ PADROES += [
     (r"\b(?:powershell|pwsh)(?:\.exe)?\b[^;&|\n]*\s-e(?:c|nc\w*)?\s+[A-Za-z0-9+/=]{12,}",
      "comando PowerShell codificado (-EncodedCommand): não dá para ler o que vai rodar — revise"),
     (r"\[convert\]::frombase64string", "decodifica base64 para executar — revise o que vai rodar"),
-    (r"(?:^|[;&|(\n{]\s*|\|\s*)(?:iex|invoke-expression)\b", "executa texto como comando (Invoke-Expression) — revise o texto"),
+    (r"(?:^|[;&|(\n{]\s*|\|\s*|\$[\w:]+\s*=\s*|\[void\]\s*)(?:iex|invoke-expression)\b", "executa texto como comando (Invoke-Expression) — revise o texto"),
     (r"&\s*\(\s*[\"'][^)]*[\"']\s*\+", "nome de comando montado em pedaços — revise o que vai rodar"),
     (r"\b(?:set-alias|new-alias)\b", "cria apelido de comando — revise"),
     (r"\bnet1?(?:\.exe)?\s+(?:user|localgroup|group)\b[^;&|\n]*/add\b", "cria usuário ou grupo — só com ok do dono"),
@@ -134,13 +138,13 @@ PADROES += [
 # Catastróficos: bloqueados. Cobre rm com flags separadas/longas, sudo/bash -c, find -delete etc.
 BLOQUEAR = [
     (_RM + r"(/|~|\$HOME|/home|/etc|/var|/usr|/opt)(/?\*?)[\"']?(?:\s|$|[)`;&|])", "rm recursivo em diretório de sistema/home"),
-    (_PREFIXO + r"sudo\b[^;&|\n]*\b(dd|mkfs\w*|shred|wipefs|fdisk|parted)\b", "sudo com comando destrutivo de disco"),
+    (_PREFIXO + _LEAD + r"sudo\b[^;&|\n]*\b(dd|mkfs\w*|shred|wipefs|fdisk|parted)\b", "sudo com comando destrutivo de disco"),
     (_P + r"(?:mkfs(?:\.\w+|\w*)|wipefs|shred)\s", "formatação/apagamento de disco"),
     (_P + r"dd\s+[^|;&]*\bof=/dev/", "escrita bruta em dispositivo"),
     (r">\s*/dev/(sd|nvme|vd)\w+", "redirecionamento para disco"),
     (_P + r"find\b[^;&|]*\s/(\s|$)[^;&|]*-delete", "find -delete na raiz"),
     (_P + r"chmod\s+-R\s+[0-7]*7\s+/(\s|$)", "chmod -R aberto na raiz"),
-    (r"(^|[;&|]\s*)(php\s+)?artisan\s+(migrate:fresh|migrate:refresh|db:wipe)\b", "reinicializa o banco (regra: nunca sem pedido e backup)"),
+    (_P + r"(php\s+)?artisan\s+(migrate:fresh|migrate:refresh|db:wipe)\b", "reinicializa o banco (regra: nunca sem pedido e backup)"),
 ]
 # (_P, _RM e _PREFIXO ficam definidos antes de PADROES.)
 BLOQUEAR_EXTRA = [
@@ -151,7 +155,7 @@ BLOQUEAR_EXTRA = [
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdelete\s+from\s+[\w.`\"]+\s*(?:;|\"|'|$)", "DELETE sem WHERE"),
     (r"\bredis-cli\b[^;&|]*\bflush(?:all|db)\b", "redis flush"),
     (r"\bcrontab\b[^;&|]*\s-r\b", "crontab -r apaga todas as rotinas"),
-    (_RM + r"(?:/var/lib/mysql|/var/www|/root|~/\.ssh|\$HOME/\.ssh|/home/\w+|\.git)/?\*?[\"']?(?:\s|$)", "rm recursivo em dados/home/.git"),
+    (_RM + r"(?:/var/lib/mysql|/var/www|/root|~/\.ssh|\$HOME/\.ssh|/home/\w+|\.git)/?\*?[\"']?(?:\s|$|[)`;&|])", "rm recursivo em dados/home/.git"),
     (_P + r"truncate\s+-s\s*0\s+\S*(?:/var/lib/|\.sqlite|\.db\b)", "truncate em arquivo de banco"),
     # perder o acesso à máquina
     (_P + r"ufw\s+(?:--force\s+)?(?:disable|reset)\b", "ufw disable/reset"),
@@ -207,7 +211,8 @@ BLOQUEAR += BLOQUEAR_EXTRA
 # depois de & (operador de chamada). Evita bloquear a palavra solta em echo/commit/grep.
 _PW = (r"(?:^|[;&|(\n{`]\s*|\bthen\s+|\bdo\s+|-command\s+[\"']?|-c\s+[\"']?|/c\s+[\"']?|\bstart-process\s+"
        r"|\b(?:iex|invoke-expression)\s+\(?\s*[\"']?)"
-       r"(?:&\s*)?[\"']?(?:\S*[/\\])?")
+       # atribuição "$null = cmd" / "[void]cmd": sem aspas depois (aspas aí seriam só texto atribuído)
+       r"(?:(?:\$[\w:]+\s*=\s*|\[void\]\s*)(?:&\s*)?|(?:&\s*)?[\"']?)(?:\S*[/\\])?")
 _FIM = r"[\"']?(?=\s|$|[;|&)}])"
 _RES = r"(?:[\\/]*(?:\*(?:\.\*)?)?)"  # barra final e curinga opcionais
 _PERFIL = r"(?:%userprofile%|%homepath%|\$env:userprofile|\$env:homepath|\$home|~|[a-z]:[\\/]+users[\\/]+[^\\/\s\"']+)"
@@ -386,6 +391,54 @@ def casa_fora_do_texto(padrao, cmd, spans):
     return False
 
 
+# ---- escrita em ~/.claude/{settings*.json, hooks/, backups/}: só avisa ----
+# Quem muda isso muda o que protege a máquina (hooks, permissões) ou o que desfaz uma instalação (backups).
+_CLAUDE = (r"(?:(?:~|\$home|\$\{home\}|%userprofile%|%homepath%|\$env:userprofile|/home/[^/\s\"']+|/root"
+           r"|[a-z]:[\\/]+users[\\/]+[^\\/\s\"']+)[\\/]+)?\.claude")
+_KIT_ALVO = r"[\"']?" + _CLAUDE + r"[\\/]+(?:settings[\w.-]*\.json|hooks|backups)(?!\w)[^\s;&|\"']*"
+# pasta atual dentro de ~/.claude ("cd ~/.claude && sed -i ... settings.json"): só vale se o comando cita .claude
+_KIT_ALVO_CURTO = r"(?<![\w./\\~-])(?:settings[\w.-]*\.json|(?:hooks|backups)[\\/])[^\s;&|\"']*"
+_FIM_ARG = r"[\"']?(?=\s*(?:$|[;&|)\n]))"  # o alvo é o último argumento (destino de cp/ln/install)
+
+
+def _rx_escrita(alvo):
+    alvo = "(?:" + alvo + ")"
+    verbos_ps = (r"set-content|add-content|clear-content|out-file|tee-object|new-item|remove-item|move-item|rename-item"
+                 r"|export-\w+|set-itemproperty|del|erase|ri|mi|rni|ren")
+    return [re.compile(p, re.IGNORECASE) for p in (
+        r">>?\|?\s*" + alvo,                                                                    # redirecionamento
+        r"\bsed\b[^;&|\n]*\s(?:-[a-z]*i[\w.]*|--in-place\S*)(?=\s)[^;&|\n]*" + alvo,            # sed -i
+        r"\bperl\b[^;&|\n]*\s-[a-z]*i[\w.]*(?=\s)[^;&|\n]*" + alvo,                             # perl -pi
+        r"\bawk\b[^;&|\n]*\s-i\s+inplace\b[^;&|\n]*" + alvo,
+        r"\b(?:tee|sponge)\b(?:\s+[^\s;&|<>\n]+)*?\s+(?!<)" + alvo,                             # tee (não a entrada "< arq")
+        r"\b(?:mv|rm|unlink|truncate|shred)\b[^;&|\n]*" + alvo,                                 # mv/rm: origem também muda
+        r"\b(?:cp|scp|rsync|install|ln|copy|xcopy|robocopy|copy-item|cpi)\b[^;&|\n]*\s" + alvo + _FIM_ARG,
+        r"\b(?:" + verbos_ps + r")\b[^;&|\n]*" + alvo,
+        r"(?:\bwriteall\w+|\bappendall\w+|\bopenwrite|::(?:copy|move|delete)\b)[^;&|\n]*" + alvo,         # [IO.File]::WriteAllText(..)
+    )]
+
+
+_ESCRITA_KIT = _rx_escrita(_KIT_ALVO)
+_ESCRITA_KIT_CURTO = _rx_escrita(_KIT_ALVO + "|" + _KIT_ALVO_CURTO)
+_LINGUAGEM = re.compile(r"\b(?:python[\d.]*|py|node|perl|ruby|php)(?:\.exe)?\b", re.IGNORECASE)
+_GRAVA_EM_CODIGO = re.compile(r"json\.dump\b|\.write(?:_text|_bytes|lines)?\(|open\([^)]*[\"'][wax][+bt]*[\"']"
+                              r"|shutil\.(?:copy\w*|move)|os\.(?:replace|rename|remove|unlink)|writefilesync|fs\.write",
+                              re.IGNORECASE)
+_AVISO_ESCRITA_KIT = ("mexe em settings, hooks ou backups do Claude (~/.claude): isso muda a proteção da máquina "
+                      "— só com ok do dono e backup antes")
+
+
+def escreve_no_kit(cmd):
+    baixo = cmd.lower()
+    if ".claude" not in baixo:
+        return False
+    if any(rx.search(cmd) for rx in _ESCRITA_KIT_CURTO):
+        return True
+    if _LINGUAGEM.search(cmd) and _GRAVA_EM_CODIGO.search(cmd):
+        return re.search(_KIT_ALVO, cmd, re.IGNORECASE) is not None
+    return False
+
+
 def ler_entrada():
     try:
         return json.load(sys.stdin)
@@ -399,6 +452,8 @@ def avaliar(comando):
     for padrao, mensagem in PADROES:
         if padrao.search(comando):
             return mensagem
+    if escreve_no_kit(comando):
+        return _AVISO_ESCRITA_KIT
     return None
 
 

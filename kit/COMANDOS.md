@@ -17,6 +17,11 @@ Como rodar: `python3 ~/.claude/kit/kit.py <comando>`. Atalho opcional no termina
 | `kit concluir <nome>` | Frente terminada: arquiva e grava uma linha em `docs/historico.md` | `kit concluir login` |
 | `kit migrar` | Mostra como os `ESTADO_*.md` antigos virariam frentes; com `--aplicar`, cria (não apaga nada) | `kit migrar --aplicar` |
 
+## Estado da máquina (sem IA)
+`python3 ~/.claude/kit/coletar.py` mostra serviços, portas, disco, tarefas agendadas e versões; com `--atualizar` grava
+`~/.claude/local/estado-maquina.md` (até 40 linhas, com o que mudou desde a coleta anterior). No Claude: `/kit-coletar`.
+O kit não agenda a coleta; veja o README (agendar exige o ok do dono da máquina).
+
 ## Onde fica o estado de cada projeto
 ```
 <projeto>/docs/situacao.md            índice: o que é o projeto, apelidos, frentes, documentos (até 40 linhas)

@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -113,20 +114,29 @@ class TestManifesto(unittest.TestCase):
 class TestComandoHook(unittest.TestCase):
     def test_linux(self):
         c = inst.comando_hook("/usr/bin/python3", "/home/u/.claude/hooks/x.py", "Linux")
-        self.assertEqual(c, "/usr/bin/python3 -X utf8 /home/u/.claude/hooks/x.py")
+        self.assertEqual(c, "'/usr/bin/python3' -X utf8 '/home/u/.claude/hooks/x.py'")
 
     def test_linux_com_espaco_entre_aspas(self):
         c = inst.comando_hook("/usr/bin/python3", "/home/u/meu dir/.claude/hooks/x.py", "Linux")
-        self.assertEqual(c, "/usr/bin/python3 -X utf8 '/home/u/meu dir/.claude/hooks/x.py'")
+        self.assertEqual(c, "'/usr/bin/python3' -X utf8 '/home/u/meu dir/.claude/hooks/x.py'")
 
-    def test_windows_barras_normais_e_sem_shell_unix(self):
+    def test_windows_barras_normais_aspas_sempre_e_sem_shell_unix(self):
         c = inst.comando_hook("C:\\Python312\\python.exe", "C:\\Users\\Maria\\.claude\\hooks\\x.py", "Windows")
-        self.assertEqual(c, "C:/Python312/python.exe -X utf8 C:/Users/Maria/.claude/hooks/x.py")
+        self.assertEqual(c, '"C:/Python312/python.exe" -X utf8 "C:/Users/Maria/.claude/hooks/x.py"')
 
     def test_windows_com_espaco_entre_aspas_duplas(self):
         c = inst.comando_hook("C:\\Program Files\\Python312\\python.exe",
                               "C:\\Users\\Maria Silva\\.claude\\hooks\\x.py", "Windows")
         self.assertEqual(c, '"C:/Program Files/Python312/python.exe" -X utf8 "C:/Users/Maria Silva/.claude/hooks/x.py"')
+
+    def test_aspas_sempre_mesmo_sem_espaco_e_aspa_dentro_do_caminho_nao_escapa(self):
+        for sistema, py, cam in (("Linux", "/usr/bin/python3", "/home/u/.claude/hooks/x.py"),
+                                 ("Windows", "C:\\Py\\python.exe", "C:\\Users\\u\\.claude\\hooks\\x.py")):
+            c = inst.comando_hook(py, cam, sistema)
+            self.assertIn(c[0], "'\"", (sistema, c))
+            self.assertRegex(c, r"""^(['"]).+\1 -X utf8 (['"]).+\2$""")
+        c = inst.comando_hook("/usr/bin/python3", "/home/o'brien/.claude/hooks/x.py", "Linux")
+        self.assertEqual(shlex.split(c), ["/usr/bin/python3", "-X", "utf8", "/home/o'brien/.claude/hooks/x.py"])
 
     def test_nenhum_comando_tem_shell_unix_nem_til(self):
         for sistema, py, cam in (("Linux", "/usr/bin/python3", "/home/u/.claude/hooks/x.py"),
@@ -252,7 +262,7 @@ class TestInstalacao(unittest.TestCase):
                 self.assertTrue(comandos_do_hook(s, f"{script}.py"), script)
             for _, _, c in comandos_do_hook(s, ".py"):
                 self.assertNotIn("~", c)
-                self.assertTrue(c.startswith(sys.executable), c)
+                self.assertEqual(shlex.split(c)[0], sys.executable, c)
                 self.assertIn(claude.as_posix(), c)
             self.assertFalse((claude / "rules").exists())
             self.assertFalse((claude / "local").exists())
@@ -519,7 +529,8 @@ class TestVoltar(unittest.TestCase):
             r = self.rodar(home, "--voltar")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("Simulação", r.stdout)
-            self.assertIn("--voltar --aplicar", r.stdout)
+            self.assertIn('--voltar "', r.stdout)
+            self.assertIn('" --aplicar', r.stdout)
             self.assertNotIn("Voltei", r.stdout)
             self.assertEqual(snapshot(claude), instalado)
             m = json.loads(next((claude / "backups").glob("kit-*/manifesto.json")).read_text(encoding="utf-8"))
@@ -727,6 +738,268 @@ class TestNegacoesDeLeitura(unittest.TestCase):
             self.rodar(home, "--aplicar")
             self.rodar(home, "--voltar", "--aplicar")
             self.assertEqual(snapshot(claude), antes)
+
+
+class TestNomesDeDestinoDoWindows(unittest.TestCase):
+    """Windows tira ponto e espaço do fim do nome e trata ':' como fluxo alternativo (arquivo.txt:escondido)."""
+
+    def test_recusa_ponto_ou_espaco_no_fim_e_dois_pontos(self):
+        for ruim in ("agents/x.md.", "agents/x.md ", "agents./x.md", "agents /x.md", "agents/x.md:fluxo",
+                     "agents/x:y.md", "hooks/aviso-risco.py::$DATA", "a/b. /c.md", "agents/x..", "agents/x. "):
+            with self.subTest(ruim=ruim):
+                with self.assertRaises(inst.ErroInstalacao):
+                    inst._destino_valido(ruim)
+
+    def test_continua_aceitando_nomes_normais(self):
+        for bom in ("agents/dev.md", "hooks/aviso-risco.py", "skills/kit-perfil/SKILL.md", "./agents/dev.md", "kit/canal",
+                    "agents/.oculto", "agents/a.b.c"):
+            with self.subTest(bom=bom):
+                self.assertTrue(inst._destino_valido(bom))
+
+    def test_manifesto_do_backup_com_nome_assim_e_recusado(self):
+        for ruim in ("agents/x.md.", "agents/x.md:fluxo"):
+            with self.subTest(ruim=ruim):
+                with self.assertRaises(inst.ErroInstalacao):
+                    inst._conferir_manifesto_do_backup({"criados": [ruim], "substituidos": []}, "/tmp/nada")
+
+
+class TestVoltarSoDeBackupsDoKit(unittest.TestCase):
+    def rodar(self, home, *args, **kw):
+        return rodar(INSTALAR, *args, home=home, **kw)
+
+    def instalar(self, home, claude):
+        montar_ambiente(claude)
+        self.rodar(home, "--aplicar")
+        return next((claude / "backups").glob("kit-*"))
+
+    def test_pasta_fora_de_backups_e_recusada_mesmo_com_manifesto_valido(self):
+        with casa_falsa() as (home, claude):
+            bk = self.instalar(home, claude)
+            fora = home / "fora" / "kit-20260101-000000"
+            shutil.copytree(bk, fora)
+            for args in (("--voltar", str(fora)), ("--voltar", str(fora), "--aplicar")):
+                antes = snapshot(claude)
+                r = self.rodar(home, *args)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn("backups", r.stdout)
+                self.assertEqual(snapshot(claude), antes)
+
+    def test_pasta_com_nome_que_nao_e_de_backup_do_kit_e_recusada(self):
+        with casa_falsa() as (home, claude):
+            bk = self.instalar(home, claude)
+            for nome in ("meu-backup", "kit-x", "kit-20260101", "outro-20260101-000000"):
+                copia = claude / "backups" / nome
+                shutil.copytree(bk, copia)
+                r = self.rodar(home, "--voltar", str(copia), "--aplicar")
+                self.assertNotEqual(r.returncode, 0, nome)
+                self.assertIn("backups/kit-", r.stdout.replace("\\", "/"), nome)
+
+    def test_caminho_com_ponto_ponto_ou_relativo_que_sai_e_recusado(self):
+        with casa_falsa() as (home, claude):
+            bk = self.instalar(home, claude)
+            fora = home / "kit-20260101-000000"
+            shutil.copytree(bk, fora)
+            for pedido in (str(claude / "backups" / ".." / ".." / "kit-20260101-000000"),
+                           "../../kit-20260101-000000", "..", ".", str(claude / "backups")):
+                r = self.rodar(home, "--voltar", pedido, "--aplicar")
+                self.assertNotEqual(r.returncode, 0, pedido)
+
+    def test_backup_que_e_link_simbolico_e_recusado(self):
+        with casa_falsa() as (home, claude):
+            bk = self.instalar(home, claude)
+            fora = home / "fora"
+            shutil.copytree(bk, fora)
+            alvo = claude / "backups" / "kit-20260101-000000"
+            try:
+                alvo.symlink_to(fora, target_is_directory=True)
+            except OSError:
+                self.skipTest("sem link simbólico")
+            r = self.rodar(home, "--voltar", str(alvo), "--aplicar")
+            self.assertNotEqual(r.returncode, 0)
+
+    def test_nome_curto_e_pasta_do_backup_valida_continuam_valendo(self):
+        with casa_falsa() as (home, claude):
+            bk = self.instalar(home, claude)
+            r = self.rodar(home, "--voltar", bk.name)  # só o nome, relativo a backups/
+            self.assertEqual(r.returncode, 0, r.stdout)
+            r = self.rodar(home, "--voltar", str(bk))
+            self.assertEqual(r.returncode, 0, r.stdout)
+            r = self.rodar(home, "--voltar", str(bk), "--aplicar")
+            self.assertEqual(r.returncode, 0, r.stdout)
+
+
+class TestSimulacaoDaVolta(unittest.TestCase):
+    def rodar(self, home, *args, **kw):
+        return rodar(INSTALAR, *args, home=home, **kw)
+
+    def preparar(self, home, claude):
+        montar_ambiente(claude)
+        (claude / "hooks").mkdir()
+        (claude / "hooks" / "aviso-risco.py").write_text("# meu hook antigo\n", encoding="utf-8")
+        self.rodar(home, "--aplicar")
+        return next((claude / "backups").glob("kit-*"))
+
+    def test_mostra_o_diff_do_settings_e_dos_hooks(self):
+        with casa_falsa() as (home, claude):
+            self.preparar(home, claude)
+            antes = snapshot(claude)
+            r = self.rodar(home, "--voltar")
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertEqual(snapshot(claude), antes)
+            out = r.stdout
+            self.assertIn("settings.json", out)
+            self.assertRegex(out, r"(?m)^\s+[-+].*(aviso_contexto|PowerShell|Read\()")  # linha do diff do settings
+            self.assertIn("hooks/aviso-risco.py", out)
+            self.assertIn("# meu hook antigo", out)  # diff do hook que volta
+
+    def test_imprime_a_pasta_no_comando_para_voltar(self):
+        with casa_falsa() as (home, claude):
+            bk = self.preparar(home, claude)
+            r = self.rodar(home, "--voltar")
+            self.assertIn(f'--voltar "{bk}" --aplicar', r.stdout)
+
+    def test_comando_impresso_funciona_com_pasta_com_espaco(self):
+        with casa_falsa() as (home, claude):
+            bk = self.preparar(home, claude)
+            r = self.rodar(home, "--voltar", str(bk))
+            linha = next(l for l in r.stdout.splitlines() if "--voltar" in l and "--aplicar" in l)
+            pasta = linha.split('--voltar "', 1)[1].split('" --aplicar', 1)[0]
+            self.assertEqual(Path(pasta), bk)
+
+
+class TestRestaurarRecusaLinkEUsaManifestoValidado(unittest.TestCase):
+    def preparar(self):
+        ctx = casa_falsa()
+        home, claude = ctx.__enter__()
+        self.addCleanup(ctx.__exit__, None, None, None)
+        montar_ambiente(claude)
+        r = rodar(INSTALAR, "--aplicar", home=home)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        bk = next((claude / "backups").glob("kit-*"))
+        m = json.loads((bk / "manifesto.json").read_text(encoding="utf-8"))
+        return home, claude, bk, m
+
+    def test_usa_o_manifesto_recebido_e_nao_le_o_arquivo_de_novo(self):
+        home, claude, bk, m = self.preparar()
+        (bk / "manifesto.json").write_text("isto não é json", encoding="utf-8")  # trocado depois da validação
+        inst.restaurar(bk, claude, m, True)
+        self.assertEqual((claude / "agents" / "dev.md").read_text(encoding="utf-8"), "# meu dev editado\n")
+
+    def test_copia_do_backup_que_e_link_e_recusada(self):
+        home, claude, bk, m = self.preparar()
+        segredo = home / "segredo.txt"
+        segredo.write_text("não copiar\n", encoding="utf-8")
+        copia = bk / "arquivos" / "agents" / "dev.md"
+        copia.unlink()
+        try:
+            copia.symlink_to(segredo)
+        except OSError:
+            self.skipTest("sem link simbólico")
+        antes = snapshot(claude)
+        with self.assertRaises(inst.ErroInstalacao):
+            inst.restaurar(bk, claude, m, True)
+        self.assertEqual(snapshot(claude), antes, "nada foi mexido antes de recusar")
+
+    def test_arquivo_instalado_que_virou_link_e_recusado(self):
+        home, claude, bk, m = self.preparar()
+        fora = home / "fora.md"
+        fora.write_text("fora\n", encoding="utf-8")
+        (claude / "agents" / "dev.md").unlink()
+        try:
+            (claude / "agents" / "dev.md").symlink_to(fora)
+        except OSError:
+            self.skipTest("sem link simbólico")
+        with self.assertRaises(inst.ErroInstalacao):
+            inst.restaurar(bk, claude, m, True)
+        self.assertEqual(fora.read_text(encoding="utf-8"), "fora\n")
+
+    def test_criado_que_virou_link_e_recusado(self):
+        home, claude, bk, m = self.preparar()
+        rel = m["criados"][0]
+        alvo = claude / rel
+        fora = home / "fora.md"
+        fora.write_text("fora\n", encoding="utf-8")
+        alvo.unlink()
+        try:
+            alvo.symlink_to(fora)
+        except OSError:
+            self.skipTest("sem link simbólico")
+        with self.assertRaises(inst.ErroInstalacao):
+            inst.restaurar(bk, claude, m, True)
+
+    def test_pasta_novos_que_e_link_e_recusada(self):
+        home, claude, bk, m = self.preparar()
+        fora = home / "fora"
+        fora.mkdir()
+        try:
+            (bk / "novos").symlink_to(fora, target_is_directory=True)
+        except OSError:
+            self.skipTest("sem link simbólico")
+        with self.assertRaises(inst.ErroInstalacao):
+            inst.restaurar(bk, claude, m, True)
+        self.assertEqual(list(fora.iterdir()), [])
+
+
+class TestVoltaGuardaOQueOdonoMudouDepois(unittest.TestCase):
+    """Arquivo SUBSTITUÍDO pela instalação (existia antes) e editado depois: a volta guarda o atual em novos/.
+    Mutação conferida à mão: trocar a condição `guardar_atual and ...` por `if False` faz estes testes falharem."""
+
+    def rodar(self, home, *args, **kw):
+        return rodar(INSTALAR, *args, home=home, **kw)
+
+    def test_arquivo_substituido_e_editado_depois_vai_para_novos(self):
+        with casa_falsa() as (home, claude):
+            montar_ambiente(claude)  # agents/dev.md já existe: a instalação o SUBSTITUI
+            self.rodar(home, "--aplicar")
+            self.assertEqual((claude / "agents" / "dev.md").read_bytes(), (RAIZ / "agents" / "dev.md").read_bytes())
+            (claude / "agents" / "dev.md").write_text("editei depois da instalação\n", encoding="utf-8")
+            r = self.rodar(home, "--voltar", "--aplicar")
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertEqual((claude / "agents" / "dev.md").read_text(encoding="utf-8"), "# meu dev editado\n")
+            guardado = list((claude / "backups").glob("kit-*/novos/agents/dev.md"))
+            self.assertEqual(len(guardado), 1)
+            self.assertEqual(guardado[0].read_text(encoding="utf-8"), "editei depois da instalação\n")
+
+    def test_arquivo_substituido_e_intacto_nao_vai_para_novos(self):
+        with casa_falsa() as (home, claude):
+            montar_ambiente(claude)
+            self.rodar(home, "--aplicar")
+            self.rodar(home, "--voltar", "--aplicar")
+            self.assertEqual(list((claude / "backups").glob("kit-*/novos/agents/dev.md")), [])
+
+    def test_settings_editado_depois_vai_para_novos(self):
+        with casa_falsa() as (home, claude):
+            montar_ambiente(claude)
+            self.rodar(home, "--aplicar")
+            s = json.loads((claude / "settings.json").read_text(encoding="utf-8"))
+            s["model"] = "mudei-depois"
+            (claude / "settings.json").write_text(json.dumps(s), encoding="utf-8")
+            r = self.rodar(home, "--voltar", "--aplicar")
+            self.assertEqual(r.returncode, 0, r.stdout)
+            guardado = list((claude / "backups").glob("kit-*/novos/settings.json"))
+            self.assertEqual(len(guardado), 1)
+            self.assertEqual(json.loads(guardado[0].read_text(encoding="utf-8"))["model"], "mudei-depois")
+            self.assertEqual(json.loads((claude / "settings.json").read_text(encoding="utf-8"))["model"], "opus")
+
+    def test_simulacao_avisa_que_o_atual_vai_para_novos(self):
+        with casa_falsa() as (home, claude):
+            montar_ambiente(claude)
+            self.rodar(home, "--aplicar")
+            (claude / "agents" / "dev.md").write_text("editei depois\n", encoding="utf-8")
+            r = self.rodar(home, "--voltar")
+            self.assertIn("o atual vai para novos/", r.stdout)
+
+
+class TestNegacoesDeEnvComSufixo(unittest.TestCase):
+    def test_cobre_os_sufixos_comuns_e_nao_o_exemplo(self):
+        regras = " ".join(inst.NEGACOES_LEITURA)
+        for suf in ("local", "production", "development", "staging", "test", "prod", "dev", "*.local"):
+            self.assertIn(f".env.{suf}", regras, suf)
+        for ok in ("example", "sample", "template", "dist"):
+            self.assertNotIn(f".env.{ok}", regras, ok)
+        self.assertNotIn(".env.*)", regras, "o curinga puro negaria também o .env.example (deny vence allow)")
+        for r in inst.NEGACOES_LEITURA:
+            self.assertTrue(r.startswith("Read(") and r.endswith(")"), r)
 
 
 class TestTravaDeHash(unittest.TestCase):

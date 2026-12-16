@@ -197,7 +197,7 @@ class TestSkillsEAgentes(unittest.TestCase):
             self.assertTrue(f.get("description"), p)
 
     def test_kit_atualizar_e_kit_perfil_so_por_comando(self):
-        for nome in ("kit-atualizar", "kit-perfil"):
+        for nome in ("kit-atualizar", "kit-perfil", "kit-coletar"):
             f = self.frontmatter(RAIZ / "skills" / nome / "SKILL.md")
             self.assertEqual(f.get("disable-model-invocation"), "true", nome)
 
@@ -219,6 +219,29 @@ class TestSkillsEAgentes(unittest.TestCase):
         self.assertIn("Aviso de kit", n)
         self.assertNotRegex(n, r"(?m)^##\s+Regras desta m[aá]quina")
         self.assertLess(len(n.encode("utf-8")), 6000)
+
+
+class TestReadmeDocumenta(unittest.TestCase):
+    def test_consulta_ao_github_e_como_desligar(self):
+        r = texto("README.md")
+        for s in ("12 horas", "KIT_AVISO_VERSAO=0", "local/sem-aviso", "GitHub"):
+            self.assertIn(s, r)
+
+    def test_coletar_nao_instala_agendamento_e_exige_ok_do_dono(self):
+        r = texto("README.md")
+        self.assertIn("O kit não instala agendamento", r)
+        self.assertIn("ok dele", r)
+        self.assertIn("crontab", r)
+        self.assertIn("schtasks", r)
+        self.assertNotRegex(r, r"/home/[A-Za-z]")
+
+    def test_rule_da_maquina_manda_ler_o_estado(self):
+        import importlib
+        sys.path.insert(0, str(KIT))
+        pf = importlib.import_module("perfil")
+        self.assertIn("local/estado-maquina.md", pf.montar_maquina("a", "b", "c"))
+        self.assertIn("kit/coletar.py kit/coletar.py", texto("MANIFESTO.txt"))
+        self.assertIn("skills/kit-coletar/SKILL.md", texto("MANIFESTO.txt"))
 
 
 class TestFreio(unittest.TestCase):
@@ -284,7 +307,7 @@ class TestPortabilidade(unittest.TestCase):
                 self.assertNotIn("Traceback", r.stderr)
 
     def test_kit_py_e_perfil_py_rodam_sem_recursos_so_de_linux_e_sem_comandos(self):
-        for nome, args in (("perfil.py", []), ("kit.py", ["projetos"])):
+        for nome, args in (("perfil.py", []), ("kit.py", ["projetos"]), ("coletar.py", ["--atualizar"])):
             with casa_falsa() as (home, _):
                 cmd = [sys.executable, "-X", "utf8", "-c", SIMULA_WINDOWS.replace("sys.argv = [sys.argv[1]]",
                        f"sys.argv = [sys.argv[1]] + {args!r}"), str(KIT / nome)]
@@ -298,10 +321,14 @@ class TestPortabilidade(unittest.TestCase):
                     self.assertIn("Nada foi gravado", r.stdout)
                     self.assertIn("não coletado", r.stdout)  # comando ausente: degrada, não falha
                     self.assertNotIn("Serviços (", r.stdout)
+                if nome == "coletar.py":
+                    t = (home / ".claude" / "local" / "estado-maquina.md").read_text(encoding="utf-8")
+                    self.assertIn("não coletado", t)
+                    self.assertLessEqual(len(t.splitlines()), 40)
 
     def test_codigo_sem_shell_unix_nem_modulos_de_linux(self):
         achados = []
-        for rel in ["instalar.py"] + [f"hooks/{n}.py" for n in SCRIPTS_HOOK] + ["hooks/kit_ctx.py", "kit/perfil.py"]:
+        for rel in ["instalar.py"] + [f"hooks/{n}.py" for n in SCRIPTS_HOOK] + ["hooks/kit_ctx.py", "kit/perfil.py", "kit/coletar.py"]:
             t = texto(rel)
             for ruim in (r"^\s*import fcntl", r"^\s*import pwd", r"^\s*import grp", r"^\s*import termios",
                          r"os\.fork\(", r"\bshell=True", r"/proc/", r"os\.system\("):

@@ -3,7 +3,8 @@
 
   python3 instalar.py              simula: mostra o que criaria, substituiria e acrescentaria nos hooks. Nada muda.
   python3 instalar.py --aplicar    instala de verdade (backup primeiro).
-  python3 instalar.py --voltar     simula o desfazer da ultima instalacao (ou --voltar <pasta-do-backup>).
+  python3 instalar.py --voltar     simula o desfazer da ultima instalacao (mostra o diff do settings.json e dos hooks;
+                                   ou --voltar <pasta>: so vale pasta backups/kit-AAAAMMDD-HHMMSS dentro do destino).
   python3 instalar.py --voltar --aplicar   desfaz de verdade (nada e apagado: o que o kit criou vai para backups/.../novos/).
 No Windows use `py` no lugar de `python3`.
 
@@ -63,10 +64,14 @@ MARCA_KIT = "<!-- claude-kit"  # primeira linha do CLAUDE.md que o kit instala
 # Negacoes que o kit ACRESCENTA em permissions.deny (nunca remove regra do dono). .env de exemplo continua legivel.
 # Sintaxe conferida na documentacao de permissoes do Claude Code (gitignore; "//" = raiz do disco, "~/" = home):
 # "**/.env" so vale a partir da pasta onde a sessao comecou; "//**/.env" vale em qualquer lugar do disco.
-NEGACOES_LEITURA = ("Read(//**/.env)", "Read(//**/.env.local)", "Read(//**/.env.production)",
-                    "Read(//**/.env.development)", "Read(~/.ssh/**)")
+# Lista explicita de sufixos (e nao ".env.*"): deny vence allow e a regra "!" so vale a partir da pasta da sessao,
+# entao um curinga negaria tambem o .env.example. Sufixo fora da lista segue legivel: o dono acrescenta o dele.
+_SUFIXOS_ENV = ("local", "production", "development", "staging", "test", "prod", "dev", "stage", "homolog")
+NEGACOES_LEITURA = (("Read(//**/.env)",)
+                    + tuple(f"Read(//**/.env.{s})" for s in _SUFIXOS_ENV)
+                    + ("Read(//**/.env.*.local)", "Read(~/.ssh/**)"))
 LIMITE_SMOKE_S = 2
-SMOKE_VARIAVEIS_LIMPAS = ("CLAUDE_CONFIG_DIR", "KIT_CONFIG", "KIT_VERSAO_URL", "KIT_VERSAO_CACHE_H",
+SMOKE_VARIAVEIS_LIMPAS = ("CLAUDE_CONFIG_DIR", "KIT_CONFIG", "KIT_VERSAO_URL", "KIT_VERSAO_CACHE_H", "KIT_AVISO_VERSAO",
                           "FREIO_PAUSA_MIN", "FREIO_CTX_MIN", "KIT_ROTA_LOG")
 RX_REGRAS_MAQUINA = re.compile(r"^##\s+Regras desta m[aá]quina\s*$", re.I | re.M)
 RX_CANAL = re.compile(r"[A-Za-z0-9._-]{1,40}")
@@ -95,6 +100,9 @@ def _destino_valido(destino):
     partes = [p for p in d.split("/") if p not in ("", ".")]
     if not partes or ".." in partes:
         raise ErroInstalacao(f"MANIFESTO: destino inválido: {destino}")
+    # Windows tira ponto e espaco do fim do nome (x.md. vira x.md) e ':' abre fluxo alternativo (x.md:fluxo).
+    if any(p != p.rstrip(". ") or ":" in p for p in partes):
+        raise ErroInstalacao(f"MANIFESTO: nome com ponto/espaço no fim ou ':' não é permitido: {destino}")
     if partes[0].lower() in PROIBIDOS or partes[-1].lower() in PROIBIDOS:
         raise ErroInstalacao(f"MANIFESTO: destino não permitido (camada local ou dado da máquina): {destino}")
     return "/".join(partes)
@@ -128,14 +136,15 @@ def ler_manifesto(texto):
 
 def comando_hook(python, caminho, sistema):
     """Comando gravado no settings.json: interpretador direto + caminho absoluto, sem shell Unix.
-    Windows: barras normais e aspas duplas so se houver espaco."""
+    Aspas SEMPRE (nao so com espaco): caminho com espaco, '&' ou ';' nao vira outro comando.
+    Windows: barras normais e aspas duplas. Linux/macOS: aspas simples."""
     if sistema == "Windows":
         py = PureWindowsPath(python).as_posix()
         cam = PureWindowsPath(caminho).as_posix()
-        q = (lambda s: f'"{s}"' if re.search(r"\s", s) else s)
-        return f"{q(py)} -X utf8 {q(cam)}"
+        return f'"{py}" -X utf8 "{cam}"'
     py = PurePosixPath(python).as_posix() if os.sep == "\\" else str(python)
-    return f"{shlex.quote(py)} -X utf8 {shlex.quote(str(caminho))}"
+    q = (lambda s: "'" + s.replace("'", "'\"'\"'") + "'")
+    return f"{q(py)} -X utf8 {q(str(caminho))}"
 
 
 def _rx_script(script):
@@ -505,28 +514,47 @@ def _gravar_manifesto(pasta, dados):
     _escrever(Path(pasta) / "manifesto.json", (json.dumps(dados, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
-def restaurar(backup, destino, guardar_atual):
+def _recusar_link(caminho, rotulo):
+    if Path(caminho).is_symlink():
+        raise ErroInstalacao(f"{rotulo} é um link simbólico; não escrevo através de link e não mexi em nada.")
+
+
+def _conferir_links_da_volta(backup, destino, m):
+    """Antes de mexer em qualquer arquivo: nada do backup nem do destino pode ser link."""
+    for pasta in (backup, backup / "arquivos", backup / "novos"):
+        _recusar_link(pasta, f"backups/{backup.name}/{pasta.relative_to(backup)}".rstrip("/."))
+    for rel in list(m.get("criados", [])) + list(m.get("substituidos", [])):
+        _recusar_link(destino / rel, rel)
+    for rel in m.get("substituidos", []):
+        _recusar_link(backup / "arquivos" / rel, f"cópia de {rel} no backup")
+    if m.get("settings", {}).get("mudou"):
+        _recusar_link(destino / "settings.json", "settings.json")
+        _recusar_link(backup / "arquivos" / "settings.json", "cópia do settings.json no backup")
+
+
+def restaurar(backup, destino, m, guardar_atual):
     """Devolve os substituidos, move os criados para <backup>/novos/ e restaura o settings.json.
+    m: manifesto JA validado por quem chama (nao releio o arquivo: ele poderia ter sido trocado depois).
     guardar_atual: se o arquivo mudou depois da instalacao, guarda o atual em novos/ antes de trocar."""
     backup, destino = Path(backup), Path(destino)
-    m = json.loads((backup / "manifesto.json").read_text(encoding="utf-8"))
+    _conferir_links_da_volta(backup, destino, m)
     novos = backup / "novos"
     for rel in m.get("criados", []):
         alvo = destino / rel
-        if alvo.is_file() and not alvo.is_symlink():
+        if alvo.is_file():
             _mover(alvo, novos / rel)
     for rel in m.get("substituidos", []):
         alvo, copia = destino / rel, backup / "arquivos" / rel
         if not copia.is_file():
             continue
-        atual = _ler_bytes(alvo) if alvo.is_file() and not alvo.is_symlink() else None
+        atual = _ler_bytes(alvo) if alvo.is_file() else None
         if atual is not None and guardar_atual and _sha(atual) != m.get("instalados", {}).get(rel):
             _mover(alvo, novos / rel)
         _escrever(alvo, copia.read_bytes(), _modo(copia))
     s = m.get("settings", {})
     if s.get("mudou"):
         alvo = destino / "settings.json"
-        atual = _ler_bytes(alvo) if alvo.is_file() and not alvo.is_symlink() else None
+        atual = _ler_bytes(alvo) if alvo.is_file() else None
         if s.get("existia"):
             if atual is not None and guardar_atual and _sha(atual) != s.get("sha_instalado"):
                 _mover(alvo, novos / "settings.json")
@@ -577,7 +605,7 @@ def aplicar(repo, destino, itens, settings_novo, settings_bytes_antes, adicionad
         if gancho:
             gancho()
     except BaseException:
-        restaurar(backup, destino, guardar_atual=False)
+        restaurar(backup, destino, manifesto, guardar_atual=False)
         manifesto.update({"estado": "desfeito por erro", "revertido": True})
         _gravar_manifesto(backup, manifesto)
         raise
@@ -587,18 +615,41 @@ def aplicar(repo, destino, itens, settings_novo, settings_bytes_antes, adicionad
 
 
 def desfazer_por_trava(backup, destino):
-    restaurar(backup, destino, guardar_atual=False)
-    m = json.loads((Path(backup) / "manifesto.json").read_text(encoding="utf-8"))
+    try:
+        m = json.loads((Path(backup) / "manifesto.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ErroInstalacao(f"manifesto do backup ilegível ({e}); não mexi em nada.")
+    _conferir_manifesto_do_backup(m, destino)
+    restaurar(backup, destino, m, guardar_atual=False)
     m.update({"estado": "desfeito pela trava de hash", "revertido": True})
     _gravar_manifesto(backup, m)
+
+
+RX_NOME_BACKUP = re.compile(r"kit-\d{8}-\d{6}(?:-\d+)?")
+
+
+def _conferir_pasta_de_backup(p, pasta_backups):
+    """--voltar so aceita uma pasta kit-AAAAMMDD-HHMMSS que esteja DENTRO de <destino>/backups (sem link):
+    o manifesto.json de qualquer outra pasta nao e confiavel e mandaria o instalador copiar arquivos de la."""
+    erro = ErroInstalacao("--voltar só aceita uma pasta de backup do kit dentro de backups/kit-AAAAMMDD-HHMMSS "
+                          f"(em {pasta_backups}). Veja a lista: ls '{pasta_backups}'")
+    if Path(p).is_symlink():
+        raise ErroInstalacao(f"{p} é um link simbólico; --voltar não segue link. " + str(erro))
+    real = Path(p).resolve()
+    if real.parent != Path(pasta_backups).resolve() or not RX_NOME_BACKUP.fullmatch(real.name) \
+            or not RX_NOME_BACKUP.fullmatch(Path(p).name):
+        raise erro
 
 
 def escolher_backup(destino, pedido):
     pasta = Path(destino) / "backups"
     if pedido:
         p = Path(pedido)
-        if not p.is_absolute() and not p.exists():
-            p = pasta / pedido
+        if not p.is_absolute() and not (pasta / p).exists() and p.exists():
+            p = p.absolute()
+        elif not p.is_absolute():
+            p = pasta / p
+        _conferir_pasta_de_backup(p, pasta)
         if not (p / "manifesto.json").is_file():
             raise ErroInstalacao(f"Nenhum backup do kit em {p}")
         return p
@@ -637,6 +688,28 @@ def _conferir_manifesto_do_backup(m, destino):
         raise ErroInstalacao("manifesto do backup inválido (settings); não mexi em nada.")
 
 
+def _diff_da_volta(atual, volta, linhas=8):
+    """Resumo do que mudaria no arquivo se voltasse (atual -> o de antes): primeiro o que VOLTA (+), depois o que
+    SAI (-), no maximo `linhas` de cada. Texto; binario so avisa."""
+    try:
+        a = (atual or b"").decode("utf-8").splitlines()
+        b = (volta or b"").decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return ["    (arquivo binário)"]
+    d = list(difflib.unified_diff(a, b, "atual", "depois da volta", lineterm="", n=0))[2:]
+    saem = [x for x in d if x.startswith("-")]
+    voltam = [x for x in d if x.startswith("+")]
+    saida = []
+    for nome, grupo in (("volta", voltam), ("sai", saem)):
+        if not grupo:
+            continue
+        saida.append(f"    {nome} {len(grupo)} linha(s):")
+        saida += ["    " + x[:120] for x in grupo[:linhas]]
+        if len(grupo) > linhas:
+            saida.append(f"    ... (+{len(grupo) - linhas} linhas)")
+    return saida
+
+
 def _simular_volta(backup, destino, m):
     destino = Path(destino)
     dizer(f"Simulação: nada foi alterado. Voltaria ao estado anterior à instalação ({backup.name}).")
@@ -645,17 +718,30 @@ def _simular_volta(backup, destino, m):
         if (destino / rel).is_file():
             dizer(f"  - move para backups/{backup.name}/novos/: {rel}")
     for rel in m.get("substituidos", []):
-        if not (backup / "arquivos" / rel).is_file():
+        copia = backup / "arquivos" / rel
+        if not copia.is_file():
             continue
         atual = _ler_bytes(destino / rel) if (destino / rel).is_file() else None
         mexeu = atual is not None and _sha(atual) != inst.get(rel)
         dizer(f"  - devolve o seu {rel}" + (" (mudou depois da instalação: o atual vai para novos/)" if mexeu else ""))
+        if rel.startswith("hooks/"):
+            for linha in _diff_da_volta(atual, _ler_bytes(copia)):
+                dizer(linha)
     s = m.get("settings", {})
     if s.get("mudou"):
-        dizer("  - settings.json: " + ("devolve o de antes" if s.get("existia") else "move o criado pelo kit para novos/"))
+        alvo = destino / "settings.json"
+        atual = _ler_bytes(alvo) if alvo.is_file() else None
+        mexeu = atual is not None and _sha(atual) != s.get("sha_instalado")
+        extra = " (mudou depois da instalação: o atual vai para novos/)" if mexeu else ""
+        if s.get("existia"):
+            dizer("  - settings.json: devolve o de antes" + extra)
+            for linha in _diff_da_volta(atual, _ler_bytes(backup / "arquivos" / "settings.json")):
+                dizer(linha)
+        else:
+            dizer("  - settings.json: move o criado pelo kit para novos/" + extra)
     dizer("Não toco: rules/, local/, memory/, projects/, credenciais. Nada é apagado.")
     py_curto = "py" if sistema_atual() == "Windows" else "python3"
-    dizer(f"Para voltar de verdade: {py_curto} {Path(__file__).resolve()} --voltar --aplicar")
+    dizer(f'Para voltar de verdade: {py_curto} "{Path(__file__).resolve()}" --voltar "{backup}" --aplicar')
 
 
 def voltar(destino, pedido, aplicar=True):
@@ -672,7 +758,7 @@ def voltar(destino, pedido, aplicar=True):
         _simular_volta(backup, destino, m)
         return 0
     antes = _marcas(destino)
-    restaurar(backup, destino, guardar_atual=True)
+    restaurar(backup, destino, m, guardar_atual=True)
     m.update({"revertido": True, "revertido_em": datetime.now().isoformat(timespec="seconds"),
               "estado": "revertido"})
     _gravar_manifesto(backup, m)

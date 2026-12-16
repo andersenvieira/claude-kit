@@ -21,22 +21,30 @@ processo, conteudo do crontab (so a contagem), IP/MAC, endereco de quem conecta,
 Linha com senha/token/key/secret/password ou IP vira [omitido] antes de gravar.
 
 Linux e Windows: no Windows os equivalentes sao Get-Service/sc query, netstat -ano (sem PID e sem endereco),
-schtasks (so a contagem). Onde o sistema nao tem o comando, o item fica "nao coletado" (nunca falha)."""
+schtasks (so a contagem). Onde o sistema nao tem o comando, o item fica "nao coletado" (nunca falha).
+Windows sem CIM/WMI (quebrado em algumas maquinas): versao do sistema por sys.getwindowsversion(), dominio por .NET
+(so "sim"/"nao"). netstat/sc/schtasks saem na pagina de codigo OEM (cp850 no Brasil) e sao decodificados como tal;
+PowerShell sai em UTF-8. Nunca grava nome de usuario, de dominio nem endereco: do nome da maquina fica so o 1o rotulo."""
 import argparse
 import difflib
 import ipaddress
-import locale
+import codecs
 import os
-import platform
 import re
 import socket
 import subprocess
 import sys
-import getpass
 from datetime import datetime
 from pathlib import Path
 
-SENSIVEL = re.compile(r"senha|token|key|secret|password", re.I)
+SENSIVEL = re.compile(r"senha|token|key|secret|passw|chave|credencia|credential|passphrase|e-?mail"
+                      r"|(?<![a-z])(?:pass|pwd)(?![a-z])", re.I)
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# telefone: com DDI/DDD (+55 11 91234-5678, (11) 91234-5678, 11 91234-5678) ou 8-9 digitos com hifen/espaco/ponto
+# (3333-4444). Data (2026-12-16), versao (4.0.1), hora, porta e build (22631) nao casam.
+TELEFONE = re.compile(r"(?<![\w.])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,3}\)\s?|\d{2,3}\s)?\d{4,5}[\s.-]\d{4}(?![\w.-]*\d)")
+# CPF (com ou sem pontos) e qualquer sequencia de 10 ou mais digitos (CPF, CNPJ, telefone corrido, cartao)
+DOCUMENTO = re.compile(r"(?<![\w.])\d{3}\.\d{3}\.\d{3}-\d{2}(?![\w.])|(?<!\d)\d{10,}(?!\d)")
 IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 IPV6 = re.compile(r"(?<![\w:])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|[0-9a-fA-F:]*::[0-9a-fA-F:]*)(?![\w:])")
 IP_COM_TRACO = re.compile(r"(?<!\d)\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?!\d)")
@@ -65,7 +73,8 @@ def parece_ip(texto):
 
 
 def _linha_sensivel(linha):
-    return bool(SENSIVEL.search(linha) or IPV4.search(linha) or IPV6.search(linha))
+    return bool(SENSIVEL.search(linha) or IPV4.search(linha) or IPV6.search(linha) or EMAIL.search(linha)
+                or TELEFONE.search(linha) or DOCUMENTO.search(linha))
 
 
 def filtrar(texto):
@@ -100,15 +109,34 @@ def _item(valor):
 
 # ---------- comandos por sistema (so leitura) ----------
 
+PS_UTF8 = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+# netstat, sc e schtasks escrevem na pagina de codigo OEM do console (cp850 no Brasil), nao em UTF-8 nem ANSI.
+PROGRAMAS_OEM = ("netstat", "sc", "schtasks", "nltest", "hostname")
+
+
+def sistema_atual():
+    """Sem o modulo platform: no Windows ele consulta o WMI (Python 3.12+), que em algumas maquinas esta quebrado."""
+    if os.name == "nt":
+        return "Windows"
+    try:
+        return os.uname().sysname or "Linux"
+    except (AttributeError, OSError):
+        return "Linux"
+
+
 def comandos(sistema):
     if sistema == "Windows":
         return {
             "servicos": ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                         "Get-Service | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name }"],
+                         PS_UTF8 + "Get-Service | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name }"],
             "servicos_alt": ["sc", "query"],
             "portas": ["netstat", "-ano", "-p", "TCP"],
             "containers": ["docker", "ps", "--format", "{{.Names}}"],
             "agendamentos": ["schtasks", "/query", "/fo", "csv", "/nh"],
+            # so "sim" ou "nao": o nome do dominio nao sai do comando
+            "dominio": ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                        PS_UTF8 + "if ([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()"
+                        ".DomainName) { 'sim' } else { 'nao' }"],
         }
     return {
         "servicos": ["systemctl", "list-units", "--type=service", "--state=running", "--no-legend", "--plain"],
@@ -118,15 +146,49 @@ def comandos(sistema):
     }
 
 
-def _executar(args, timeout=5):
+def _oem():
+    """Pagina de codigo OEM do console (GetOEMCP); sem ctypes/Windows, cp850."""
+    try:
+        import ctypes
+        return f"cp{int(ctypes.windll.kernel32.GetOEMCP())}"
+    except Exception:
+        return "cp850"
+
+
+def codificacao_de(programa, sistema):
+    """Codificacao da saida de um programa: PowerShell (com o prefixo PS_UTF8) em UTF-8; os nativos do Windows em OEM."""
+    nome = os.path.basename(str(programa)).lower()
+    if nome.endswith(".exe"):
+        nome = nome[:-4]
+    if sistema == "Windows":
+        if nome in ("powershell", "pwsh"):
+            return "utf-8-sig"  # o .NET pode pôr um BOM no começo da saída
+        if nome in PROGRAMAS_OEM:
+            return _oem()
+    return "utf-8"
+
+
+def decodificar(dados, codificacao):
+    """bytes -> texto. Nunca levanta: codificacao desconhecida cai em latin-1; byte invalido vira '?'."""
+    if not isinstance(dados, (bytes, bytearray)):
+        return str(dados or "")
+    try:
+        codecs.lookup(codificacao or "utf-8")
+    except (LookupError, TypeError):
+        codificacao = "latin-1"
+    return bytes(dados).decode(codificacao or "utf-8", errors="replace")
+
+
+def _executar(args, timeout=5, sistema=None):
     """Roda 1 comando de leitura, sem shell. Qualquer falha devolve None."""
+    sistema = sistema or sistema_atual()
     try:
         p = subprocess.run(args, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, shell=False)
     except Exception:
         return None
     if p.returncode != 0:
         return None
-    return p.stdout.decode(locale.getpreferredencoding(False) or "utf-8", errors="replace")
+    return decodificar(p.stdout, codificacao_de(args[0], sistema))
 
 
 # ---------- leitura da saida dos comandos ----------
@@ -140,7 +202,8 @@ def servicos_systemd(saida):
     for l in _linhas(saida):
         nome = l.split()[0]
         if nome.endswith(".service"):
-            nomes.add(nome[: -len(".service")])
+            # servico modelo "nome@instancia": a instancia pode ser o login de alguem
+            nomes.add(re.sub(r"@.*", "@*", nome[: -len(".service")]))
     return sorted(nomes)
 
 
@@ -218,9 +281,23 @@ def contar_schtasks(saida):
     return len(_linhas(saida))
 
 
+def dominio_sim_nao(saida):
+    """True/False so se a saida for exatamente 'sim'/'nao'; qualquer outra coisa (inclusive um nome) vira None."""
+    v = str(saida or "").strip().lower()
+    return True if v == "sim" else False if v == "nao" else None
+
+
 # ---------- coleta ----------
 
 def _os_texto(sistema):
+    if sistema == "Windows":
+        try:
+            v = sys.getwindowsversion()
+            nome = "Windows 11" if (v.major, v.minor) == (10, 0) and v.build >= 22000 else \
+                "Windows 10" if (v.major, v.minor) == (10, 0) else f"Windows {v.major}.{v.minor}"
+            return f"{nome} (build {v.build})"
+        except Exception:
+            return "Windows"
     if sistema == "Linux":
         try:
             with open("/etc/os-release", encoding="utf-8", errors="replace") as f:
@@ -229,7 +306,11 @@ def _os_texto(sistema):
                 return m.group(1).strip()
         except OSError:
             pass
-    return platform.platform()
+    try:
+        u = os.uname()
+        return f"{u.sysname} {u.release}"
+    except (AttributeError, OSError):
+        return str(sistema or "desconhecido")
 
 
 def projetos_git(home):
@@ -260,22 +341,20 @@ def projetos_com_situacao(home):
     return sorted(achados)
 
 
-def coletar(sistema=None, executar=None, home=None, usuario=None, host=None, os_texto=None):
-    sistema = sistema or platform.system()
+def coletar(sistema=None, executar=None, home=None, host=None, os_texto=None):
+    sistema = sistema or sistema_atual()
     executar = executar or _executar
     home = Path(home) if home else Path(os.path.expanduser("~"))
     cmd = comandos(sistema)
-    if usuario is None:
-        try:
-            usuario = getpass.getuser()
-        except Exception:
-            usuario = "desconhecido"
     if host is None:
         try:
             host = socket.gethostname()
         except Exception:
             host = ""
-    d = {"sistema": sistema, "usuario": usuario,
+    host = str(host or "").strip()
+    if host and not parece_ip(host):
+        host = host.split(".")[0]  # so o 1o rotulo: o resto seria o dominio
+    d = {"sistema": sistema,
          "sistema_txt": os_texto if os_texto is not None else _os_texto(sistema),
          "host": "(oculto: é um IP)" if (not host or parece_ip(host)) else host}
 
@@ -289,6 +368,7 @@ def coletar(sistema=None, executar=None, home=None, usuario=None, host=None, os_
         d["portas"] = portas_netstat(p) if p is not None else None
         a = executar(cmd["agendamentos"])
         d["agendamentos"] = contar_schtasks(a) if a is not None else None
+        d["dominio"] = dominio_sim_nao(executar(cmd["dominio"]))
     else:
         s = executar(cmd["servicos"])
         d["servicos"] = servicos_systemd(s) if s is not None else None
@@ -321,8 +401,8 @@ def montar_perfil(d, apelido, operador, aprovador, data, extra=""):
         f"- Opera: {operador}",
         f"- Aprova: {aprovador}",
         f"- Sistema: {d['sistema_txt']}",
-        f"- Usuário: {_item(d['usuario'])}",
         f"- Nome na rede: {_item(d['host'])}",
+        *([f"- Domínio do Windows: {'sim' if d['dominio'] else 'não'}"] if d.get("dominio") is not None else []),
         "",
         "## Serviços ativos",
         *_lista("Serviços", d["servicos"], MOTIVO["servicos"]),
@@ -353,6 +433,7 @@ def montar_maquina(apelido, operador, aprovador):
         f"- Só {aprovador} libera produção, deploy, senha, apagar, agendamento, parar serviço, firewall/SSH/DNS, "
         "dinheiro e o que for irreversível.\n"
         "- Detalhe da máquina (serviços, portas, apps, projetos): leia `~/.claude/local/perfil.md` só quando precisar.\n"
+        "- Estado da máquina: ler `~/.claude/local/estado-maquina.md` (se existir) antes de explorar.\n"
     )
 
 
@@ -471,8 +552,7 @@ def planejar(claude, perfil_txt, maquina_txt, substituir, agora):
     return itens
 
 
-def main(argv=None, executar=None, ler=input, tty=None, sistema=None, usuario=None, host=None, os_texto=None,
-         hoje=None):
+def main(argv=None, executar=None, ler=input, tty=None, sistema=None, host=None, os_texto=None, hoje=None):
     ap = argparse.ArgumentParser(prog="perfil.py", description="Perfil local do ambiente (só leitura; grava só com ok).")
     ap.add_argument("--apelido")
     ap.add_argument("--operador")
@@ -485,11 +565,11 @@ def main(argv=None, executar=None, ler=input, tty=None, sistema=None, usuario=No
     claude = claude_dir()
     home = Path(os.path.expanduser("~"))
 
-    d = coletar(sistema=sistema, executar=executar, home=home, usuario=usuario, host=host, os_texto=os_texto)
+    d = coletar(sistema=sistema, executar=executar, home=home, host=host, os_texto=os_texto)
 
     campos = {}
-    proposta_base = {"apelido": limpar_nome(d["host"]) if not d["host"].startswith("(") else "esta-maquina",
-                     "operador": limpar_nome(d["usuario"]) or "o dono"}
+    proposta_base = {"apelido": (limpar_nome(d["host"]) if not d["host"].startswith("(") else None) or "esta-maquina",
+                     "operador": "o dono"}
     for chave, rotulo in (("apelido", "Apelido da máquina"), ("operador", "Quem opera"), ("aprovador", "Quem aprova")):
         padrao = proposta_base.get(chave) or campos.get("operador", "o dono")
         dado = getattr(args, chave)

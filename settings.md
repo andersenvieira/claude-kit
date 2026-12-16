@@ -5,8 +5,10 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
 1. Lê o `settings.json` atual. Não existe: cria um só com os hooks do kit. JSON inválido: para e não muda nada.
 2. Só mexe em `hooks` e em `permissions.deny`, e só ACRESCENTA. `env`, `model`, `permissions.allow` e qualquer outra
    chave ficam como estão; regra sua em `deny` nunca é tirada. As negações acrescentadas (só leitura, só o que falta):
-   `Read(//**/.env)`, `Read(//**/.env.local)`, `Read(//**/.env.production)`, `Read(//**/.env.development)` e
-   `Read(~/.ssh/**)`. Arquivos de exemplo (`.env.example`) continuam legíveis. Sintaxe conferida na documentação de
+   `Read(//**/.env)`, `Read(//**/.env.<sufixo>)` para `local`, `production`, `development`, `staging`, `test`,
+   `prod`, `dev`, `stage` e `homolog`, `Read(//**/.env.*.local)` e `Read(~/.ssh/**)`. A lista é explícita de propósito:
+   um `.env.*` negaria também o `.env.example` (negar vence permitir, e a exceção `!` só vale a partir da pasta da
+   sessão). Arquivos de exemplo (`.env.example`) continuam legíveis; sufixo fora da lista, acrescente a sua regra. Sintaxe conferida na documentação de
    permissões do Claude Code (code.claude.com/docs/en/permissions): padrão estilo gitignore, `//` é a raiz do disco
    (vale em qualquer projeto) e `~/` é a home. Vale para as ferramentas de arquivo (Read); comando de shell
    (`cat .env`) é coberto pelo `aviso-risco`, não por estas regras. Por serem de `Read`, também impedem o agente de
@@ -15,8 +17,9 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    troca. Existe só para parte das ferramentas (ex.: só `Bash`): acrescenta só o que falta (`PowerShell`).
    Hook de outra origem nunca é apagado.
 4. O comando gravado chama o Python direto, com caminho absoluto resolvido na instalação, sem shell Unix:
-   - Linux: `/usr/bin/python3 -X utf8 /home/<usuario>/.claude/hooks/<nome>.py`
-   - Windows: `C:/Python312/python.exe -X utf8 C:/Users/<usuario>/.claude/hooks/<nome>.py` (aspas se houver espaço)
+   - Linux: `'/usr/bin/python3' -X utf8 '/home/<usuario>/.claude/hooks/<nome>.py'`
+   - Windows: `"C:/Python312/python.exe" -X utf8 "C:/Users/<usuario>/.claude/hooks/<nome>.py"`
+   As aspas entram SEMPRE (simples no Linux, duplas no Windows), mesmo sem espaço no caminho.
 5. Tabela de hooks (evento, ferramenta, script, limite em segundos):
    - UserPromptSubmit: comando-ditado, projeto-citado, aviso_contexto, freio-pausa (5)
    - PreToolUse `Bash|PowerShell`: aviso-risco (5)

@@ -282,6 +282,153 @@ class TestAchadosQaERevisor(unittest.TestCase):
 
 
 
+
+
+# ---- rodada 2: prefixos que derrubavam o bloqueio e escrita em ~/.claude ----
+BASE_LINUX_PREFIXO = [
+    ("rm -rf /", BLOQUEIA), ("rm -rf ~", BLOQUEIA), ("reboot", BLOQUEIA), ("cat .env", BLOQUEIA),
+    ("mkfs.ext4 /dev/sdb1", BLOQUEIA), ("crontab -r", BLOQUEIA), ("tmux kill-server", BLOQUEIA),
+    ("sudo rm -rf /var/www", BLOQUEIA), ("systemctl stop ssh", BLOQUEIA),
+    ("dd if=/dev/zero of=/dev/sda", BLOQUEIA),
+    ("rm -rf build", AVISA), ("git reset --hard HEAD~1", AVISA), ("sudo apt update", AVISA),
+    ("ls -la", PASSA), ("git status", PASSA), ("cat README.md", PASSA),
+]
+PREFIXOS_LINUX = [
+    "X=1 {c}", "X=1 Y=\"a b\" {c}", "A='x y' B= {c}", "\\{c}", "! {c}", "builtin {c}", "command {c}",
+    "if {c}; then :; fi", "if ! {c}; then :; fi", "while {c}; do :; done", "until {c}; do :; done",
+    "{{ {c}; }}", "( {c} )", "X=1 \\{c}", "! X=1 {c}",
+]
+BASE_PS_PREFIXO = [
+    (r"Remove-Item -Recurse -Force C:\Users", BLOQUEIA), ("Stop-Computer", BLOQUEIA),
+    ("Restart-Computer -Force", BLOQUEIA), (r"Format-Volume -DriveLetter D", BLOQUEIA),
+    ("Get-Process | Stop-Process -Force", BLOQUEIA),
+    ("Stop-Service -Name Spooler", AVISA), ("Invoke-Expression $x", AVISA), ("gpupdate /force", AVISA),
+    ("Get-Date", PASSA), ("Get-Process", PASSA),
+]
+PREFIXOS_PS = ["$null = {c}", "$null={c}", "$x = {c}", "$x=({c})", "[void]{c}", "$r = & {c}", "$env:A = 1; {c}"]
+
+
+class TestPrefixosQueDerrubavamOBloqueio(unittest.TestCase):
+    def conferir(self, base, prefixos, tool):
+        erros = []
+        for c, esperado in base:
+            for pre in prefixos:
+                cmd = pre.format(c=c)
+                obtido = classificar(cmd, tool)
+                if obtido != esperado:
+                    erros.append(f"{tool}: {cmd!r}: esperado {esperado}, veio {obtido}")
+        self.assertEqual(erros, [], "\n".join(erros))
+
+    def test_linux_com_prefixo_vale_como_sem_prefixo(self):
+        self.conferir(BASE_LINUX_PREFIXO, PREFIXOS_LINUX, "Bash")
+
+    def test_powershell_com_atribuicao_vale_como_sem_prefixo(self):
+        self.conferir(BASE_PS_PREFIXO, PREFIXOS_PS, "PowerShell")
+
+    def test_casos_pedidos(self):
+        for c in ("X=1 rm -rf /", r"\rm -rf /", "! rm -rf /", "builtin rm -rf /", "if rm -rf /; then :; fi",
+                  "while reboot; do :; done", "until rm -rf /; do :; done"):
+            self.assertEqual(classificar(c, "Bash"), BLOQUEIA, c)
+        for c in (r"$null = Remove-Item -Recurse -Force C:\Users", "$x = Stop-Computer"):
+            self.assertEqual(classificar(c, "PowerShell"), BLOQUEIA, c)
+
+    def test_texto_com_prefixo_continua_so_texto(self):
+        # continua sem bloquear: é palavra dentro de echo/atribuição de texto
+        for c, tool in (("echo X=1 rm -rf /", "Bash"), ("X=1 echo rm -rf /", "Bash"),
+                        ("echo 'if rm -rf /; then'", "Bash"),
+                        (r'$x = "Remove-Item -Recurse -Force C:\Users"', "PowerShell"),
+                        ('$x = "Stop-Computer"', "PowerShell"), ("echo '$null = Stop-Computer'", "Bash")):
+            self.assertNotEqual(classificar(c, tool), BLOQUEIA, c)
+
+    def test_nao_trava_com_comando_enorme(self):
+        import time
+        ruins = ["env " * 5000 + "x", "X=1 " * 5000 + "ls", "sudo " * 4000 + "ls", "\\" * 20000 + "rm",
+                 "! " * 8000 + "ls", "if " * 8000 + "ls", "$a = " * 5000 + "Get-Date"]
+        for c in ruins:
+            for tool in ("Bash", "PowerShell"):
+                t0 = time.time()
+                classificar(c, tool)
+                self.assertLess(time.time() - t0, 1.5, (tool, c[:30]))
+
+
+KIT_ESCREVE_AVISA = [
+    "sed -i 's/a/b/' ~/.claude/settings.json", "sed -i.bak 's/a/b/' $HOME/.claude/settings.local.json",
+    "sed -ni 's/a/b/p' ~/.claude/hooks/aviso-risco.py", "perl -pi -e 's/a/b/' ~/.claude/settings.json",
+    "echo x | tee ~/.claude/settings.json", "tee -a ~/.claude/hooks/x.py < y",
+    "cp novo.json ~/.claude/settings.json", "cp -r hooks/ ~/.claude/hooks/", "mv x.py ~/.claude/hooks/x.py",
+    "mv ~/.claude/settings.json /tmp/x", "install -m 600 s.json ~/.claude/settings.json",
+    "jq '.a=1' ~/.claude/settings.json > /tmp/s && cp /tmp/s ~/.claude/settings.json",
+    "jq '.a=1' ~/.claude/settings.json > ~/.claude/settings.json.novo",
+    "echo '{}' > ~/.claude/settings.json", "echo x >> ~/.claude/hooks/aviso-risco.py",
+    "cat x > /home/usuario/.claude/settings.json", "rm ~/.claude/hooks/aviso-risco.py",
+    "rm -f ~/.claude/backups/kit-1/manifesto.json",
+    "cd ~/.claude && sed -i 's/a/b/' settings.json", "cd ~/.claude && echo x > hooks/novo.py",
+    "python3 -c \"import json; d=json.load(open('/home/usuario/.claude/settings.json')); "
+    "json.dump(d, open('/home/usuario/.claude/settings.json','w'))\"",
+    "python3 -c \"from pathlib import Path; Path.home().joinpath('.claude/hooks/x.py').write_text('x')\"",
+    "python -c \"import shutil; shutil.copy('a', '/home/usuario/.claude/settings.json')\"",
+    "ln -sf /tmp/x ~/.claude/hooks/x.py", "truncate -s 0 ~/.claude/settings.json",
+]
+KIT_ESCREVE_AVISA_PS = [
+    r"Set-Content $HOME\.claude\settings.json '{}'", r"Set-Content -Path ~\.claude\settings.json -Value x",
+    r"'{}' | Out-File $env:USERPROFILE\.claude\settings.json", r"Add-Content $HOME\.claude\hooks\x.py 'x'",
+    r"Copy-Item novo.json $HOME\.claude\settings.json",
+    r"Copy-Item -Path n.json -Destination $HOME\.claude\settings.json",
+    r"Move-Item x.py $HOME\.claude\hooks\x.py", r"Remove-Item $HOME\.claude\hooks\x.py",
+    r"Remove-Item C:\Users\maria\.claude\backups\kit-1 -Recurse",
+    r"(Get-Content $HOME\.claude\settings.json) -replace 'a','b' | Set-Content $HOME\.claude\settings.json",
+    r"$j | ConvertTo-Json | Out-File ~/.claude/settings.json", r"New-Item $HOME\.claude\hooks\novo.py -Force",
+    r'[IO.File]::WriteAllText("$HOME\.claude\settings.json", $t)',
+    r"echo x > $HOME\.claude\settings.json", r"cd $HOME\.claude; Set-Content settings.json x",
+    "python -c \"import json; json.dump({}, open(r'C:\\Users\\maria\\.claude\\settings.json','w'))\"",
+]
+KIT_LE_PASSA = [
+    "cat ~/.claude/settings.json", "jq . ~/.claude/settings.json", "ls ~/.claude/hooks", "ls -la ~/.claude/backups",
+    "grep -n foo ~/.claude/hooks/aviso-risco.py", "diff ~/.claude/settings.json /tmp/x",
+    "cp ~/.claude/settings.json /tmp/x", "cp -r ~/.claude/hooks /tmp/copia-hooks", "cp ~/.claude/settings.json ./",
+    "python3 ~/.claude/hooks/aviso-risco.py", "python3 ~/.claude/kit/coletar.py --atualizar",
+    "python3 ~/.claude/kit/perfil.py", "echo oi > /tmp/settings.json", "sed -i 's/a/b/' ./settings.json",
+    "tee /tmp/x < ~/.claude/settings.json", "cat ~/.claude/settings.json | tee /tmp/x",
+    "tar czf /tmp/b.tgz ~/.claude/hooks",
+    "echo x > ~/.claude/local/estado-maquina.md",
+    "python3 -c \"print(open('/home/usuario/.claude/settings.json').read())\"",
+    "rsync -a ~/.claude/hooks/ /tmp/h/", "mv /tmp/a /tmp/b", "ls ~/.claude",
+]
+KIT_LE_PASSA_PS = [
+    r"Get-Content $HOME\.claude\settings.json", r"Copy-Item $HOME\.claude\settings.json C:\temp\x.json",
+    r"Get-ChildItem $HOME\.claude\hooks", r"Set-Content C:\temp\settings.json x",
+    r"Get-Content $HOME\.claude\settings.json | ConvertFrom-Json",
+    r"Select-String foo $HOME\.claude\hooks\aviso-risco.py", r"Set-Content $HOME\.claude\local\estado-maquina.md x",
+]
+
+
+class TestEscritaNoClaude(unittest.TestCase):
+    def test_bash_escreve_avisa(self):
+        erros = [c for c in KIT_ESCREVE_AVISA if classificar(c, "Bash") != AVISA]
+        self.assertEqual(erros, [])
+
+    def test_powershell_escreve_avisa(self):
+        erros = [c for c in KIT_ESCREVE_AVISA_PS if classificar(c, "PowerShell") != AVISA]
+        self.assertEqual(erros, [])
+
+    def test_aviso_diz_o_que_e(self):
+        r = hook.decidir({"tool_name": "Bash", "tool_input": {"command": "sed -i s/a/b/ ~/.claude/settings.json"}})
+        self.assertEqual(r[0], "warn")
+        self.assertIn("settings", r[1])
+        self.assertIn("ok", r[1])
+
+    def test_ler_e_escrever_fora_passa_calado(self):
+        erros = [c for c in KIT_LE_PASSA if classificar(c, "Bash") != PASSA]
+        self.assertEqual(erros, [])
+        erros = [c for c in KIT_LE_PASSA_PS if classificar(c, "PowerShell") != PASSA]
+        self.assertEqual(erros, [])
+
+    def test_nao_vira_bloqueio(self):
+        # só avisa: o dono pode estar mexendo de propósito
+        for c in KIT_ESCREVE_AVISA:
+            self.assertNotEqual(classificar(c, "Bash"), BLOQUEIA, c)
+
+
 class TestEntrada(unittest.TestCase):
     def test_ferramentas_aceitas_e_ignoradas(self):
         self.assertIsNotNone(hook.decidir({"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}))
