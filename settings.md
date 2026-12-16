@@ -1,0 +1,33 @@
+# settings.json: como o kit mexe nele
+
+O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem prefere conferir ou aplicar à mão.
+
+1. Lê o `settings.json` atual. Não existe: cria um só com os hooks do kit. JSON inválido: para e não muda nada.
+2. Só mexe em `hooks` e em `permissions.deny`, e só ACRESCENTA. `env`, `model`, `permissions.allow` e qualquer outra
+   chave ficam como estão; regra sua em `deny` nunca é tirada. As negações acrescentadas (só leitura, só o que falta):
+   `Read(//**/.env)`, `Read(//**/.env.local)`, `Read(//**/.env.production)`, `Read(//**/.env.development)` e
+   `Read(~/.ssh/**)`. Arquivos de exemplo (`.env.example`) continuam legíveis. Sintaxe conferida na documentação de
+   permissões do Claude Code (code.claude.com/docs/en/permissions): padrão estilo gitignore, `//` é a raiz do disco
+   (vale em qualquer projeto) e `~/` é a home. Vale para as ferramentas de arquivo (Read); comando de shell
+   (`cat .env`) é coberto pelo `aviso-risco`, não por estas regras. Por serem de `Read`, também impedem o agente de
+   ler `~/.ssh/config` pela ferramenta.
+3. Para cada hook do kit, procura pelo nome do script (por evento e por ferramenta). Já existe: não duplica e não
+   troca. Existe só para parte das ferramentas (ex.: só `Bash`): acrescenta só o que falta (`PowerShell`).
+   Hook de outra origem nunca é apagado.
+4. O comando gravado chama o Python direto, com caminho absoluto resolvido na instalação, sem shell Unix:
+   - Linux: `/usr/bin/python3 -X utf8 /home/<usuario>/.claude/hooks/<nome>.py`
+   - Windows: `C:/Python312/python.exe -X utf8 C:/Users/<usuario>/.claude/hooks/<nome>.py` (aspas se houver espaço)
+5. Tabela de hooks (evento, ferramenta, script, limite em segundos):
+   - UserPromptSubmit: comando-ditado, projeto-citado, aviso_contexto, freio-pausa (5)
+   - PreToolUse `Bash|PowerShell`: aviso-risco (5)
+   - PreToolUse `Bash`: guarda-fluxo, guarda-producao (5)
+   - PreToolUse `Edit|Write|MultiEdit`: guarda-docs (5)
+   - PreToolUse `Edit|Write|MultiEdit|NotebookEdit`: guarda-producao (5)
+   - Stop: situacao-em-dia, estado_em_dia (10)
+   - SessionStart `compact|clear`: reinjetar_estado (5)
+   - SessionStart `startup`: kit_versao_aviso (5)
+6. `permissions.defaultMode: bypassPermissions` nunca é ligado pelo instalador. Só com ok explícito do dono, e com
+   o `aviso-risco` instalado.
+7. O `guarda-docs` pede o ok do dono para qualquer edição, pelo agente, do `settings.json`, do `settings.local.json`
+   e dos hooks instalados em `~/.claude/hooks/` (são as proteções do kit). O instalador escreve por fora, com backup.
+8. Nunca escreva segredo neste arquivo nem em exemplo dele.

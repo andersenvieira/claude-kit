@@ -1,0 +1,66 @@
+"""Apoio dos testes: pastas do repositório, HOME falso e execução de scripts. Só biblioteca padrão.
+Nenhum teste toca o ~/.claude real: tudo roda num HOME temporário (HOME e USERPROFILE)."""
+import contextlib
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+HOOKS = RAIZ / "hooks"
+KIT = RAIZ / "kit"
+
+# Os testes nunca escrevem aqui; só usam como "ambiente que já tem coisa".
+VARIAVEIS_LIMPAS = ("CLAUDE_CONFIG_DIR", "KIT_CONFIG", "KIT_VERSAO_URL", "KIT_VERSAO_CACHE_H",
+                    "FREIO_PAUSA_MIN", "FREIO_CTX_MIN", "KIT_ROTA_LOG", "GUARDA_FLUXO")
+
+
+@contextlib.contextmanager
+def casa_falsa():
+    """HOME falso (pasta temporária) com ~/.claude vazio. Devolve (home, claude)."""
+    with tempfile.TemporaryDirectory(prefix="kit-teste-") as d:
+        home = Path(d)
+        claude = home / ".claude"
+        claude.mkdir()
+        yield home, claude
+
+
+def env_falso(home, **extra):
+    env = {k: v for k, v in os.environ.items() if k not in VARIAVEIS_LIMPAS}
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env.update({k: str(v) for k, v in extra.items()})
+    return env
+
+
+def rodar(script, *args, home, entrada="", timeout=20, **env):
+    """Roda um script Python da biblioteca padrão com HOME falso; devolve CompletedProcess (texto)."""
+    return subprocess.run([sys.executable, "-X", "utf8", str(script), *args], input=entrada, text=True,
+                          capture_output=True, timeout=timeout, env=env_falso(home, **env), encoding="utf-8")
+
+
+def hash_arvore(pasta):
+    """Hash do conteúdo + nomes de uma árvore (arquivos e pastas vazias). Pasta inexistente = hash fixo."""
+    h = hashlib.sha256()
+    pasta = Path(pasta)
+    if not pasta.exists():
+        return "inexistente"
+    for p in sorted(pasta.rglob("*")):
+        rel = p.relative_to(pasta).as_posix()
+        if p.is_symlink():
+            h.update(("L:" + rel + "->" + os.readlink(p)).encode())
+        elif p.is_dir():
+            h.update(("D:" + rel).encode())
+        else:
+            h.update(("F:" + rel).encode())
+            h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def copiar_repo(destino):
+    """Cópia do repositório sem .git nem __pycache__ (para testes que estragam um arquivo)."""
+    shutil.copytree(RAIZ, destino, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))

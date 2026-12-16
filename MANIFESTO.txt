@@ -1,0 +1,63 @@
+# Lista fechada do pacote: so o que esta aqui e instalado. Formato: origem destino (destino relativo a ~/.claude).
+# Nunca listar destino em local/ nem em rules/ (camada local da maquina; so o perfil.py escreve nelas).
+
+# Nucleo (CLAUDE.md global; recusado se a maquina ja tem a secao 'Regras desta maquina')
+nucleo/CLAUDE.md CLAUDE.md
+
+# Agentes
+agents/analista.md agents/analista.md
+agents/arquiteto.md agents/arquiteto.md
+agents/dev.md agents/dev.md
+agents/devops.md agents/devops.md
+agents/investigador.md agents/investigador.md
+agents/qa.md agents/qa.md
+agents/revisor-seg.md agents/revisor-seg.md
+
+# Skills
+skills/depuracao/SKILL.md skills/depuracao/SKILL.md
+skills/desenvolvimento/SKILL.md skills/desenvolvimento/SKILL.md
+skills/engenharia-segura/SKILL.md skills/engenharia-segura/SKILL.md
+skills/ficha-ferramenta/SKILL.md skills/ficha-ferramenta/SKILL.md
+skills/frontend/SKILL.md skills/frontend/SKILL.md
+skills/incidente/SKILL.md skills/incidente/SKILL.md
+skills/kit-atualizar/SKILL.md skills/kit-atualizar/SKILL.md
+skills/kit-estado/SKILL.md skills/kit-estado/SKILL.md
+skills/kit-glossario/SKILL.md skills/kit-glossario/SKILL.md
+skills/kit-pendencias/SKILL.md skills/kit-pendencias/SKILL.md
+skills/kit-perfil/SKILL.md skills/kit-perfil/SKILL.md
+skills/kit-planejar/SKILL.md skills/kit-planejar/SKILL.md
+skills/kit-projetos/SKILL.md skills/kit-projetos/SKILL.md
+skills/kit-revisar/SKILL.md skills/kit-revisar/SKILL.md
+skills/pentest-professor/SKILL.md skills/pentest-professor/SKILL.md
+skills/pentest-professor/camadas-e-metodologia.md skills/pentest-professor/camadas-e-metodologia.md
+skills/pentest-professor/laboratorio.md skills/pentest-professor/laboratorio.md
+skills/pentest-professor/relatorio.md skills/pentest-professor/relatorio.md
+skills/planejamento/SKILL.md skills/planejamento/SKILL.md
+skills/registro-de-sistema/SKILL.md skills/registro-de-sistema/SKILL.md
+skills/requisitos/SKILL.md skills/requisitos/SKILL.md
+skills/retomada/SKILL.md skills/retomada/SKILL.md
+
+# Hooks
+hooks/aviso-risco.py hooks/aviso-risco.py
+hooks/aviso_contexto.py hooks/aviso_contexto.py
+hooks/comando-ditado.py hooks/comando-ditado.py
+hooks/estado_em_dia.py hooks/estado_em_dia.py
+hooks/freio-pausa.py hooks/freio-pausa.py
+hooks/guarda-docs.py hooks/guarda-docs.py
+hooks/guarda-fluxo.py hooks/guarda-fluxo.py
+hooks/guarda-producao.py hooks/guarda-producao.py
+hooks/kit_ctx.py hooks/kit_ctx.py
+hooks/kit_versao_aviso.py hooks/kit_versao_aviso.py
+hooks/projeto-citado.py hooks/projeto-citado.py
+hooks/reinjetar_estado.py hooks/reinjetar_estado.py
+hooks/situacao-em-dia.py hooks/situacao-em-dia.py
+
+# Comandos e apoio (kit)
+kit/COMANDOS.md kit/COMANDOS.md
+kit/GLOSSARIO.md kit/GLOSSARIO.md
+kit/kit.py kit/kit.py
+kit/kit_contador.py kit/kit_contador.py
+kit/kit_projetos.py kit/kit_projetos.py
+kit/kit_rota.py kit/kit_rota.py
+kit/kit_situacao.py kit/kit_situacao.py
+kit/perfil.py kit/perfil.py
