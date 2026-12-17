@@ -1,10 +1,15 @@
 """Testes do preparador guiado (preparar.py, preparar.sh) usando apenas HOME falso."""
 import base64
+import contextlib
+import io
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import preparar
 from testes.ajuda import RAIZ, casa_falsa, env_falso, hash_arvore, rodar
@@ -352,6 +357,316 @@ class TestPrepararKitGeminiEContas(unittest.TestCase):
         self.assertIn("Logged in account dev", rel["gh"])
         self.assertIn("gdrive-empresa:", rel["rclone"])
         self.assertNotIn("abc123", rel["rclone"])
+
+
+class TestPrepararBeta7MenuELogins(unittest.TestCase):
+    def test_verificar_binario_saude_detecta_pclmul_e_sucesso(self):
+        def exec_ok(cmd, entrada=None, timeout=120):
+            return SimpleNamespace(returncode=0, stdout="1.6.1\n", stderr="")
+
+        ok = preparar.verificar_binario_saude("agy", "/usr/local/bin/agy", executor=exec_ok)
+        self.assertTrue(ok["ok"])
+        self.assertEqual(ok["versao"], "1.6.1")
+
+        def exec_pclmul(cmd, entrada=None, timeout=120):
+            return SimpleNamespace(
+                returncode=132,
+                stdout="",
+                stderr="FATAL ERROR: This binary was compiled with pclmul enabled (go/sigill-fail-fast)\n",
+            )
+
+        falha = preparar.verificar_binario_saude("agy", "/usr/local/bin/agy", executor=exec_pclmul)
+        self.assertFalse(falha["ok"])
+        self.assertIn("pclmul", falha["diagnostico"])
+        self.assertIn("x86-64-v3", falha["diagnostico"])
+
+    def test_resolver_binario_local_fora_do_path_e_recusa_symlink(self):
+        with casa_falsa() as (home, _):
+            local_bin = home / ".local" / "bin"
+            local_bin.mkdir(parents=True)
+            bin_claude = local_bin / "claude"
+            bin_claude.write_text("#!/bin/sh\necho claude\n", encoding="utf-8")
+            os.chmod(bin_claude, 0o755)
+
+            vazio = home / "vazio"
+            vazio.mkdir()
+            with mock.patch.dict(os.environ, {"PATH": str(vazio)}):
+                achado, fora = preparar._resolver_binario_local("claude", sistema="Linux", home=home)
+                self.assertEqual(achado, str(bin_claude))
+                self.assertTrue(fora)
+
+                bin_link = local_bin / "agy"
+                try:
+                    bin_link.symlink_to(bin_claude)
+                except OSError:
+                    self.skipTest("symlink indisponível")
+                rec_agy, _ = preparar._resolver_binario_local("agy", sistema="Linux", home=home)
+                self.assertIsNone(rec_agy)
+
+    def test_garantir_path_local_bin_simulacao_aplicacao_idempotencia_e_symlink(self):
+        with casa_falsa() as (home, _):
+            bashrc = home / ".bashrc"
+            bashrc.write_text("# inicial\nexport LANG=pt_BR.UTF-8\n", encoding="utf-8")
+            os.chmod(bashrc, 0o600)
+            vazio = home / "vazio"
+            vazio.mkdir()
+
+            with mock.patch.dict(os.environ, {"PATH": str(vazio)}):
+                antes = hash_arvore(home)
+                sim = preparar.garantir_path_local_bin(aplicar=False, sistema="Linux", home=home)
+                self.assertFalse(sim["aplicado"])
+                self.assertIn(str(bashrc), sim["arquivos"])
+                self.assertEqual(hash_arvore(home), antes)
+
+                ap1 = preparar.garantir_path_local_bin(aplicar=True, sistema="Linux", home=home)
+                self.assertTrue(ap1["aplicado"])
+                self.assertEqual(len(ap1["backups"]), 1)
+                bak_arq = home / (".bashrc.bak-" + ap1["backups"][0].split(".bak-")[1])
+                self.assertTrue(bak_arq.is_file())
+                self.assertEqual(stat.S_IMODE(bak_arq.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(bashrc.stat().st_mode), 0o600)
+                txt = bashrc.read_text(encoding="utf-8")
+                self.assertIn(preparar.LINHA_PATH_LOCAL_BIN, txt)
+                self.assertTrue(preparar._path_local_bin_ativo(home=home))
+
+                ap2 = preparar.garantir_path_local_bin(aplicar=True, sistema="Linux", home=home)
+                self.assertFalse(ap2["aplicado"])
+                self.assertEqual(bashrc.read_text(encoding="utf-8").count(preparar.LINHA_PATH_LOCAL_BIN), 1)
+
+            link_home = home / "link-bashrc"
+            link_home.mkdir()
+            alvo_real = home / "real.txt"
+            alvo_real.write_text("x", encoding="utf-8")
+            try:
+                (link_home / ".bashrc").symlink_to(alvo_real)
+            except OSError:
+                self.skipTest("symlink indisponível")
+            with self.assertRaises(preparar.ErroPreparo):
+                preparar.garantir_path_local_bin(aplicar=True, sistema="Linux", home=link_home)
+
+    def test_instalar_atalho_curto_e_anti_symlink(self):
+        with casa_falsa() as (home, _):
+            antes = hash_arvore(home)
+            sim = preparar.instalar_atalho_curto(aplicar=False, sistema="Linux", home=home, repo=RAIZ)
+            self.assertFalse(sim["aplicado"])
+            self.assertEqual(hash_arvore(home), antes)
+
+            res = preparar.instalar_atalho_curto(aplicar=True, sistema="Linux", home=home, repo=RAIZ)
+            self.assertTrue(res["aplicado"])
+            atalho = home / ".local" / "bin" / "kit-preparar"
+            self.assertTrue(atalho.is_file())
+            self.assertEqual(stat.S_IMODE(atalho.stat().st_mode), 0o755)
+            self.assertIn("preparar.py", atalho.read_text(encoding="utf-8"))
+
+            home_link = home / "home-link"
+            (home_link / ".local").mkdir(parents=True)
+            try:
+                (home_link / ".local" / "bin").symlink_to(home)
+            except OSError:
+                self.skipTest("symlink indisponível")
+            with self.assertRaises(preparar.ErroPreparo):
+                preparar.instalar_atalho_curto(aplicar=True, sistema="Linux", home=home_link, repo=RAIZ)
+
+            repo_exclam = home / "repo!exclam"
+            repo_exclam.mkdir()
+            (repo_exclam / "preparar.py").write_text("# test\n", encoding="utf-8")
+            with self.assertRaises(preparar.ErroPreparo):
+                preparar.instalar_atalho_curto(aplicar=False, sistema="Windows", home=home, repo=repo_exclam)
+
+    def test_executar_modulo_backup_imprime_resumo_pos_instalacao(self):
+        def fake_resolver(nome, sistema=None):
+            return None if nome in ("rclone", "rsync") else f"/usr/bin/{nome}"
+
+        def exec_apt(cmd, entrada=None, timeout=120):
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        buf = io.StringIO()
+        with mock.patch.object(preparar._perfil, "resolver_programa", side_effect=fake_resolver):
+            with contextlib.redirect_stdout(buf):
+                res = preparar.executar_modulo_backup(aplicar=True, sistema="Linux", executor=exec_apt)
+        self.assertTrue(res["aplicado"])
+        self.assertIn("[backup] Instalado/conferido: rclone", buf.getvalue())
+
+    def test_assistente_logins_ssh_guiado_pula_agy_pclmul_e_nao_vaza_segredos(self):
+        with casa_falsa() as (home, claude):
+            local_bin = home / ".local" / "bin"
+            local_bin.mkdir(parents=True)
+            for nome in ("claude", "agy"):
+                arq = local_bin / nome
+                arq.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+                os.chmod(arq, 0o755)
+
+            segredo = "ghp_" + "SecretToken987654321"
+            (claude / ".credentials.json").write_text(f'{{"token":"{segredo}"}}\n', encoding="utf-8")
+            gemini = home / ".gemini"
+
+            def fake_resolver(nome, sistema=None):
+                if nome == "tailscale":
+                    return "/usr/bin/tailscale"
+                if nome == "sudo":
+                    return "/usr/bin/sudo"
+                return None
+
+            def exec_status(cmd, entrada=None, timeout=120):
+                prog = os.path.basename(cmd[0])
+                if prog == "agy" and cmd[1:] == ["--version"]:
+                    return SimpleNamespace(returncode=132, stdout="", stderr="pclmul missing")
+                if prog == "claude" and cmd[1:] == ["--version"]:
+                    return SimpleNamespace(returncode=0, stdout="2.1.352\n", stderr="")
+                if prog == "tailscale" and cmd[1:] == ["--version"]:
+                    return SimpleNamespace(returncode=0, stdout="1.106.6\n", stderr="")
+                if prog == "tailscale" and cmd[1:] == ["status"]:
+                    return SimpleNamespace(returncode=1, stdout="Logged out.\n", stderr="")
+                return SimpleNamespace(returncode=1, stdout="", stderr="")
+
+            rodados = []
+
+            def exec_interativo(cmd):
+                rodados.append(list(cmd))
+                return SimpleNamespace(returncode=0)
+
+            respostas = iter(["", "s"])  # ENTER para claude; agy pulado por pclmul; 's' para sudo tailscale up
+            buf = io.StringIO()
+            with mock.patch.object(preparar._perfil, "resolver_programa", side_effect=fake_resolver):
+                with contextlib.redirect_stdout(buf):
+                    res = preparar.assistente_logins_ssh(
+                        claude,
+                        gemini,
+                        sistema="Linux",
+                        executor_interativo=exec_interativo,
+                        executor_status=exec_status,
+                        entrada_fn=lambda _: next(respostas, "q"),
+                        home=home,
+                    )
+            self.assertFalse(res["interrompido"])
+            self.assertIn([str(local_bin / "claude")], rodados)
+            self.assertIn(["sudo", "/usr/bin/tailscale", "up"], rodados)
+            self.assertFalse(any("agy" in os.path.basename(c[0]) for c in rodados))
+            saida = buf.getvalue()
+            self.assertIn("pclmul", saida)
+            self.assertNotIn(segredo, saida)
+
+    def test_menu_interativo_fallback_diagnostico_simulacao_e_sair_nao_altera_home(self):
+        with casa_falsa() as (home, claude):
+            antes = hash_arvore(home)
+            args = SimpleNamespace(
+                destino_claude=str(claude),
+                destino_gemini=str(home / ".gemini"),
+                modulos=None,
+                nao_interativo=False,
+                aplicar=False,
+                canal="v4",
+                usuario_remoto="remoto",
+                usuario_dono=None,
+                caminho_agy=None,
+                chave_remota_arquivo=None,
+                arquivo_changelog=None,
+                forcar=False,
+                aceitar_externos=False,
+                aceitar_sudo=False,
+            )
+            entradas = iter(["4", "", "6", "", "0"])
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = preparar.menu_interativo(
+                    args,
+                    destino_claude=claude,
+                    destino_gemini=home / ".gemini",
+                    entrada_fn=lambda _: next(entradas, "0"),
+                    home=home,
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(hash_arvore(home), antes)
+            saida = buf.getvalue()
+            self.assertIn("Preparador Kit v4 — Menu Principal", saida)
+            self.assertIn("Pré-requisitos e estado atual", saida)
+            self.assertIn("Simulação concluída", saida)
+
+    def test_assistente_logins_agy_saudavel_e_limpeza_trace_tailscale(self):
+        limpa = preparar._limpar_saida_instalador("+ sudo apt-get update\n++ echo x\nInstallation complete!\n", "tailscale")
+        self.assertEqual(limpa, ["Installation complete!"])
+        so_trace = preparar._limpar_saida_instalador("+ cmd1\n+ cmd2\n", "tailscale")
+        self.assertEqual(so_trace, ["+ cmd1", "+ cmd2"])
+
+        with casa_falsa() as (home, claude):
+            local_bin = home / ".local" / "bin"
+            local_bin.mkdir(parents=True)
+            agy_bin = local_bin / "agy"
+            agy_bin.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            os.chmod(agy_bin, 0o755)
+            rodados = []
+
+            def exec_status(cmd, entrada=None, timeout=120):
+                if cmd[1:] == ["--version"]:
+                    return SimpleNamespace(returncode=0, stdout="1.6.1\n", stderr="")
+                return SimpleNamespace(returncode=1, stdout="", stderr="")
+
+            with mock.patch.object(preparar._perfil, "resolver_programa", return_value=None):
+                res = preparar.assistente_logins_ssh(
+                    claude,
+                    home / ".gemini",
+                    sistema="Linux",
+                    executor_interativo=lambda cmd: rodados.append(list(cmd)) or SimpleNamespace(returncode=0),
+                    executor_status=exec_status,
+                    entrada_fn=lambda _: "",
+                    home=home,
+                )
+            self.assertFalse(res["interrompido"])
+            self.assertEqual(rodados, [[str(agy_bin), "login", "--no-browser"]])
+
+    def test_erros_download_utf8_powershell_e_smoke_agy(self):
+        with casa_falsa() as (home, _):
+            arq = home / "bin.sh"
+
+            class _RespBin:
+                def __init__(self, url, dados):
+                    self._url = url
+                    self._dados = dados
+
+                def geturl(self):
+                    return self._url
+
+                def read(self, n=-1):
+                    return self._dados
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+            opener_fake = SimpleNamespace(open=lambda req, timeout=60: _RespBin("https://claude.ai/install.sh", b"\xff\xfe\xfa"))
+            with mock.patch.object(preparar._perfil, "resolver_programa", return_value=None):
+                with mock.patch.object(preparar.urllib.request, "build_opener", return_value=opener_fake):
+                    with self.assertRaises(preparar.ErroPreparo):
+                        preparar._baixar_script_https("https://claude.ai/install.sh", arq)
+
+            with mock.patch.object(preparar._perfil, "resolver_programa", return_value=None):
+                with self.assertRaises(preparar.ErroPreparo) as ctx_ps:
+                    preparar.executar_instalador_oficial(
+                        "claude",
+                        preparar.URLS_OFICIAIS["claude_posix"],
+                        preparar.URLS_OFICIAIS["claude_windows"],
+                        aplicar=True,
+                        sistema="Windows",
+                        executor=lambda cmd, entrada=None, timeout=120: SimpleNamespace(returncode=0, stdout="", stderr=""),
+                    )
+                self.assertIn("PowerShell", str(ctx_ps.exception))
+
+            with mock.patch.object(preparar._perfil, "resolver_programa", side_effect=lambda n, sistema=None: "/bin/bash" if n == "bash" else None):
+                with mock.patch.object(preparar, "_baixar_script_https", return_value=arq):
+                    with self.assertRaises(preparar.ErroPreparo) as ctx_agy:
+                        preparar.executar_instalador_oficial(
+                            "agy",
+                            preparar.URLS_OFICIAIS["agy_posix"],
+                            preparar.URLS_OFICIAIS["agy_windows"],
+                            aplicar=True,
+                            sistema="Linux",
+                            executor=lambda cmd, entrada=None, timeout=120: SimpleNamespace(returncode=0, stdout="ok\n", stderr=""),
+                            verificador=lambda n, c: {"ok": False, "versao": None, "diagnostico": "pclmul ausente"},
+                            home=home,
+                        )
+                    self.assertIn("pclmul", str(ctx_agy.exception))
 
 
 class TestPrepararShell(unittest.TestCase):

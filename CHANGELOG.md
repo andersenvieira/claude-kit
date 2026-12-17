@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 4.0-beta.7
+Rodada 7 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real (lógica do Windows validada por simulação).
+- `preparar.py` (menu interativo estilo `massgrave.dev` + assistente SSH): em terminal interativo sem flags, abre menu com setas ↑/↓ e teclas numéricas (`curses` no Linux/macOS, `msvcrt` no Windows e fallback textual) exibindo status em tempo real de ferramentas, logins, `PATH` e atalho curto `kit-preparar`. `--simular` e `--nao-interativo` seguem sem efeitos colaterais.
+- Assistente de logins via SSH (`--logins` ou opção `[2]`): passo a passo guiado que aguarda `ENTER` (ou `p` para pular / `q` para sair) entre cada serviço (`claude`, `agy login --no-browser`, `sudo tailscale up` com confirmação `s/N`, `gh auth login` e `rclone config` com lembrete de túnel SSH), nunca capturando senhas ou tokens.
+- Correções de validação em ambiente real (VM Linux sem `pclmul` e `~/.local/bin` fora do `PATH`):
+  - Detecção de saúde (`verificar_binario_saude`) e teste pós-instalação do `agy`, diagnosticando falha de CPU sem `pclmul` (SIGILL em VMs Proxmox VE/KVM) e permitindo reinstalação direta via submenu `[3]` ou `--reinstalar`.
+  - Resolução de binários em `~/.local/bin` fora do `PATH`, com ajuste opcional (`s/N`) no `~/.bashrc` / `~/.profile` (com backup `.bak-*` e anti-symlink) e atalho curto `~/.local/bin/kit-preparar`.
+  - `preparar.sh` e módulo `prerequisitos` oferecem instalação guiada via `sudo apt-get` de pacotes essenciais ausentes (`git`, `curl`, `python3`, `zstd`) e `executar_modulo_backup` passa a imprimir o resumo/versões conferidas após instalar `rclone`/`rsync`.
+  - Limpeza da saída dos instaladores (`tailscale` sem despejo de trace `+ ...`), tratamento de `UnicodeDecodeError` no download e checagem explícita de PowerShell ausente no Windows.
+
 ## 4.0-beta.6
 Rodada 6 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real (lógica do Windows validada por simulação).
 - `preparar.py`, `preparar.sh` e `preparar.ps1`: preparador guiado multiplataforma para máquina limpa, com simulação por

@@ -3,20 +3,45 @@
 # Não embute URL fixa com dono: em uso fora do clone exige KIT_REPO_URL=https://...
 set -euo pipefail
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "Erro: python3 não encontrado no PATH." >&2
-  exit 1
-fi
+garantir_pacotes_linux() {
+  local precisa=("$@")
+  local faltam=()
+  local cmd
+  for cmd in "${precisa[@]}"; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      faltam+=("$cmd")
+    fi
+  done
+  if [ "${#faltam[@]}" -eq 0 ]; then
+    return 0
+  fi
+  echo "Faltam pacotes necessários: ${faltam[*]}" >&2
+  if [ "$(uname -s)" = "Linux" ] && command -v apt-get >/dev/null 2>&1 && command -v sudo >/dev/null 2>&1 && [ -t 0 ] && [ -t 1 ]; then
+    printf "Instalar via sudo apt-get? [s/N]: " >&2
+    local resp=""
+    read -r resp || true
+    case "$resp" in
+      s|S|sim|SIM)
+        sudo apt-get update && sudo apt-get install -y "${faltam[@]}"
+        ;;
+      *)
+        echo "Rode antes: sudo apt update && sudo apt install -y ${faltam[*]}" >&2
+        exit 1
+        ;;
+    esac
+  else
+    echo "Rode antes: sudo apt update && sudo apt install -y ${faltam[*]}" >&2
+    exit 1
+  fi
+}
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -f "$SCRIPT_DIR/preparar.py" ] && [ ! -L "$SCRIPT_DIR/preparar.py" ]; then
+  garantir_pacotes_linux python3
   exec python3 -X utf8 "$SCRIPT_DIR/preparar.py" "$@"
 fi
 
-if ! command -v git >/dev/null 2>&1; then
-  echo "Erro: git não encontrado no PATH para baixar o pacote." >&2
-  exit 1
-fi
+garantir_pacotes_linux python3 git curl
 
 REPO_URL="${KIT_REPO_URL:-}"
 case "$REPO_URL" in

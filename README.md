@@ -21,17 +21,19 @@ Sem `--aplicar` o instalador só mostra o que faria (nada muda). Para instalar d
 Depois, abra uma sessão nova e rode `/kit-perfil`.
 
 ### Preparar máquina limpa (guiado)
-Para configurar uma máquina nova passo a passo (pré-requisitos, Claude Code, `agy`, Kit v4 via `instalar.py`, espelho em `~/.gemini/config/rules/`, acesso remoto sem `root`, Tailscale, backup e conferência segura de Contas), cada módulo exige `ok` explícito e o comando **simula por padrão** (nada muda sem `--aplicar`):
+Para configurar uma máquina nova passo a passo (pré-requisitos, Claude Code, `agy`, Kit v4 via `instalar.py`, espelho em `~/.gemini/config/rules/`, acesso remoto sem `root`, Tailscale, backup e assistente de logins SSH), cada alteração exige `ok` explícito. No terminal interativo (SSH), abre o menu estilo `massgrave.dev` (setas ↑/↓ e teclas numéricas) com status ao vivo, detecção/reinstalação de falhas, ajuste opcional de `PATH` + atalho `kit-preparar` e passo a passo de logins (`--simular` e `--nao-interativo` rodam em simulação pura):
 
-Linux:
+Linux (máquina limpa sem `git`/`curl`/`python3` já garante os pré-requisitos antes do clone):
 ```
-git clone -b v4 https://github.com/andersenvieira/claude-kit ~/claude-kit && bash ~/claude-kit/preparar.sh
+sudo apt update && sudo apt install -y git python3 curl && git clone -b v4 https://github.com/andersenvieira/claude-kit ~/claude-kit && bash ~/claude-kit/preparar.sh
 ```
+Se `git`, `python3` e `curl` já existirem, rode direto `bash ~/claude-kit/preparar.sh` (ou `kit-preparar` após criar o atalho).
+
 Windows (PowerShell):
 ```
 git clone -b v4 https://github.com/andersenvieira/claude-kit $HOME\claude-kit; & "$HOME\claude-kit\preparar.ps1"
 ```
-Para aplicar após revisar a simulação, repita acrescentando `--aplicar`. Em automações sem perguntas (`--nao-interativo`), instaladores externos e `sudo` ficam bloqueados salvo uso explícito de `--aceitar-externos` / `--aceitar-sudo`.
+Em automações sem perguntas (`--nao-interativo`) ou simulação direta (`--simular`), nada muda sem `--aplicar`; instaladores externos e `sudo` ficam bloqueados salvo uso explícito de `--aceitar-externos` / `--aceitar-sudo`. Atalhos diretos úteis: `--menu`, `--logins` e `--reinstalar <modulo>`.
 
 ## O que o instalador garante
 - Só copia o que está no `MANIFESTO.txt`. Nunca toca `rules/`, `local/`, `memory/`, `projects/` nem credenciais.
