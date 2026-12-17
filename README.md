@@ -20,6 +20,19 @@ Sem `--aplicar` o instalador só mostra o que faria (nada muda). Para instalar d
 `--aplicar` no fim. Para desfazer: `--voltar` mostra o que seria desfeito (nada muda) e `--voltar --aplicar` desfaz. A simulação mostra o diff do `settings.json` e dos hooks e imprime o comando com a pasta exata; `--voltar` só aceita pasta `backups/kit-AAAAMMDD-HHMMSS` dentro de `~/.claude`.
 Depois, abra uma sessão nova e rode `/kit-perfil`.
 
+### Preparar máquina limpa (guiado)
+Para configurar uma máquina nova passo a passo (pré-requisitos, Claude Code, `agy`, Kit v4 via `instalar.py`, espelho em `~/.gemini/config/rules/`, acesso remoto sem `root`, Tailscale, backup e conferência segura de Contas), cada módulo exige `ok` explícito e o comando **simula por padrão** (nada muda sem `--aplicar`):
+
+Linux:
+```
+git clone -b v4 https://github.com/andersenvieira/claude-kit ~/claude-kit && bash ~/claude-kit/preparar.sh
+```
+Windows (PowerShell):
+```
+git clone -b v4 https://github.com/andersenvieira/claude-kit $HOME\claude-kit; & "$HOME\claude-kit\preparar.ps1"
+```
+Para aplicar após revisar a simulação, repita acrescentando `--aplicar`. Em automações sem perguntas (`--nao-interativo`), instaladores externos e `sudo` ficam bloqueados salvo uso explícito de `--aceitar-externos` / `--aceitar-sudo`.
+
 ## O que o instalador garante
 - Só copia o que está no `MANIFESTO.txt`. Nunca toca `rules/`, `local/`, `memory/`, `projects/` nem credenciais.
 - Backup em `~/.claude/backups/kit-AAAAMMDD-HHMMSS/` antes de qualquer troca; `--voltar --aplicar` devolve tudo

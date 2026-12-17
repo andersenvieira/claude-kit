@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## 4.0-beta.6
+Rodada 6 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real (lógica do Windows validada por simulação).
+- `preparar.py`, `preparar.sh` e `preparar.ps1`: preparador guiado multiplataforma para máquina limpa, com simulação por
+  padrão (`--aplicar` exige ok em módulos externos/`sudo`; `--nao-interativo` só aplica localmente `prerequisitos`,
+  `kit`, `gemini` e `contas` salvo uso explícito de `--aceitar-externos` e `--aceitar-sudo`).
+- Módulos do preparador: checagem de pré-requisitos, instaladores oficiais de `claude` e `agy`, instalação do Kit v4
+  delegada ao `instalar.py`, espelho em `~/.gemini/config/rules/kit-v4-espelho.md` (com backup `.bak-*` e recusa de
+  links simbólicos), integração remota sem `root` no Linux (validação estrita de chave SSH, wrapper fixo em
+  `/usr/local/sbin/<usuario>-agy`, regra mínima `/etc/sudoers.d/<usuario>` conferida com `visudo -cf` antes e depois
+  com rollback imediato e registro em `CHANGELOG_INFRA.md`; no Windows apenas passo a passo orientado), Tailscale opt-in,
+  checagem/instalação opt-in de `rclone`/`rsync` e conferência somente leitura de `Contas` filtrando segredos.
+- Testes novos: `testes/test_preparar.py` e inclusão de `preparar.py`, `preparar.sh` e `preparar.ps1` em `RAIZ_ARQUIVOS`
+  e `TestPortabilidade` em `testes/test_pacote.py`.
+
 ## 4.0-beta.5
 Rodada 5 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real.
 - `perfil.py` e `/kit-perfil`: o perfil local (`local/perfil.md`) ganha a linha com o comando

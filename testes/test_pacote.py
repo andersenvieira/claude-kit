@@ -10,7 +10,7 @@ from pathlib import Path
 from testes.ajuda import HOOKS, KIT, RAIZ, casa_falsa, env_falso
 
 RAIZ_ARQUIVOS = {"README.md", "CHANGELOG.md", "LEIA-PRIMEIRO.md", "MANIFESTO.txt", "VERSAO", "settings.md",
-                 ".gitignore", "instalar.py"}
+                 ".gitignore", "instalar.py", "preparar.py", "preparar.sh", "preparar.ps1"}
 PASTAS_FORA = {".git", "testes", "__pycache__"}
 
 
@@ -328,7 +328,8 @@ class TestPortabilidade(unittest.TestCase):
 
     def test_codigo_sem_shell_unix_nem_modulos_de_linux(self):
         achados = []
-        for rel in ["instalar.py"] + [f"hooks/{n}.py" for n in SCRIPTS_HOOK] + ["hooks/kit_ctx.py", "kit/perfil.py", "kit/coletar.py"]:
+        for rel in (["instalar.py", "preparar.py"] + [f"hooks/{n}.py" for n in SCRIPTS_HOOK]
+                    + ["hooks/kit_ctx.py", "kit/perfil.py", "kit/coletar.py"]):
             t = texto(rel)
             for ruim in (r"^\s*import fcntl", r"^\s*import pwd", r"^\s*import grp", r"^\s*import termios",
                          r"os\.fork\(", r"\bshell=True", r"/proc/", r"os\.system\("):
