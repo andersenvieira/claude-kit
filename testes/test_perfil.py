@@ -621,3 +621,64 @@ class TestFluxo(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestNomeNaSessaoRemota(unittest.TestCase):
+    """beta.5: o perfil guarda o apelido e MOSTRA o comando `claude remote-control --name <apelido>`.
+    O kit nunca roda esse comando nem cria hook de título: quem renomeia é o dono, no terminal dele."""
+
+    def test_comando_usa_o_apelido_entre_aspas_duplas(self):
+        self.assertEqual(pf.comando_remoto("pc-da-maria"), 'claude remote-control --name "pc-da-maria"')
+        self.assertEqual(pf.comando_remoto("PC da Maria (sala 2)"), 'claude remote-control --name "PC da Maria (sala 2)"')
+
+    def test_perfil_grava_o_comando_com_o_apelido(self):
+        with casa_falsa() as (home, claude):
+            rodar_main(["--apelido", "servidor-a", "--operador", "Maria", "--aprovador", "João", "--gravar"],
+                       (home, claude))
+            t = (claude / "local" / "perfil.md").read_text(encoding="utf-8")
+            self.assertIn('claude remote-control --name "servidor-a"', t)
+            self.assertIn("Windows", t)
+            self.assertIn("Linux", t)
+            m = (claude / "rules" / "maquina.md").read_text(encoding="utf-8")
+            self.assertNotIn("remote-control", m)               # regra da máquina continua curta
+            self.assertLessEqual(len(m.strip().splitlines()), 8)
+
+    def test_proposta_mostra_o_comando_mesmo_sem_gravar(self):
+        with casa_falsa() as (home, claude):
+            cod, saida = rodar_main(["--apelido", "servidor-a"], (home, claude))
+            self.assertIn('claude remote-control --name "servidor-a"', saida)
+            self.assertIn("Nada foi gravado", saida)
+            self.assertFalse((claude / "local").exists())
+
+    def test_no_windows_o_comando_e_o_mesmo(self):
+        with casa_falsa() as (home, claude):
+            _, saida = rodar_main(["--apelido", "notebook-ana"], (home, claude), respostas=WIN, so="Windows")
+            self.assertIn('claude remote-control --name "notebook-ana"', saida)
+
+    def test_o_kit_nunca_roda_o_claude_nem_renomeia(self):
+        with casa_falsa() as (home, claude):
+            executor = falso(LINUX)
+            buf = io.StringIO()
+            with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home),
+                                              "CLAUDE_CONFIG_DIR": str(claude)}), redirect_stdout(buf):
+                pf.main(["--apelido", "pc", "--gravar"], executar=executor, tty=False, sistema="Linux",
+                        host="pc-da-maria", os_texto="Debian GNU/Linux 12", hoje="2026-12-16")
+            self.assertNotIn("claude", [c[0] for c in executor.chamadas])
+            self.assertFalse(any("remote-control" in " ".join(c) for c in executor.chamadas))
+
+    def test_nenhum_hook_do_pacote_mexe_em_titulo_ou_remote_control(self):
+        from ajuda import HOOKS
+        for h in sorted(HOOKS.glob("*.py")):
+            t = h.read_text(encoding="utf-8")
+            if h.name != "aviso-risco.py":  # esse só AVISA antes de parar o serviço da sessão remota
+                self.assertNotIn("remote-control", t, h.name)
+            self.assertNotIn("set_session_title", t, h.name)
+            self.assertNotIn("custom-title", t, h.name)
+
+    def test_skill_kit_perfil_manda_mostrar_o_comando_e_nao_rodar(self):
+        from ajuda import RAIZ
+        t = (RAIZ / "skills" / "kit-perfil" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("claude remote-control --name", t)
+        self.assertIn("Windows", t)
+        self.assertIn("Linux", t)
+        self.assertRegex(t, r"(?i)não rode|nunca rode|não execute")

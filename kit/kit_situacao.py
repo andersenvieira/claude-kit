@@ -23,8 +23,11 @@ LIMITE_FRENTE = 80
 GENERICAS = {"api", "app", "site", "web", "docs", "doc", "teste", "test", "testes", "backup", "admin", "painel",
              "sistema", "projeto", "dev", "prod", "login", "front", "back", "novo", "nova", "kit", "dados"}
 RX_FM = re.compile(r"\A---\n(.*?)\n---\n", re.S)
-RX_ITEM_FRENTE = re.compile(r"^-\s+([a-z0-9][a-z0-9-]*)\s+\(([^)]+)\)\s*:?\s*(.*)$")
-RX_ITEM_DOC = re.compile(r"^-\s+`?([^`:\s]+\.[a-z0-9]+)`?\s*:\s*(.+)$")
+# Separador do índice: ": " ou " — " (travessão). Na frente o separador é opcional; no documento é obrigatório.
+RX_ITEM_FRENTE = re.compile(r"^-\s+([a-z0-9][a-z0-9-]*)\s+\(([^)]+)\)\s*(?::|[—–])?\s*(.*)$")
+RX_ITEM_DOC = re.compile(r"^-\s+`?([^`:\s]+\.[A-Za-z0-9]+)`?(?:\s*:|\s+[—–])\s*(.+)$")
+FORMATO_FRENTE = "- nome (status): resumo   (ou  - nome (status) — resumo)"
+FORMATO_DOC = "- caminho.md: para que serve   (ou  - caminho.md — para que serve)"
 
 
 def norm(s):
@@ -95,6 +98,17 @@ def frentes_do_indice(info):
         m = RX_ITEM_FRENTE.match(l.strip())
         if m:
             out.append((m.group(1), norm(m.group(2)).strip(), m.group(3).strip()))
+    return out
+
+
+def linhas_fora_do_formato(info):
+    """[(seção, linha, formato esperado)] das linhas de ## Frentes e ## Documentos que COMEÇAM com '- ' (sem recuo) e que
+    o leitor não entende. Texto livre e subitem recuado ('  - detalhe') não contam: seriam alarme falso."""
+    out = []
+    for nome, rx, formato in (("Frentes", RX_ITEM_FRENTE, FORMATO_FRENTE), ("Documentos", RX_ITEM_DOC, FORMATO_DOC)):
+        for l in linhas_da_secao(info, nome):
+            if l.startswith("- ") and not rx.match(l.strip()):
+                out.append((nome, l.strip(), formato))
     return out
 
 

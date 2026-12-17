@@ -339,3 +339,34 @@ class TestPortabilidade(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSemPercentualDeUso(unittest.TestCase):
+    """Regra do dono (R17): nunca mostrar percentual de uso (contexto, janela de 5 h, semana), só em palavras.
+    beta.5 conferiu o pacote: nenhum hook nem texto manda mostrar percentual; estes testes seguram isso."""
+
+    HOOKS_QUE_FALAM = ("aviso_contexto.py", "freio-pausa.py", "reinjetar_estado.py", "estado_em_dia.py",
+                       "projeto-citado.py", "comando-ditado.py", "kit_versao_aviso.py")
+
+    def test_textos_dos_hooks_nao_tem_sinal_de_percentual(self):
+        import ast
+        for nome in self.HOOKS_QUE_FALAM:
+            arvore = ast.parse(texto(f"hooks/{nome}"))
+            docstrings = {id(n.body[0].value) for n in ast.walk(arvore)
+                          if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body
+                          and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
+            for no in ast.walk(arvore):
+                if isinstance(no, ast.Constant) and isinstance(no.value, str) and id(no) not in docstrings:
+                    self.assertNotIn("%", no.value, f"{nome}: {no.value[:60]!r}")
+
+    def test_nenhum_texto_manda_mostrar_percentual_de_uso(self):
+        import re
+        arqs = ["nucleo/CLAUDE.md", "README.md", "LEIA-PRIMEIRO.md", "settings.md", "kit/COMANDOS.md"]
+        arqs += [a for a in arquivos_do_repo() if a.startswith(("skills/", "agents/"))]
+        achou = 0
+        for a in arqs:
+            for n, linha in enumerate(texto(a).splitlines(), 1):
+                if re.search(r"(?i)percentual|porcentagem|\d\s*%\s*(do|de)\s+(uso|contexto|semana|janela)", linha):
+                    achou += 1
+                    self.assertRegex(linha, r"(?i)\b(nunca|não|sem|nenhum)\b", f"{a}:{n}: {linha[:80]}")
+        self.assertGreaterEqual(achou, 1)  # a regra do núcleo (nunca mostrar) tem de continuar escrita

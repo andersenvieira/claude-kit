@@ -66,6 +66,10 @@ histórico, variáveis de ambiente, linha de comando de processo, conteúdo do c
 linha com senha, token, chave, credencial, e-mail, telefone, CPF ou IP vira `[omitido]`. Também não grava nome de
 usuário nem de domínio: do nome da máquina fica só o primeiro pedaço, e o domínio do Windows vira só "sim" ou "não".
 
+**Nome da máquina nas sessões remotas.** O perfil guarda o apelido e mostra o comando
+`claude remote-control --name "<apelido>"` (o mesmo no Windows e no Linux). Quem roda é o dono, no terminal dele: o kit
+não renomeia nada sozinho e não tem hook de título.
+
 ## Estado da máquina (`coletar.py`, sem IA)
 `python3 ~/.claude/kit/coletar.py` (no Windows, `py`) só lê e mostra o resumo na tela. Com `--atualizar` grava, em
 `~/.claude/local/estado-maquina.md` (até 40 linhas, modo 600): sistema e versões de python, git e claude, disco, tarefas

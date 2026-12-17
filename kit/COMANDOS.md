@@ -10,8 +10,8 @@ Como rodar: `python3 ~/.claude/kit/kit.py <comando>`. Atalho opcional no termina
 |---|---|---|
 | `kit onde <nome>` | Onde fica o projeto (dev, produção, site), situação e onde está o que falta | `kit onde meuprojeto` |
 | `kit projetos` | Mapa de todos os projetos desta máquina; avisa apelido repetido | `kit projetos` |
-| `kit pendencias` | O que falta em cada frente em andamento, uma linha por frente | `kit pendencias` |
-| `kit conferir` | Confere os arquivos de situação: campos, tamanho, frente renomeada, documento novo sem registro | `kit conferir` |
+| `kit pendencias` | O que falta em cada frente em andamento, uma linha por frente. Se houver frente em andamento fora dos projetos mapeados (só confere `~/docs` e a pasta atual), avisa em 1 linha: "há frentes fora de ~/dev: <caminho>" | `kit pendencias` |
+| `kit conferir` | Confere os arquivos de situação: campos, tamanho, frente renomeada, documento novo sem registro. No índice, aceita `: ` ou ` — ` (travessão) depois de `- nome (status)` e de `- caminho.md`; linha fora disso aparece com o formato esperado | `kit conferir` |
 | `kit iniciar` | Cria `docs/situacao.md` no projeto da pasta atual (não sobrescreve) | `kit iniciar` |
 | `kit frente <nome>` | Cria `docs/frentes/<nome>.md` e põe no índice | `kit frente login "refazer a tela de login"` |
 | `kit concluir <nome>` | Frente terminada: arquiva e grava uma linha em `docs/historico.md` | `kit concluir login` |

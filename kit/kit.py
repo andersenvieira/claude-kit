@@ -20,8 +20,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kit_projetos import chave, citados, config, curto, linha, projetos  # noqa: E402
-from kit_situacao import (GENERICAS, documentos_do_indice, frentes_do_indice, ler,  # noqa: E402
-                          linhas_da_secao, lista, norm, validar)
+from kit_situacao import (FORMATO_DOC, FORMATO_FRENTE, GENERICAS, documentos_do_indice, frentes_do_indice, ler,  # noqa: E402
+                          linhas_da_secao, linhas_fora_do_formato, lista, norm, validar)
 
 for _f in (sys.stdout, sys.stderr):
     try:
@@ -98,13 +98,16 @@ def problemas_do_projeto(base):
         return [("docs/situacao.md", "não existe (crie com `kit iniciar`)")]
     info = ler(sit)
     out += [("docs/situacao.md", p) for p in validar(info, "projeto", base.name)]
+    for secao_nome, linha_ruim, formato in linhas_fora_do_formato(info):
+        out.append(("docs/situacao.md", f"linha fora do formato em ## {secao_nome}: '{linha_ruim[:60]}'. "
+                                        f"Formato esperado: {formato}"))
     listadas = {n for n, _, _ in frentes_do_indice(info)}
     pasta_fr = base / "docs/frentes"
     reais = {p.stem for p in pasta_fr.glob("*.md")} if pasta_fr.is_dir() else set()
     for n in sorted(listadas - reais):
         out.append(("docs/situacao.md", f"frente '{n}' listada mas docs/frentes/{n}.md não existe (mudou de nome?)"))
     for n in sorted(reais - listadas):
-        out.append((f"docs/frentes/{n}.md", "não está em ## Frentes do índice"))
+        out.append((f"docs/frentes/{n}.md", f"não está em ## Frentes do índice (acrescente {FORMATO_FRENTE.split('   ')[0]})"))
     for n in sorted(reais):
         finfo = ler(pasta_fr / f"{n}.md")
         out += [(f"docs/frentes/{n}.md", p) for p in validar(finfo, "frente", n)]
@@ -127,7 +130,7 @@ def problemas_do_projeto(base):
         if re.match(r"docs/ESTADO", rel):
             out.append((rel, "formato antigo: rode `kit migrar`"))
         elif rel not in docs_listados:
-            out.append((rel, "documento novo fora de ## Documentos do índice (diga em 1 linha para que serve)"))
+            out.append((rel, f"documento novo fora de ## Documentos do índice (acrescente {FORMATO_DOC.split('   ')[0]})"))
     return out
 
 
@@ -169,6 +172,34 @@ def cmd_projetos(_):
     return 0
 
 
+def frentes_fora_dos_projetos():
+    """Pastas docs/ fora dos projetos mapeados que têm frente em andamento: só ~ (docs/ da pessoa) e a pasta atual.
+    Olha 2 lugares fixos; nunca varre a pasta pessoal."""
+    mapeados = set()
+    for p in projetos():
+        for d in (p["dev"], p["prod"]):
+            if d:
+                mapeados.add(Path(d).resolve())
+    achadas = []
+    for base in (Path.home(), raiz_projeto()):
+        base = base.resolve()
+        if base in mapeados or not (base / "docs").is_dir() or any(a == base / "docs" for a in achadas):
+            continue
+        andamento = False
+        pasta_fr = base / "docs/frentes"
+        for arq in (sorted(pasta_fr.glob("*.md")) if pasta_fr.is_dir() else []):
+            info = ler(arq)
+            if info and norm(info["campos"].get("status", "")) == "em andamento":
+                andamento = True
+        sit = base / "docs/situacao.md"
+        if not andamento and sit.is_file():
+            info = ler(sit)
+            andamento = bool(info) and any(st == "em andamento" for _, st, _ in frentes_do_indice(info))
+        if andamento:
+            achadas.append(base / "docs")
+    return achadas
+
+
 def cmd_pendencias(_):
     n = 0
     for p in projetos():
@@ -182,6 +213,9 @@ def cmd_pendencias(_):
             n += 1
     if not n:
         print("Nenhuma frente em andamento.")
+    fora = frentes_fora_dos_projetos()
+    if fora:
+        print(f"há frentes fora de {curto(config().get('dev') or '~/dev')}: {', '.join(curto(p) for p in fora)}")
     return 0
 
 

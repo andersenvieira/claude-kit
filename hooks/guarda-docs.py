@@ -103,7 +103,7 @@ def avaliar(dados, hoje=None):
     m_novo = re.search(r"(?m)^assunto:\s*(.+)$", novo)
     m_vel = re.search(r"(?m)^assunto:\s*(.+)$", atual)
     if m_novo and m_vel and m_novo.group(1).strip() != m_vel.group(1).strip():
-        return ("deny", "assunto mudou: '%s' → '%s'. Outro assunto vai em ESTADO próprio." % (m_vel.group(1).strip(), m_novo.group(1).strip()))
+        return ("deny", "assunto mudou: '%s' → '%s'. Outro assunto vai em ESTADO próprio; no mesmo assunto, atualize com Edit sem trocar o `assunto:`." % (m_vel.group(1).strip(), m_novo.group(1).strip()))
     if existe and nome == "Edit" and re.fullmatch(r"ESTADO_.*\.md", arq.name):
         conta = lambda s: len(re.findall(r"(?m)^ultimo:", s))
         depois = atual.replace(ti.get("old_string") or "", ti.get("new_string") or "", 1)

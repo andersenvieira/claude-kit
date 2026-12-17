@@ -3,7 +3,10 @@
 Se, depois da hora do ESTADO da sessao, houve Edit/Write (trabalho novo), pede UMA rodada para o modelo gravar a
 secao 'Falta' em 3 linhas. Sem trabalho novo, nao faz nada. Nunca entra em laco: nao age com stop_hook_active,
 bloqueia no maximo uma vez ate haver trabalho novo (marca por session_id) e deixa 20 min (configuravel) desde a
-ultima gravacao. Projeto com docs/situacao.md fica com o situacao-em-dia.py. Qualquer erro: sai 0 sem efeito."""
+ultima gravacao. Sem ESTADO editado na sessao, mas com ESTADO ja existente que a sessao leu ou citou, pede para
+ATUALIZAR o do mesmo assunto (Edit) e so criar arquivo novo se nenhum for do assunto (ESTADO que a sessao nao tocou
+nao e oferecido, pode ser de outro assunto; o pedido de arquivo novo so lembra de atualizar o do mesmo assunto); nunca sobrescrever o de outro
+assunto (o guarda-docs barra Write sobre ESTADO existente e troca de `assunto:`). Projeto com docs/situacao.md fica com o situacao-em-dia.py. Qualquer erro: sai 0 sem efeito."""
 import json
 import sys
 import time
@@ -13,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kit_ctx as k
 
 PADRAO_INTERVALO_MIN = 20.0
+MAX_CANDIDATOS = 3
 
 
 def projeto_com_situacao(cwd):
@@ -29,14 +33,32 @@ def projeto_com_situacao(cwd):
     return False
 
 
-def texto_do_pedido(alvo, secoes, existe):
+def candidatos_do_assunto(linhas):
+    """ESTADO ja existentes que a SESSAO leu ou citou (Read ou Bash): e a unica prova de que sao do assunto dela
+    (o reinjetar_estado usa o mesmo criterio). No maximo MAX_CANDIDATOS, o mais novo primeiro. ESTADO que a sessao
+    nao tocou nunca e oferecido: pode ser de outro assunto. O guarda-docs barra a troca de `assunto:` e o Write
+    sobre ESTADO existente."""
+    return [p for _, p in k.estados_da_sessao(linhas, ("Read", "Bash"))][:MAX_CANDIDATOS]
+
+
+def texto_do_pedido(alvo, secoes, existe, candidatos=()):
     """Pedido do Stop (R9): atualiza o que ja existe, sem podar nada e sem segredo."""
     alvo = k.mostrar_caminho(alvo)
     fim = " Sem senha nem token no arquivo. Depois responda só 'Andamento gravado.', sem repetir o conteúdo."
     if not existe:
+        if candidatos:
+            lista = ", ".join(k.mostrar_caminho(c) for c in candidatos)
+            return ("Antes de encerrar, grave o andamento. Se o trabalho desta sessão é do mesmo assunto de um destes "
+                    f"ESTADO que já existem ({lista}), atualize esse com Edit (não Write): no topo de 'Falta', até 3 "
+                    "linhas do que falta e o próximo passo, e 'ultimo:', 'atualizado:' e 'resumo:' do cabeçalho, "
+                    "sem trocar o 'assunto:' e sem apagar o que já está lá. "
+                    f"Só se nenhum for do mesmo assunto, crie {alvo} com a seção '## Falta' em 3 linhas e o "
+                    "cabeçalho com assunto, titulo, ultimo, atualizado, resumo e status. "
+                    "Não apague nem sobrescreva ESTADO de outro assunto." + fim)
         return (f"Antes de encerrar, crie {alvo} com a seção '## Falta' em 3 linhas (o que falta e o próximo passo) "
                 "e o cabeçalho com assunto, titulo, ultimo, atualizado, resumo e status. "
-                "Não apague nem sobrescreva outro ESTADO." + fim)
+                "Se você já sabe de um ESTADO do mesmo assunto desta sessão, atualize esse com Edit (não Write), sem "
+                "trocar o 'assunto:', em vez de criar outro. Não apague nem sobrescreva ESTADO de outro assunto." + fim)
     cab = ("Use Edit (não Write) e atualize 'ultimo:', 'atualizado:' e 'resumo:' do cabeçalho. "
            "Não apague nem resuma o que já está lá.")
     if secoes:
@@ -76,7 +98,7 @@ def decidir(dados, agora=None, linhas=None):
     if proprios:
         secoes = k.secoes_do_estado(k.ler_texto(proprios[0][1]) or "")
         return k.sem_pct(texto_do_pedido(proprios[0][1], secoes, True))
-    return k.sem_pct(texto_do_pedido(k.estado_dir() / "ESTADO_<TEMA>.md", [], False))
+    return k.sem_pct(texto_do_pedido(k.estado_dir() / "ESTADO_<TEMA>.md", [], False, candidatos_do_assunto(linhas)))
 
 
 def main():
