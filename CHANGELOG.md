@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## 4.0-beta.5
+Rodada 5 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real.
+- `perfil.py` e `/kit-perfil`: o perfil local (`local/perfil.md`) ganha a linha com o comando
+  `claude remote-control --name "<apelido>"` (igual no Windows e no Linux) e o `perfil.py` também o mostra na proposta.
+  O kit só mostra: não roda o comando, não renomeia sessão e não tem hook de título (teste varre os hooks).
+- `kit pendencias`: se houver frente em andamento fora dos projetos mapeados, avisa em 1 linha ("há frentes fora de ~/dev:
+  ~/docs"). Só olha dois lugares fixos (`~/docs` e a pasta atual); não varre a pasta pessoal e não muda o mapa de projetos.
+- `kit conferir`: o índice de `docs/situacao.md` aceita `: ` ou ` — ` (travessão) como separador, nas frentes e nos
+  documentos. Linha de `## Frentes` ou `## Documentos` fora do formato agora é apontada, com o formato esperado
+  (`- nome (status): resumo` / `- caminho.md: para que serve`); só linha sem recuo conta (subitem recuado e texto livre
+  não dão alarme) e a extensão do documento pode ser maiúscula. A frente que falta no índice também cita o formato. O travessão não fica mais dentro do texto do resumo.
+- Percentual de uso: conferido. Nenhum hook nem texto do pacote manda mostrar percentual de contexto, janela ou semana (a
+  regra "nunca mostrar" já está no núcleo e os hooks passam por `sem_pct`); já resolvido no v4. Dois testes novos seguram
+  isso. O percentual de disco do `coletar.py` é de disco da máquina, outro assunto, e não mudou.
+- `estado_em_dia.py` (Stop): quando a sessão não editou ESTADO mas leu ou citou um que já existe (Read ou Bash), o pedido
+  é ATUALIZAR esse (Edit, sem trocar `assunto:`) e só criar arquivo novo se nenhum for do assunto (até 3 candidatos, só
+  os que a sessão tocou; ESTADO que ela não tocou nunca é oferecido, pode ser de outro assunto). Sem nenhum, o pedido de
+  arquivo novo continua e só lembra de atualizar o do mesmo assunto. `guarda-docs.py` segue negando Write sobre ESTADO
+  existente e troca de `assunto:` (a mensagem agora diz que no mesmo assunto se atualiza com Edit).
+- Testes novos: `testes/test_kit.py`, `testes/test_estado_em_dia.py`, mais casos em `test_perfil.py` e `test_pacote.py`.
+
 ## 4.0-beta.4
 Rodada 4 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real. Achado médio do `revisor-seg` na beta.3.
 - `aviso-risco.py` (tetos): antes, valor de atribuição com mais de 200 caracteres, caminho com mais de 120, texto com mais de

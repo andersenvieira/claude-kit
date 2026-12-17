@@ -437,6 +437,12 @@ def _lista(titulo, itens, motivo, limite=LIMITE_LISTA):
     return [f"- {titulo} ({len(itens)}){extra}: " + ", ".join(_item(i) for i in itens[:limite])]
 
 
+def comando_remoto(apelido):
+    """Comando que o DONO roda no terminal dele para a sessão remota aparecer com o apelido da máquina.
+    Igual no Windows (PowerShell, cmd) e no Linux. O kit só mostra: nunca roda nem renomeia nada."""
+    return f'claude remote-control --name "{apelido}"'
+
+
 def montar_perfil(d, apelido, operador, aprovador, data, extra=""):
     linhas = [
         f"# Perfil da máquina (gerado por perfil.py em {data}; só leitura, sem endereços)",
@@ -444,6 +450,7 @@ def montar_perfil(d, apelido, operador, aprovador, data, extra=""):
         f"- Apelido: {apelido}",
         f"- Opera: {operador}",
         f"- Aprova: {aprovador}",
+        f"- Nome nas sessões remotas (Windows e Linux; rode você no terminal, o kit não roda): {comando_remoto(apelido)}",
         f"- Sistema: {d['sistema_txt']}",
         f"- Nome na rede: {_item(d['host'])}",
         *([f"- Domínio do Windows: {'sim' if d['dominio'] else 'não'}"] if d.get("dominio") is not None else []),
@@ -646,6 +653,10 @@ def main(argv=None, executar=None, ler=input, tty=None, sistema=None, host=None,
             print(f"\nDiferença contra o arquivo atual:\n{df}")
         if destino.name.endswith("-proposto.md"):
             print(f"(o arquivo atual já existe e não será trocado; a proposta fica em {destino.name})")
+
+    print(f"\nPara a sessão remota aparecer com o nome desta máquina (igual no Windows e no Linux), "
+          f"rode você mesmo no terminal:\n  {comando_remoto(campos['apelido'])}\n"
+          "O kit só mostra o comando: não roda nem renomeia nada.")
 
     if not args.gravar:
         if tty:
