@@ -30,7 +30,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kit"))
 
 VERBOS = (r"rm|rmdir|mv|cp|rsync|install|ln|tee|truncate|touch|mkdir|chmod|chown|chgrp|dd|unzip|"
           r"patch|composer|npm|pnpm|yarn|npx")
-RX_VERBO = re.compile(rf"(?:^|[;&|(]|\bsudo\s+|\bxargs\s+)\s*(?:{VERBOS})\b")
+# Depois do início do comando (ou de ; & | ( e quebra de linha) podem vir prefixos: sudo/env/time/nohup..., VAR=1 e caminho do binário.
+PREFIXOS = r"(?:(?:sudo|env|time|nohup|nice|ionice|command|exec|xargs|setsid|timeout)\s+(?:-[uCgrpt]\s+\S+\s+|-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*"
+RX_VERBO = re.compile(rf"(?:^|[;&|(\n]|\bsudo\s+|\bxargs\s+)\s*{PREFIXOS}(?:\S*/)?(?:{VERBOS})\b")
+RX_FIND = re.compile(rf"\bfind\b[^;&|\n]*(?:\s-delete\b|\s-(?:exec|execdir|ok|okdir)\s+(?:\S*/)?(?:{VERBOS})\b)")
 RX_SED_I = re.compile(r"\b(?:sed|perl)\b[^;&|]*\s-\w*i")
 RX_TAR_X = re.compile(r"\btar\b[^;&|]*\s-?\w*x")
 RX_GIT = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?\s+(?:checkout|switch|pull|merge|reset|clean|apply|am|stash|rebase|restore|rm|mv|cherry-pick|revert)\b")
@@ -102,7 +105,7 @@ def dentro(caminho, prod, base=None):
 
 def grava(cmd):
     """O comando tem algum verbo que muda arquivo?"""
-    if RX_VERBO.search(cmd) or RX_SED_I.search(cmd) or RX_TAR_X.search(cmd) or RX_GIT.search(cmd):
+    if RX_VERBO.search(cmd) or RX_FIND.search(cmd) or RX_SED_I.search(cmd) or RX_TAR_X.search(cmd) or RX_GIT.search(cmd):
         return True
     for m in RX_ARTISAN.finditer(cmd):
         if m.group(1) not in ARTISAN_LEITURA:
@@ -133,6 +136,8 @@ def _candidatos(tok):
     """Pedaços de um argumento que podem ser caminho: ele todo e o valor de --opcao=valor."""
     if tok.startswith("-"):
         return [tok.split("=", 1)[1]] if "=" in tok else []
+    if re.match(r"[A-Za-z_]\w*=", tok):  # of=../x (dd), VAR=caminho
+        return [tok, tok.split("=", 1)[1]]
     return [tok]
 
 

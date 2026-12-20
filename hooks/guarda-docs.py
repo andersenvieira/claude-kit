@@ -80,7 +80,8 @@ def avaliar(dados, hoje=None):
                 "para atualizar o kit use /kit-atualizar.")
     if caminho:
         caminho = os.path.normpath(caminho)  # docs/./aprovacoes.md, docs//aprovacoes.md e docs/x/../aprovacoes.md valem o mesmo arquivo
-    if caminho and re.search(r"(?:^|[\\/])docs[\\/]aprovacoes\.md\Z", caminho):
+    real = os.path.realpath(os.path.expanduser(caminho)) if caminho else ""  # atalho (link) para o mesmo arquivo
+    if caminho and any(re.search(r"(?:^|[\\/])docs[\\/]aprovacoes\.md\Z", c) for c in (caminho, real)):
         return ("ask", "docs/aprovacoes.md é o ok durável do dono: só registre depois de o dono dizer ok na conversa "
                 "(formato `data | ação | alvo | \"ok <dono>\"`). Sem o ok dele, não grave.")
     if "/docs/" not in caminho.replace("\\", "/"):

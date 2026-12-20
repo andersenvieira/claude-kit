@@ -28,6 +28,11 @@ Rodada 8 (branch `v4`, em teste): tela e texto sem "cara de IA" e um fluxo com m
   (`cd ../app && touch a` a partir de staging pergunta). `kit shot` só abre `http://localhost`, `127.0.0.1`, host de staging
   (`<nome>-staging.<domínio>` com o domínio em `"staging_dominios"` do config, ou host exato em `"staging"`) e arquivo da pasta do projeto
   atual que não seja `.env*`; `--no-sandbox` só como root, em contêiner ou com `KIT_SEM_SANDBOX=1`.
+- 2ª rodada do `qa`: `guarda-producao` trata quebra de linha como separador, aceita prefixos (`env`, `time`, `nohup`, `sudo -u x`,
+  `VAR=1`, caminho do binário) e reconhece `find -delete`, `find -exec rm/mv/...` e `dd of=`. `kit shot` recusa `\` e `@` no endereço
+  (`http://user:pw@localhost`, `http://x:1\\@localhost/`) e só grava `*.png` em `~/.claude/state/shots` ou na pasta do projeto atual, sem
+  sobrescrever arquivo que não seja PNG. `guarda-docs` também segue link (`docs/atalho.md` para `aprovacoes.md`) e o `aviso-risco`
+  enxerga `docs/./aprovacoes.md`, `docs//aprovacoes.md` e `docs/x/../aprovacoes.md`. O shell continua não sendo coberto por inteiro.
 - `kit_rota`: pedido com verbo claro e objeto não vira "dúbio, pergunte" nem "destrutivo, não aja"; só palavra realmente
   destrutiva (apagar, truncar, drop, reset --hard, rm -rf, migrate:fresh) ou objeto ausente.
 - `settings.md`: lista de leitura segura sugerida para `permissions.allow` (o instalador não a grava).

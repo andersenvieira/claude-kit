@@ -648,7 +648,9 @@ def encolher(cmd, spans, corpos):
 
 
 # ---- docs/aprovacoes.md: o ok durável do dono. O agente não grava pelo shell (autoaprovação); Edit/Write passam pelo guarda-docs ----
-_ESCRITA_APROVACOES = _rx_escrita(r"[\"']?(?:[^\s;&|\"']*/)?docs/aprovacoes\.md")
+# docs/./aprovacoes.md, docs//aprovacoes.md e docs/x/../aprovacoes.md valem o mesmo arquivo. Limite conhecido: o shell tem mil
+# jeitos de escrever (variável, glob, link); este filtro cobre os comuns e o devops só confia na linha com data, ação e alvo.
+_ESCRITA_APROVACOES = _rx_escrita(r"[\"']?(?:[^\s;&|\"']*/)?docs/+(?:(?:\.|[^\s;&|\"'/]+/+\.\.)/+)*aprovacoes\.md")
 MSG_APROVACOES = ("docs/aprovacoes.md é o ok durável do dono: o agente não grava pelo shell. "
                   "Quem registra é o gerente, com Edit/Write (que pede o ok do dono), depois de o dono dizer ok na conversa")
 

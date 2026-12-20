@@ -91,7 +91,7 @@ class TestArgumentos(unittest.TestCase):
     def shot(self, *args, home, cwd=None, **env):
         env.setdefault("KIT_CHROMIUM", self.falso)
         env.setdefault("FALSO_ARGS", self.args)
-        return rodar(KIT_PY, "shot", *args, home=home, cwd=cwd, **env)
+        return rodar(KIT_PY, "shot", *args, home=home, cwd=cwd or home, **env)  # a imagem só vale no projeto atual (aqui, a casa falsa)
 
     def test_sem_chromium_diz_como_resolver_e_sai_com_3(self):
         with casa_falsa() as (home, _):
@@ -191,7 +191,7 @@ class TestArgumentos(unittest.TestCase):
         with casa_falsa() as (home, _):
             (home / ".config" / "kit").mkdir(parents=True)
             (home / ".config" / "kit" / "config.json").write_text(json.dumps({"staging_dominios": ["exemplo.test"]}), encoding="utf-8")
-            for url in ("https://example.com/", "http://localhost.evil.test/", "http://localhost@evil.test/",
+            for url in ("https://example.com/", "http://localhost.evil.test/",
                         "http://127.0.0.1.evil.test/", "https://reservas.exemplo.test/", "https://reservas-staging.exemplo.test.evil.test/",
                         "http://169.254.169.254/latest/meta-data/", "http://10.0.0.5:8080/", "http://[::1]/"):
                 with self.subTest(url=url):
@@ -200,6 +200,47 @@ class TestArgumentos(unittest.TestCase):
                     self.assertIn("fora da lista de teste", r.stderr)
                     self.assertIn("staging", r.stderr)
             self.assertFalse(self.args.exists(), "o chromium nem pode ter sido chamado")
+
+    def test_barra_invertida_e_arroba_no_endereco_sao_recusados(self):
+        with casa_falsa() as (home, _):
+            for url in ("http://0.0.0.0:18765\\@localhost/", "http://user:pw@localhost/", "http://localhost@evil.test/",
+                        "http://localhost:80\\@evil.test/", "http://localhost\\.evil.test/", "https://x@127.0.0.1/"):
+                with self.subTest(url=url):
+                    r = self.shot(url, "390", str(home / "a.png"), home=home, FALSO_MEDIDA=medida())
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertIn("não aceito", r.stderr)
+            self.assertFalse(self.args.exists())
+            r = self.shot("http://localhost:8080/p?email=a@b.c#x\\y", "390", str(home / "a.png"), home=home, FALSO_MEDIDA=medida())
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            r = self.shot("http://localhost:8080/p?email=a@b.c", "390", str(home / "a.png"), home=home, FALSO_MEDIDA=medida())
+            self.assertEqual(r.returncode, 0, "@ na consulta (depois do host) não engana ninguém: " + r.stdout + r.stderr)
+
+    def test_imagem_so_png_no_projeto_ou_na_pasta_de_estado_e_sem_sobrescrever_outro_arquivo(self):
+        with casa_falsa() as (home, _):
+            proj = home / "proj"
+            proj.mkdir()
+            (home / "fora").mkdir()
+            (proj / "notas.png").write_text("não sou imagem", encoding="utf-8")
+            (proj / "pasta.png").mkdir()
+            (home / "fora" / "alvo.png").write_bytes(b"\x89PNG\r\n\x1a\nvelho")
+            (proj / "atalho.png").symlink_to(home / "fora" / "alvo.png")
+            recusados = (str(proj / "relatorio.md"), str(proj / "semextensao"), str(proj / "tela.PNG.txt"),
+                         str(home / "fora" / "x.png"), "/tmp/kit-shot-teste.png", "../fora/x.png", str(proj / "notas.png"),
+                         str(proj / "pasta.png"), str(proj / "atalho.png"), str(home / ".bashrc.png.sh"))
+            for saida in recusados:
+                with self.subTest(saida=saida):
+                    r = self.shot("http://localhost:8080/", "390", saida, home=home, cwd=proj, FALSO_MEDIDA=medida())
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertTrue(r.stderr.strip())
+            self.assertEqual((proj / "notas.png").read_text(encoding="utf-8"), "não sou imagem")
+            self.assertEqual((home / "fora" / "alvo.png").read_bytes(), b"\x89PNG\r\n\x1a\nvelho")
+            self.assertFalse(self.args.exists(), "recusou antes de abrir o chromium")
+            (proj / "velha.png").write_bytes(b"\x89PNG\r\n\x1a\nantiga")
+            for saida in (str(proj / "nova.png"), str(proj / "velha.png"), "tela.png",
+                          str(home / ".claude" / "state" / "shots" / "outra.png")):
+                with self.subTest(saida=saida):
+                    r = self.shot("http://localhost:8080/", "390", saida, home=home, cwd=proj, FALSO_MEDIDA=medida())
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_arquivo_so_dentro_da_pasta_do_projeto_e_nunca_env(self):
         with casa_falsa() as (home, _):
@@ -215,12 +256,12 @@ class TestArgumentos(unittest.TestCase):
                          "file://outro-host/etc/passwd", "nao-existe.html")
             for entrada in recusados:
                 with self.subTest(entrada=entrada):
-                    r = self.shot(entrada, "390", str(home / "a.png"), home=home, cwd=proj, FALSO_MEDIDA=medida())
+                    r = self.shot(entrada, "390", str(proj / "a.png"), home=home, cwd=proj, FALSO_MEDIDA=medida())
                     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
                     self.assertIn("não aceito", r.stderr)
             for entrada in ("ok.html", str(proj / "ok.html"), (proj / "ok.html").as_uri()):
                 with self.subTest(entrada=entrada):
-                    r = self.shot(entrada, "390", str(home / "a.png"), home=home, cwd=proj, FALSO_MEDIDA=medida())
+                    r = self.shot(entrada, "390", str(proj / "a.png"), home=home, cwd=proj, FALSO_MEDIDA=medida())
                     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_falha_na_medida_sai_com_1_e_diz_o_que_e(self):
@@ -283,7 +324,7 @@ class TestChromiumReal(unittest.TestCase):
         shutil.rmtree(cls.pasta, True)
 
     def shot(self, endereco, largura, home):
-        saida = home / f"tela-{largura}.png"
+        saida = self.pasta / f"tela-{largura}.png"
         r = rodar(KIT_PY, "shot", endereco, str(largura), str(saida), home=home, timeout=150, cwd=self.pasta,
                   KIT_CHROMIUM=CHROMIUM_REAL)
         return r, saida

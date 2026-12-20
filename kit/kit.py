@@ -493,7 +493,11 @@ def _url_da_pagina(entrada):
             host = urlparse(entrada).hostname
         except ValueError:
             host = None
-        if host and not re.search(r"\s", entrada) and _host_permitido(host):
+        autoridade = re.split(r"[/?#]", entrada.split("://", 1)[1], maxsplit=1)[0]
+        # barra invertida e "@" na parte do host (usuário:senha@host) enganam o leitor da URL: recusa
+        if "\\" in entrada or "@" in autoridade or re.search(r"\s", entrada):
+            return None, f"Endereço não aceito (barra invertida ou @ no endereço): {entrada}. " + ORIENTACAO_DESTINO
+        if host and _host_permitido(host):
             return entrada, None
         return None, f"Endereço fora da lista de teste: {entrada}. " + ORIENTACAO_DESTINO
     if re.match(r"(?i)file:", entrada):
@@ -664,6 +668,34 @@ def _falhas(m, largura):
     return falhas
 
 
+def _saida_recusada(saida, pasta_padrao):
+    """Motivo para recusar o destino da imagem, ou None. Só *.png em ~/.claude/state/shots ou na pasta do projeto atual,
+    e nunca por cima de um arquivo existente que não seja PNG (o comando apaga o destino antes de capturar)."""
+    if saida.suffix.lower() != ".png":
+        return f"A imagem tem de terminar em .png (recebi {saida.name}). Use por exemplo shot-390.png."
+    dentro = False
+    for base in (pasta_padrao.resolve(), Path.cwd().resolve()):
+        try:
+            saida.relative_to(base)
+            dentro = True
+        except ValueError:
+            pass
+    if not dentro:
+        return (f"Não gravo a imagem em {saida}: só dentro de {pasta_padrao} ou da pasta do projeto atual. "
+                "Sem o último argumento, ela vai para a primeira.")
+    if saida.is_dir():
+        return f"{saida} é uma pasta; informe um arquivo .png."
+    if saida.exists():
+        try:
+            with saida.open("rb") as f:
+                eh_png = f.read(8) == b"\x89PNG\r\n\x1a\n"
+        except OSError:
+            eh_png = False
+        if not eh_png:
+            return f"{saida} já existe e não é uma imagem PNG; não vou sobrescrever. Escolha outro nome."
+    return None
+
+
 def cmd_shot(args):
     if not args or len(args) > 3 or args[0].startswith("-"):
         print("Uso: kit shot <url> [largura] [saida.png]   (largura padrão 390; compare também em 1280)", file=sys.stderr)
@@ -679,10 +711,14 @@ def cmd_shot(args):
     if not 200 <= largura <= 4000:
         print("Largura deve ser um número de pixels entre 200 e 4000 (390 celular, 1280 computador).", file=sys.stderr)
         return 2
+    pasta_padrao = Path.home() / ".claude" / "state" / "shots"
     if len(args) > 2:
         saida = Path(args[2]).expanduser().resolve()
+        erro = _saida_recusada(saida, pasta_padrao)
+        if erro:
+            print(erro, file=sys.stderr)
+            return 2
     else:  # sem destino: pasta de estado do kit, nunca a pasta do projeto do cliente
-        pasta_padrao = Path.home() / ".claude" / "state" / "shots"
         pasta_padrao.mkdir(parents=True, exist_ok=True)
         saida = (pasta_padrao / f"shot-{largura}.png").resolve()
     exe = achar_chromium()

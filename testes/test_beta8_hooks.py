@@ -204,6 +204,10 @@ class TestAprovacoesNaoSeAutoaprova(Ambiente):
             ("printf x > docs/aprovacoes.md", BLOQUEIA), ("sed -i 's/a/b/' docs/aprovacoes.md", BLOQUEIA),
             ("cp novo.md docs/aprovacoes.md", BLOQUEIA), ("tee -a docs/aprovacoes.md", BLOQUEIA),
             ("cat docs/aprovacoes.md", PASSA), ("grep deploy docs/aprovacoes.md", PASSA),
+            ("echo x > docs/./aprovacoes.md", BLOQUEIA), ("echo x >> docs//aprovacoes.md", BLOQUEIA),
+            ("sed -i s/a/b/ docs/sub/../aprovacoes.md", BLOQUEIA), ("tee ./docs/./aprovacoes.md", BLOQUEIA),
+            ("cp x /srv/p/docs///./aprovacoes.md", BLOQUEIA), ("echo x > ./docs/./sub/../aprovacoes.md", BLOQUEIA),
+            ("cat docs/./aprovacoes.md", PASSA),
             ("git log -- docs/aprovacoes.md", PASSA), ("echo 'docs/aprovacoes.md'", PASSA),
         ], self.proj)
 
@@ -328,6 +332,19 @@ class TestGuardaProducaoEStaging(Ambiente):
             with self.subTest(comando=comando):
                 self.assertTrue(self.bash(comando, self.stg), comando)
 
+    def test_quebra_de_linha_prefixos_find_e_dd_tambem_gravam(self):
+        for comando in ("cd ../meuapp\ntouch a", "env X=1 touch ../meuapp/a", "time touch ../meuapp/a",
+                        "nohup touch ../meuapp/a", "X=1 touch ../meuapp/a", "find ../meuapp -delete",
+                        "dd of=../meuapp/x", "find ../meuapp -name '*.log' -exec rm {} \\;", "/bin/touch ../meuapp/a",
+                        "sudo -u www-data touch ../meuapp/a", "env -i X=1 nohup rm -rf ../meuapp/app",
+                        "ls\nrm -rf ../meuapp/app", "find ../meuapp -execdir mv {} /tmp \\;"):
+            with self.subTest(comando=comando):
+                self.assertTrue(self.bash(comando, self.stg), comando)
+        for comando in ("touch a", "touch ../meuapp-staging/a", "find ../meuapp -name x", "find . -delete",
+                        "dd of=./x", "env X=1 touch b", "cd ../meuapp\nls", "time ls ../meuapp"):
+            with self.subTest(comando=comando):
+                self.assertFalse(self.bash(comando, self.stg), comando)
+
     def test_relativo_que_fica_em_staging_ou_fora_da_producao_nao_pergunta(self):
         for comando in ("touch a", "rm -rf storage/cache", "cp x ./b", "cd app && touch a", "cp x ../meuapp-staging/y",
                         "ls ../meuapp", "cd ../meuapp && git status", "cat ../meuapp/.env.example | head -1"):
@@ -377,6 +394,18 @@ class TestGuardaDocsProtegeAprovacoes(unittest.TestCase):
                     with self.subTest(caminho=caminho, ferramenta=ferramenta):
                         s = self.chamar(home, ferramenta, caminho)
                         self.assertEqual(s["permissionDecision"], "ask")
+
+    def test_link_para_o_arquivo_tambem_pede(self):
+        with casa_falsa() as (home, _):
+            docs = home / "proj" / "docs"
+            docs.mkdir(parents=True)
+            (docs / "aprovacoes.md").write_text("x\n", encoding="utf-8")
+            (docs / "atalho.md").symlink_to(docs / "aprovacoes.md")
+            (home / "proj" / "ln").symlink_to(docs)
+            for caminho in (docs / "atalho.md", home / "proj" / "ln" / "aprovacoes.md"):
+                for ferramenta in ("Write", "Edit"):
+                    with self.subTest(caminho=str(caminho), ferramenta=ferramenta):
+                        self.assertEqual(self.chamar(home, ferramenta, caminho)["permissionDecision"], "ask")
 
     def test_outros_documentos_e_outros_lugares_nao_pedem(self):
         with casa_falsa() as (home, _):
