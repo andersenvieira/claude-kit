@@ -30,7 +30,7 @@ Esta skill vale junto com a `frontend` (o visual).
 - "Por favor", "Ops", "Uau", "Eita", emoji.
 
 ## Vocabulário de referência (não copie frases; use as palavras)
-Apps de reserva conhecidos (esporte, hospedagem, viagem) já treinaram o usuário nestas palavras:
+Apps de reserva conhecidos (Playtomic para esporte, Airbnb para hospedagem, Booking para viagem) já treinaram o usuário nestas palavras:
 
 | Em vez de | Use |
 |---|---|

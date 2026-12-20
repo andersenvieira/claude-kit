@@ -77,6 +77,21 @@ class TestSkillsDeTela(unittest.TestCase):
         self.assertRegex(t, r"(?i)o analista valida")
         self.assertRegex(t, r"(?i)uma frase")
 
+    def test_texto_interface_nomeia_os_apps_de_referencia(self):
+        t = SKILL_TEXTO.read_text(encoding="utf-8")
+        for nome in ("Playtomic", "Airbnb", "Booking"):
+            self.assertIn(nome, t)
+
+    def test_ok_do_gerente_vale_e_ok_de_colega_nao(self):
+        raiz = RAIZ
+        for arq in ("agents/devops.md", "nucleo/CLAUDE.md"):
+            t = (raiz / arq).read_text(encoding="utf-8")
+            self.assertNotIn("repassado", t, arq)
+            self.assertIn("outro subagente", t, arq)
+        nucleo = (raiz / "nucleo/CLAUDE.md").read_text(encoding="utf-8")
+        self.assertIn("ou o gerente, com ok direto do dono", nucleo)
+        self.assertLess(len(nucleo.encode("utf-8")), 6000)
+
     def test_frontend_tem_plano_visual_marcas_de_ia_e_captura(self):
         t = SKILL_FRONT.read_text(encoding="utf-8")
         for termo in ("Paleta", "4 a 6 cores", "hexadecimal", "Tipografia", "Layout", "elemento marcante", "cara de IA",

@@ -21,7 +21,7 @@ Como rodar: `python3 ~/.claude/kit/kit.py <comando>`. Atalho opcional no termina
 ### Captura de tela (`kit shot`)
 Usa o `chromium` do PATH ou `/usr/bin/chromium` (ou o que estiver em `KIT_CHROMIUM`), com `--headless --no-sandbox`. Sem
 chromium, o comando diz como instalar (`sudo apt install chromium`) e sai com 3; aí confira a tela à mão em 390 e 1280 px.
-A imagem sai com a página inteira (até 8000 px de altura), na largura pedida. As skills `frontend` e `texto-interface` e o `qa` usam este comando.
+A imagem sai com a página inteira (até 8000 px de altura), na largura pedida. Sem `saida.png`, grava em `~/.claude/state/shots/shot-<largura>.png` (nunca na pasta do projeto) e mostra o caminho. As skills `frontend` e `texto-interface` e o `qa` usam este comando.
 A página de staging pode demorar a abrir em máquina sem internet (o chromium espera a rede): o comando espera até 90 s.
 
 ## Estado da máquina (sem IA)

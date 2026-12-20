@@ -611,7 +611,12 @@ def cmd_shot(args):
     if not 200 <= largura <= 4000:
         print("Largura deve ser um número de pixels entre 200 e 4000 (390 celular, 1280 computador).", file=sys.stderr)
         return 2
-    saida = Path(args[2] if len(args) > 2 else f"shot-{largura}.png").expanduser().resolve()
+    if len(args) > 2:
+        saida = Path(args[2]).expanduser().resolve()
+    else:  # sem destino: pasta de estado do kit, nunca a pasta do projeto do cliente
+        pasta_padrao = Path.home() / ".claude" / "state" / "shots"
+        pasta_padrao.mkdir(parents=True, exist_ok=True)
+        saida = (pasta_padrao / f"shot-{largura}.png").resolve()
     exe = achar_chromium()
     if not exe:
         print(ORIENTACAO_CHROMIUM, file=sys.stderr)

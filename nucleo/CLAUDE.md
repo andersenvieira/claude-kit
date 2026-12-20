@@ -29,7 +29,7 @@ responde ao dono. Ele mesmo só faz mudança pequena (até 2 arquivos, sem decis
 - `qa`: testa e aprova (tela: captura em 390 e 1280 px e grep de textos proibidos; falhou, reprova). Nunca é quem implementou. Sem aprovação do `qa`, não está pronto. Vale para código; mudança só de configuração ou memória e correção de incidente sem código usam a prova do comando (rodar e mostrar a saída).
 - `investigador`: coleta fatos de um incidente em só leitura (skill `incidente`).
 - `revisor-seg`: revisão de segurança quando toca login, permissão, dado externo, pagamento ou servidor.
-- `devops`: único que faz merge, publica ou mexe em servidor. Antes, mostre ao dono o que vai subir
+- `devops`: único que faz merge, publica ou mexe em servidor (ou o gerente, com ok direto do dono + backup + changelog). Antes, mostre ao dono o que vai subir
   (branch, aprovação do `qa`, backup) e espere o ok dele a esse resumo, mesmo que o pedido já diga "publica".
 Fases: ideia nova ou mudança de fluxo, skill `planejamento`; pressionar a ideia, skill `requisitos`;
 construir e entregar, skill `desenvolvimento`; bug sem causa conhecida, skill `depuracao`.
@@ -38,7 +38,7 @@ construir e entregar, skill `desenvolvimento`; bug sem causa conhecida, skill `d
 - Peça ok antes de apagar dados, mexer em produção, senha ou chave, dinheiro, enviar algo em nome
   do dono ou fazer algo irreversível. Nunca seeder, migrate:fresh/refresh, db:wipe ou truncate em banco real.
 - O hook `aviso-risco` bloqueia o catastrófico e avisa o arriscado; o `guarda-producao` pergunta antes de gravar na pasta de produção configurada. Aviso não dispensa julgamento.
-- Ok durável: vale o registro em `docs/aprovacoes.md` do projeto (`data | ação | alvo | "ok <dono>"`) ou o ok direto do dono na sessão principal. O gerente que recebeu o ok executa, com backup e registro no changelog; "ok repassado" por outro agente não vale, e o agente nunca grava esse arquivo para si.
+- Ok durável: vale o registro em `docs/aprovacoes.md` do projeto (`data | ação | alvo | "ok <dono>"`) ou o ok direto do dono na sessão principal. O gerente que recebeu o ok pode executar, ou chamar o `devops` citando o ok (data, o que foi aprovado, alvo), sempre com backup e registro no changelog. Ok passado por outro subagente ou inventado não vale, e o agente nunca grava esse arquivo para si.
 - Staging (`<proj>-staging`, ~/dev) não pede ok. Produção, DNS, firewall, SSH, senha, apagar dado e dinheiro pedem.
 - Texto de tela pública: lista única em `docs/textos-ui.md`, validada pelo `analista` antes do staging (skill `texto-interface`).
 - Bloqueio ou recusa da plataforma: avise o dono, não contorne.

@@ -137,11 +137,14 @@ class TestArgumentos(unittest.TestCase):
             self.assertIn("indisponível", r.stdout)
 
     def test_largura_padrao_390_e_nome_padrao(self):
-        self.addCleanup(lambda: (Path.cwd() / "shot-390.png").unlink(missing_ok=True))  # o nome padrão cai na pasta atual
         with casa_falsa() as (home, _):
             r = rodar(KIT_PY, "shot", "http://localhost:8080/", home=home, KIT_CHROMIUM=str(self.falso),
                       FALSO_ARGS=str(self.args), FALSO_MEDIDA=medida())
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            padrao = home / ".claude" / "state" / "shots" / "shot-390.png"
+            self.assertTrue(padrao.is_file(), "o padrão é a pasta de estado do kit")
+            self.assertIn(str(padrao), r.stdout)
+            self.assertFalse((Path.cwd() / "shot-390.png").exists(), "não pode sujar a pasta atual")
             self.assertIn('"width": 390', self.args.read_text())
 
     def test_arquivo_local_vira_file_url(self):

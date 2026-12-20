@@ -789,6 +789,14 @@ def _escrita_sem_imprimir(cmd, ini, fim, trecho_ini, trecho_fim):
     return False
 
 
+def _comando_de_url(segmento):
+    """So curl, wget e test tratam o endereco como texto (o .env faz parte da URL, nao e lido do disco)."""
+    palavras = segmento.split()
+    while palavras and (palavras[0] in ("sudo", "env", "command") or re.match(r"^\w+=", palavras[0])):
+        palavras.pop(0)
+    return bool(palavras) and palavras[0].rsplit("/", 1)[-1] in ("curl", "wget", "test", "[", "[[")
+
+
 def liberar_env(cmd, cwd=None):
     """O comando com os usos de .env que o kit libera trocados por um marcador (o resto vai para a conferência normal)."""
     if ".env" not in cmd.lower():
@@ -809,7 +817,7 @@ def liberar_env(cmd, cwd=None):
             palavra = cmd[ini_palavra:fim]
             a, b = _segmento(cmd, ini)
             liberado = False
-            if "://" in palavra and not palavra.lower().startswith("file:"):
+            if "://" in palavra and not palavra.lower().startswith("file:") and _comando_de_url(cmd[a:b]):
                 liberado = True
             elif _grep_sem_segredo(cmd[a:b]):
                 liberado = True

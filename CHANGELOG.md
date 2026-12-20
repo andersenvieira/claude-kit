@@ -12,10 +12,10 @@ Rodada 8 (branch `v4`, em teste): tela e texto sem "cara de IA" e um fluxo com m
 - `dev` entrega plano visual, `kit shot` em 390 e 1280 e a lista de textos; `qa` ganha o item obrigatório "tela e texto"
   (reprova se falhar); `analista` valida `docs/textos-ui.md` antes do staging.
 - Comando `kit shot <url> [largura] [saida.png]`: captura com o chromium (protocolo de depuração por pipe, sem biblioteca)
-  e mede rolagem lateral, texto cortado e alvo de toque. Sem chromium, diz como instalar (saída 3). Documentado em `kit/COMANDOS.md`.
-- Fluidez: ok durável em `docs/aprovacoes.md` (`data | ação | alvo | "ok <dono>"`), regra no núcleo e no `devops` (o ok direto
-  do dono ao gerente também vale; "ok repassado" não). O agente não grava esse arquivo (guarda-docs pede ok; shell bloqueado).
-- `aviso-risco`: `.env` só citado como endereço ou `grep` de chave sem segredo passam; ler `.env` de verdade e gravar `.env` de
+  e mede rolagem lateral, texto cortado e alvo de toque. Sem chromium, diz como instalar (saída 3). Sem `saida.png`, grava em `~/.claude/state/shots/` (nunca na pasta do projeto). Documentado em `kit/COMANDOS.md`.
+- Fluidez: ok durável em `docs/aprovacoes.md` (`data | ação | alvo | "ok <dono>"`), regra no núcleo e no `devops` (vale o ok direto
+  do dono citado pelo gerente, com data, ação e alvo; ok de outro subagente ou inventado não). O agente não grava esse arquivo (guarda-docs pede ok; shell bloqueado).
+- `aviso-risco`: `.env` só citado como endereço (em `curl`, `wget` ou `test`) ou `grep` de chave sem segredo passam; ler `.env` de verdade e gravar `.env` de
   produção continuam bloqueados (fechado também o `curl ... @.env` e o `grep -E "A|B" .env` com `|` entre aspas); criar
   `.env.staging` e afins só em `~/dev/<projeto>`, sem imprimir valores. Aviso de `sudo` uma vez por sessão (60 min).
 - Staging sem pergunta: `guarda-producao` libera a pasta `<proj>-staging` (ou nomes em `"staging"` do config), e
