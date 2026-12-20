@@ -33,6 +33,9 @@ Rodada 8 (branch `v4`, em teste): tela e texto sem "cara de IA" e um fluxo com m
   (`http://user:pw@localhost`, `http://x:1\\@localhost/`) e só grava `*.png` em `~/.claude/state/shots` ou na pasta do projeto atual, sem
   sobrescrever arquivo que não seja PNG. `guarda-docs` também segue link (`docs/atalho.md` para `aprovacoes.md`) e o `aviso-risco`
   enxerga `docs/./aprovacoes.md`, `docs//aprovacoes.md` e `docs/x/../aprovacoes.md`. O shell continua não sendo coberto por inteiro.
+- 3ª rodada do `qa`: `guarda-producao` também reconhece prefixos com argumento (`timeout 5`, `timeout -s KILL 5`, `nice -n 5`,
+  `stdbuf -o0`, `ionice -c 2`) e comando dentro de crase, `$(...)`, `sh|bash|zsh -c '...'` e `eval` (o texto de dentro é avaliado de novo,
+  com o `cd` já feito). Aspas soltas (`grep "rm" arquivo`) continuam sem perguntar.
 - `kit_rota`: pedido com verbo claro e objeto não vira "dúbio, pergunte" nem "destrutivo, não aja"; só palavra realmente
   destrutiva (apagar, truncar, drop, reset --hard, rm -rf, migrate:fresh) ou objeto ausente.
 - `settings.md`: lista de leitura segura sugerida para `permissions.allow` (o instalador não a grava).

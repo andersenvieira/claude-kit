@@ -31,8 +31,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kit"))
 VERBOS = (r"rm|rmdir|mv|cp|rsync|install|ln|tee|truncate|touch|mkdir|chmod|chown|chgrp|dd|unzip|"
           r"patch|composer|npm|pnpm|yarn|npx")
 # Depois do início do comando (ou de ; & | ( e quebra de linha) podem vir prefixos: sudo/env/time/nohup..., VAR=1 e caminho do binário.
-PREFIXOS = r"(?:(?:sudo|env|time|nohup|nice|ionice|command|exec|xargs|setsid|timeout)\s+(?:-[uCgrpt]\s+\S+\s+|-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*"
-RX_VERBO = re.compile(rf"(?:^|[;&|(\n]|\bsudo\s+|\bxargs\s+)\s*{PREFIXOS}(?:\S*/)?(?:{VERBOS})\b")
+# Opções com valor (-u user, -n 5, -s KILL), duração/número solto (timeout 5, nice 5) e `-o0` colado também são consumidas.
+_OPCAO = (r"(?:-[uCgrpt]\s+\S+\s+|-\S+\s+(?:(?:\d+(?:\.\d+)?[smhd]?|[A-Z][A-Z0-9]+)\s+)?|\d+(?:\.\d+)?[smhd]?\s+)")
+PREFIXOS = (r"(?:(?:sudo|env|time|nohup|nice|ionice|command|exec|xargs|setsid|timeout|stdbuf)\s+" + _OPCAO
+            + r"*|[A-Za-z_]\w*=\S*\s+)*")
+# Início do verbo: começo, ; & | ( quebra de linha, crase (`touch x`, $(touch x)) e sudo/xargs. `sh -c '...'` e `eval '...'` são
+# tratados à parte (o texto de dentro é avaliado de novo), para `grep "rm" arquivo` não virar falso positivo.
+RX_VERBO = re.compile(rf"(?:^|[;&|(\n`]|\bsudo\s+|\bxargs\s+)\s*{PREFIXOS}(?:\S*/)?(?:{VERBOS})\b")
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "ash")
 RX_FIND = re.compile(rf"\bfind\b[^;&|\n]*(?:\s-delete\b|\s-(?:exec|execdir|ok|okdir)\s+(?:\S*/)?(?:{VERBOS})\b)")
 RX_SED_I = re.compile(r"\b(?:sed|perl)\b[^;&|]*\s-\w*i")
 RX_TAR_X = re.compile(r"\btar\b[^;&|]*\s-?\w*x")
@@ -132,6 +138,41 @@ def tokens(cmd):
 RX_SEPARADOR = re.compile(r"&&|\|\||[;|&\n]")
 
 
+def _trechos(cmd):
+    """Divide em comandos nos separadores que ficam FORA de aspas (assim `bash -c 'a; b'` continua inteiro)."""
+    trechos, ini, aspa, i, n = [], 0, "", 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if aspa:
+            if c == "\\" and aspa == '"':
+                i += 1
+            elif c == aspa:
+                aspa = ""
+        elif c == "\\":
+            i += 1
+        elif c in "'\"":
+            aspa = c
+        elif c in ";&|\n":
+            trechos.append(cmd[ini:i])
+            ini = i + 1
+        i += 1
+    trechos.append(cmd[ini:])
+    return trechos
+
+
+def _texto_de_dentro(toks):
+    """O script de `sh -c '...'` (e bash, zsh...) ou de `eval ...`, se o comando for um desses."""
+    for i, t in enumerate(toks):
+        nome = t.rsplit("/", 1)[-1]
+        if nome == "eval" and i + 1 < len(toks):
+            return " ".join(toks[i + 1:])
+        if nome in SHELLS:
+            for j in range(i + 1, len(toks) - 1):
+                if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", toks[j]):
+                    return toks[j + 1]
+    return None
+
+
 def _candidatos(tok):
     """Pedaços de um argumento que podem ser caminho: ele todo e o valor de --opcao=valor."""
     if tok.startswith("-"):
@@ -163,13 +204,18 @@ def avaliar_bash(cmd, cwd, prod, extras=()):
     cwd_prod = em_producao(base, prod, None, extras)
     if RX_DEPLOY.search(cmd) and not RX_VERBO.search(RX_DEPLOY.sub(" ", cmd)):
         return None  # publicar pelo deploy.sh é o caminho combinado
-    for trecho in RX_SEPARADOR.split(cmd):
+    for trecho in _trechos(cmd):
         for alvo in redirecoes(trecho):
             if em_producao(alvo, prod, base, extras):
                 return "redireciona saída para um arquivo da produção"
         toks = tokens(trecho)
+        dentro = _texto_de_dentro(toks)
+        if dentro is not None and dentro.strip() != cmd.strip():
+            motivo = avaliar_bash(dentro, base, prod, extras)
+            if motivo:
+                return motivo
         for tok in toks:
-            if any(em_producao(c, prod, base, extras) for c in _candidatos(tok) if c and not re.search(r"[$`]", c)):
+            if any(em_producao(c, prod, base, extras) for c in _candidatos(tok.strip("`()")) if c and not re.search(r"[$`]", c)):
                 toca_prod = True
         base = _novo_cwd(toks, base)
         if em_producao(base, prod, None, extras):

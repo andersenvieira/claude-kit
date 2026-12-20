@@ -345,6 +345,22 @@ class TestGuardaProducaoEStaging(Ambiente):
             with self.subTest(comando=comando):
                 self.assertFalse(self.bash(comando, self.stg), comando)
 
+    def test_prefixo_com_argumento_e_comando_dentro_de_aspas_ou_crase_tambem_gravam(self):
+        P = self.prod
+        for comando in (f"timeout 5 touch {P}/meuapp/a", "timeout -s KILL 5 touch ../meuapp/a", "nice -n 5 touch ../meuapp/a",
+                        "stdbuf -o0 touch ../meuapp/a", "ionice -c 2 -n 7 touch ../meuapp/a", "env -i X=1 touch ../meuapp/a",
+                        f"echo `touch {P}/meuapp/a`", "echo `touch ../meuapp/a`", "echo $(touch ../meuapp/a)",
+                        "sh -c 'touch ../meuapp/a'", f"bash -c 'touch {P}/meuapp/a'", f'bash -c "rm -rf {P}/meuapp"',
+                        f"eval 'touch {P}/meuapp/a'", "eval touch ../meuapp/a", "sudo bash -lc 'rm -rf ../meuapp/x'",
+                        "bash -c 'cd ../meuapp; touch a'", "cd ../meuapp && bash -c 'touch a'", "zsh -c 'cp x ../meuapp/'"):
+            with self.subTest(comando=comando):
+                self.assertTrue(self.bash(comando, self.stg), comando)
+        for comando in ("timeout 5 touch a", "nice -n 5 ls ../meuapp", "bash -c 'touch a'", "bash -c 'ls ../meuapp'",
+                        "eval 'echo oi'", 'grep "rm" ../meuapp/x', "echo `date`", "bash -c 'cd ../meuapp; ls'",
+                        "bash script.sh", "stdbuf -o0 tail ../meuapp/log", "touch ../meuapp-staging/a", "touch a"):
+            with self.subTest(comando=comando):
+                self.assertFalse(self.bash(comando, self.stg), comando)
+
     def test_relativo_que_fica_em_staging_ou_fora_da_producao_nao_pergunta(self):
         for comando in ("touch a", "rm -rf storage/cache", "cp x ./b", "cd app && touch a", "cp x ../meuapp-staging/y",
                         "ls ../meuapp", "cd ../meuapp && git status", "cat ../meuapp/.env.example | head -1"):
