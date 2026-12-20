@@ -78,10 +78,12 @@ def avaliar(dados, hoje=None):
     if caminho and protegido(caminho):
         return ("ask", "isto muda o settings.json ou um hook do kit (as proteções da máquina). Só com o ok do dono; "
                 "para atualizar o kit use /kit-atualizar.")
+    if caminho:
+        caminho = os.path.normpath(caminho)  # docs/./aprovacoes.md, docs//aprovacoes.md e docs/x/../aprovacoes.md valem o mesmo arquivo
     if caminho and re.search(r"(?:^|[\\/])docs[\\/]aprovacoes\.md\Z", caminho):
         return ("ask", "docs/aprovacoes.md é o ok durável do dono: só registre depois de o dono dizer ok na conversa "
                 "(formato `data | ação | alvo | \"ok <dono>\"`). Sem o ok dele, não grave.")
-    if "/docs/" not in caminho:
+    if "/docs/" not in caminho.replace("\\", "/"):
         return None
     novo = "\n".join(textos(ti, nome))
     for padrao, rotulo in SEGREDOS + PII:

@@ -58,8 +58,9 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    - Staging não pergunta: dentro da pasta de produção, a subpasta `staging`, terminada em `-staging`/`_staging`/`.staging`
      ou listada em `"staging": ["nome"]` no config é tratada como teste (`guarda-producao` passa). O caminho é resolvido
      antes; `<proj>-staging-velho` e `<proj>-staging/../<proj>` continuam perguntando. `systemctl restart|stop` de unidade
-     terminada em `-staging` não avisa; `nginx` e `php-fpm` compartilhados continuam avisando.
-   - `docs/aprovacoes.md` (o ok durável do dono): Edit/Write pedem ok no `guarda-docs` e gravar pelo shell é bloqueado.
+     terminada em `-staging` não avisa; `nginx` (mesmo `nginx-staging`) e `php-fpm` compartilhados continuam avisando no `restart`; `reload` passa.
+   - `docs/aprovacoes.md` (o ok durável do dono): Edit/Write pedem ok no `guarda-docs` e gravar pelo shell é bloqueado. Limite conhecido: o shell ainda consegue contornar o guarda por caminhos que o
+     texto não prevê, então o `devops` só confia na linha completa (data, ação e alvo) ou no dono confirmando a ele; o ok citado pelo gerente não basta.
 10. Leitura segura, permissões sugeridas (`permissions.allow`, sintaxe da documentação de permissões do Claude Code:
     `*` no fim com espaço antes casa o comando puro também; `Bash(ls *)` não casa `lsof`). O instalador NÃO as grava
     (ele só acrescenta `deny` e hooks); copie as que quiser para o seu `settings.json`:

@@ -12,7 +12,7 @@ Você valida; não altera nada. Sua aprovação é a única que conta para dizer
 1. Leia os critérios de aceite e as regras de `docs/requisitos.md` da tarefa. Leia o diff (`git diff`).
 2. Rode a suíte completa e os testes da tarefa. Mostre o comando e as últimas linhas da saída.
 3. Tente quebrar: casos de borda de data (dia 29, 30, 31, fevereiro, virada de ano, fuso), valor zero,
-   lista vazia, sem permissão, usuário de outra empresa, duplo clique, texto longo, tela de 360 px.
+   lista vazia, sem permissão, usuário de outra empresa, duplo clique, texto longo, tela de 390 px.
 4. Procure o que a tarefa não pediu e entrou, e o que parece feito mas não está.
    Projeto com aviso de versão: tela ou fluxo mudou sem aviso de versão nem motivo em 1 linha = REPROVADO.
 5. **Tela e texto (item obrigatório quando a tarefa toca interface; falhou = REPROVADO):**

@@ -92,6 +92,27 @@ class TestEnvQueSoCitaOuProcuraChaveSemSegredo(Ambiente):
             ("grep -nv APP_DEBUG .env", BLOQUEIA),
         ], self.proj)
 
+    def test_env_so_vale_como_arquivo_do_proprio_grep(self):
+        """Substituição de comando no mesmo trecho (ou .env fora da posição de arquivo) volta a bloquear."""
+        self.conferir([(c, BLOQUEIA) for c in (
+            "grep APP_DEBUG .env $(cat .env)", "grep APP_DEBUG .env `cat .env`", "grep APP_DEBUG .env <(cat .env)",
+            "grep APP_DEBUG .env >(cat .env)", "grep APP_DEBUG $(cat .env)", "grep APP_DEBUG .env $(head .env)",
+            "grep APP_DEBUG .env && echo $(cat .env)", "grep -e APP_DEBUG .env", "grep APP_DEBUG .env .env.*",
+            "grep APP_DEBUG - < .env")], self.proj)
+
+    def test_chave_exata_e_sem_credencial_na_url(self):
+        """O grep só passa se as linhas que ele imprimiria forem de chave exata da lista; APP_URL sem usuário/senha."""
+        (self.proj / ".env").write_text("APP_NAME=Meu App\nAPP_ENV=local\nAPP_DEBUG=true\nAPP_URL=https://app.exemplo.test\n",
+                                       encoding="utf-8")
+        (self.proj / ".env.staging").write_text("APP_URL=https://user:senha@app.exemplo.test\nAPP_DEBUG=false\n", encoding="utf-8")
+        (self.proj / ".env.test").write_text("APP_ENV_SECRET=abc\nMEU_APP_DEBUG=1\n# APP_DEBUG: troque a senha por x\n", encoding="utf-8")
+        self.conferir([
+            ("grep APP_URL .env", PASSA), ("grep -n APP_DEBUG .env", PASSA), ("grep -E 'APP_DEBUG|APP_ENV' .env", PASSA),
+            ("grep APP_DEBUG .env.staging", PASSA),
+            ("grep APP_URL .env.staging", BLOQUEIA), ("grep -E 'APP_URL|APP_DEBUG' .env.staging", BLOQUEIA),
+            ("grep APP_ENV .env.test", BLOQUEIA), ("grep APP_DEBUG .env.test", BLOQUEIA), ("grep -i app_env .env.test", BLOQUEIA),
+        ], self.proj)
+
     def test_ler_o_conteudo_continua_bloqueado(self):
         self.conferir([(c, BLOQUEIA) for c in (
             "cat .env", "cat .env.staging", "less .env.staging", "cat .env | head", "head -3 .env.staging",
@@ -116,10 +137,17 @@ class TestCriarEnvDeAmbienteDeTeste(Ambiente):
             ("cat > .env.staging <<'EOF'\nAPP_ENV=staging\nEOF", PASSA),
             ("cat .env.example > .env.local", PASSA),
             ("printf 'A=1\\n' | tee .env.staging > /dev/null", PASSA),
+            ("printf 'A=1\\n' | tee .env.staging >/dev/null", PASSA),
+            ("printf 'A=1\\n' | tee .env.staging > /dev/null && echo ok", PASSA),
             ("chmod 600 .env.staging", PASSA),
             (f"cp .env.example {self.proj}/.env.staging", PASSA),
             ("cp .env.example .env.homolog", PASSA), ("cp .env.example .env.testing", PASSA),
         ], self.proj)
+
+    def test_tee_so_se_a_saida_e_mesmo_o_dev_null(self):
+        self.conferir([(c, BLOQUEIA) for c in (
+            "printf 'A=1\\n' | tee .env.staging >/dev/null.txt", "printf 'A=1\\n' | tee .env.staging > /dev/nullx",
+            "printf 'A=1\\n' | tee .env.staging > /dev/null.log", "printf 'A=1\\n' | tee .env.staging >/dev/null/x")], self.proj)
 
     def test_com_cd_para_o_projeto(self):
         self.conferir([(f"cd {self.proj} && cp .env.example .env.staging", PASSA),
@@ -254,7 +282,7 @@ class TestSudoUmaVezPorSessao(unittest.TestCase):
 class TestStagingNaoAvisaServicoDeStaging(unittest.TestCase):
     def test_unidade_de_staging_passa_e_a_compartilhada_continua_avisando(self):
         for comando, esperado in (("systemctl restart php8.3-fpm-staging", PASSA),
-                                  ("systemctl restart nginx-staging.service", PASSA),
+                                  ("systemctl restart nginx-staging.service", AVISA), ("systemctl reload nginx-staging", PASSA),
                                   ("systemctl stop app-staging", PASSA),
                                   ("systemctl restart nginx", AVISA), ("systemctl restart php8.3-fpm", AVISA),
                                   ("systemctl restart php-fpm-staging nginx", AVISA),
@@ -293,6 +321,21 @@ class TestGuardaProducaoEStaging(Ambiente):
             with self.subTest(comando=comando):
                 self.assertTrue(self.bash(comando, cwd), comando)
 
+    def test_caminho_relativo_e_cd_relativo_sao_resolvidos_contra_o_cwd(self):
+        for comando in ("cd ../meuapp && touch a", "rm -rf ../meuapp/app", "cp x ../meuapp/", "cp -r ../meuapp/. ./",
+                        "cd ../meuapp; rm -rf app", "cd .. && cd meuapp && touch a", "cp x ../meuapp-staging/../meuapp/a",
+                        "rsync -a --exclude=x ./ --delete ../meuapp/", "echo x > ../meuapp/a.txt", "tee ../meuapp/a < x"):
+            with self.subTest(comando=comando):
+                self.assertTrue(self.bash(comando, self.stg), comando)
+
+    def test_relativo_que_fica_em_staging_ou_fora_da_producao_nao_pergunta(self):
+        for comando in ("touch a", "rm -rf storage/cache", "cp x ./b", "cd app && touch a", "cp x ../meuapp-staging/y",
+                        "ls ../meuapp", "cd ../meuapp && git status", "cat ../meuapp/.env.example | head -1"):
+            with self.subTest(comando=comando):
+                self.assertFalse(self.bash(comando, self.stg), comando)
+        self.assertFalse(self.bash("cp x ../outro/", self.proj))
+        self.assertTrue(self.bash("cp x ../../www/meuapp/", self.proj))
+
     def test_edicao_de_arquivo_em_staging_nao_pergunta_e_em_producao_pergunta(self):
         self.assertFalse(self.pergunta("Edit", {"file_path": str(self.stg / "app.php")}, self.proj))
         self.assertFalse(self.pergunta("Write", {"file_path": str(self.stg / "novo.php")}, self.proj))
@@ -323,6 +366,17 @@ class TestGuardaDocsProtegeAprovacoes(unittest.TestCase):
                 s = self.chamar(home, ferramenta, home / "proj" / "docs" / "aprovacoes.md")
                 self.assertEqual(s["permissionDecision"], "ask", ferramenta)
                 self.assertIn("ok", s["permissionDecisionReason"])
+
+    def test_caminho_disfarcado_continua_sendo_o_mesmo_arquivo(self):
+        with casa_falsa() as (home, _):
+            (home / "proj" / "docs" / "sub").mkdir(parents=True)
+            base = f"{home}/proj"
+            for caminho in (f"{base}/docs/./aprovacoes.md", f"{base}/docs//aprovacoes.md", f"{base}/docs/sub/../aprovacoes.md",
+                            f"{base}/./docs/aprovacoes.md", f"{base}/x/../docs/aprovacoes.md"):
+                for ferramenta in ("Write", "Edit"):
+                    with self.subTest(caminho=caminho, ferramenta=ferramenta):
+                        s = self.chamar(home, ferramenta, caminho)
+                        self.assertEqual(s["permissionDecision"], "ask")
 
     def test_outros_documentos_e_outros_lugares_nao_pedem(self):
         with casa_falsa() as (home, _):

@@ -26,6 +26,7 @@ import tempfile
 import time
 from datetime import date
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kit_projetos import chave, citados, config, curto, linha, projetos  # noqa: E402
@@ -445,19 +446,86 @@ def achar_chromium():
     return next((c for c in CHROMIUM_FIXOS if os.access(c, os.X_OK)), None)
 
 
+HOSTS_LOCAIS = ("localhost", "127.0.0.1")
+ORIENTACAO_DESTINO = ("Só abro páginas de teste: http://localhost, http://127.0.0.1, um domínio de staging "
+                      "(`<nome>-staging.<domínio>` com o domínio em \"staging_dominios\" do config, ou o endereço exato em "
+                      "\"staging\") ou um arquivo dentro da pasta do projeto atual (nunca .env).")
+
+
+def _hosts_de_staging():
+    """(dominios, hosts) do config do kit: "staging_dominios" (base de `<nome>-staging.<dominio>`) e entradas com ponto de "staging"."""
+    try:
+        cfg = config()
+    except Exception:
+        return (), ()
+    doms = cfg.get("staging_dominios")
+    lista = cfg.get("staging")
+    doms = tuple(d.strip().lower().strip(".") for d in doms if isinstance(d, str) and d.strip()) if isinstance(doms, list) else ()
+    hosts = tuple(h.strip().lower() for h in lista if isinstance(h, str) and "." in h and "/" not in h) if isinstance(lista, list) else ()
+    return doms, hosts
+
+
+def _host_permitido(host):
+    host = (host or "").lower().rstrip(".")
+    if host in HOSTS_LOCAIS:
+        return True
+    doms, hosts = _hosts_de_staging()
+    return host in hosts or any(host.endswith("-staging." + d) for d in doms)
+
+
+def _arquivo_permitido(caminho):
+    """Arquivo existente dentro da pasta do projeto atual (links resolvidos) e que não é .env*."""
+    try:
+        real = Path(caminho).expanduser().resolve()
+        base = Path.cwd().resolve()
+        rel = real.relative_to(base)
+    except (ValueError, OSError, RuntimeError):
+        return None
+    if not real.is_file() or any(parte.lower().startswith(".env") for parte in rel.parts):
+        return None
+    return real
+
+
 def _url_da_pagina(entrada):
-    """http(s):// e file:// passam; caminho de arquivo existente vira file://. Outra coisa (ftp, javascript:) é recusada."""
-    if re.match(r"(?i)https?://[^\s]+$", entrada) or re.match(r"(?i)file://[^\s]+$", entrada):
-        return entrada
-    arq = Path(entrada).expanduser()
-    if arq.is_file():
-        return arq.resolve().as_uri()
-    return None
+    """(url, motivo): só http(s) de máquina local ou de staging e arquivo do projeto atual; o resto vem com o motivo."""
+    if re.match(r"(?i)https?://", entrada):
+        try:
+            host = urlparse(entrada).hostname
+        except ValueError:
+            host = None
+        if host and not re.search(r"\s", entrada) and _host_permitido(host):
+            return entrada, None
+        return None, f"Endereço fora da lista de teste: {entrada}. " + ORIENTACAO_DESTINO
+    if re.match(r"(?i)file:", entrada):
+        partes = urlparse(entrada)
+        caminho = unquote(partes.path) if partes.netloc in ("", "localhost") else ""
+    elif re.match(r"(?i)[a-z][a-z0-9+.-]*:", entrada) and not Path(entrada).exists():
+        return None, f"Endereço não aceito: {entrada}. " + ORIENTACAO_DESTINO
+    else:
+        caminho = entrada
+    real = _arquivo_permitido(caminho) if caminho else None
+    if real is None:
+        return None, f"Arquivo não aceito: {entrada}. " + ORIENTACAO_DESTINO
+    return real.as_uri(), None
+
+
+def _sem_sandbox():
+    """--no-sandbox só como root, em contêiner ou se KIT_SEM_SANDBOX=1 (kernel sem user namespace). Fora disso, com sandbox."""
+    if os.environ.get("KIT_SEM_SANDBOX") == "1":
+        return True
+    try:
+        return os.geteuid() == 0 or os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
+    except AttributeError:  # Windows
+        return False
+
+
+def _args_base():
+    return ["--headless", *(["--no-sandbox"] if _sem_sandbox() else []), "--disable-gpu", "--hide-scrollbars",
+            "--disable-dev-shm-usage"]
 
 
 def _chromium(exe, *args, perfil):
-    return subprocess.run([exe, "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
-                           "--disable-dev-shm-usage", f"--user-data-dir={perfil}", *args],
+    return subprocess.run([exe, *_args_base(), f"--user-data-dir={perfil}", *args],
                           capture_output=True, text=True, timeout=TEMPO_CHROMIUM_S, encoding="utf-8", errors="replace")
 
 
@@ -469,8 +537,8 @@ class _Cdp:
         r_r, r_w = os.pipe()
         try:
             self.proc = subprocess.Popen(
-                ["/bin/sh", "-c", f'exec "$0" "$@" 3<&{c_r} 4>&{r_w}', exe, "--headless", "--no-sandbox", "--disable-gpu",
-                 "--hide-scrollbars", "--disable-dev-shm-usage", "--remote-debugging-pipe", f"--user-data-dir={perfil}",
+                ["/bin/sh", "-c", f'exec "$0" "$@" 3<&{c_r} 4>&{r_w}', exe, *_args_base(),
+                 "--remote-debugging-pipe", f"--user-data-dir={perfil}",
                  "about:blank"],
                 pass_fds=(c_r, r_w), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True)
@@ -600,9 +668,9 @@ def cmd_shot(args):
     if not args or len(args) > 3 or args[0].startswith("-"):
         print("Uso: kit shot <url> [largura] [saida.png]   (largura padrão 390; compare também em 1280)", file=sys.stderr)
         return 2
-    url = _url_da_pagina(args[0])
+    url, motivo = _url_da_pagina(args[0])
     if not url:
-        print(f"Endereço não aceito: {args[0]}. Use http://, https:// ou um arquivo local.", file=sys.stderr)
+        print(motivo, file=sys.stderr)
         return 2
     try:
         largura = int(args[1]) if len(args) > 1 else LARGURA_PADRAO

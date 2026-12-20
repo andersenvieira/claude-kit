@@ -13,13 +13,21 @@ Rodada 8 (branch `v4`, em teste): tela e texto sem "cara de IA" e um fluxo com m
   (reprova se falhar); `analista` valida `docs/textos-ui.md` antes do staging.
 - Comando `kit shot <url> [largura] [saida.png]`: captura com o chromium (protocolo de depuração por pipe, sem biblioteca)
   e mede rolagem lateral, texto cortado e alvo de toque. Sem chromium, diz como instalar (saída 3). Sem `saida.png`, grava em `~/.claude/state/shots/` (nunca na pasta do projeto). Documentado em `kit/COMANDOS.md`.
-- Fluidez: ok durável em `docs/aprovacoes.md` (`data | ação | alvo | "ok <dono>"`), regra no núcleo e no `devops` (vale o ok direto
-  do dono citado pelo gerente, com data, ação e alvo; ok de outro subagente ou inventado não). O agente não grava esse arquivo (guarda-docs pede ok; shell bloqueado).
+- Fluidez: ok durável em `docs/aprovacoes.md` (`data | ação | alvo | "ok <dono>"`), regra no núcleo e no `devops` (o `devops` continua o
+  único que publica e só vale a linha completa ou o dono confirmando a ele; o ok citado pelo gerente ou por outro agente não basta).
+  O agente não grava esse arquivo (guarda-docs pede ok, mesmo com `docs/./aprovacoes.md`; shell bloqueado). Limite conhecido: o shell
+  pode contornar o guarda; por isso o `devops` só confia na linha com data, ação e alvo.
 - `aviso-risco`: `.env` só citado como endereço (em `curl`, `wget` ou `test`) ou `grep` de chave sem segredo passam; ler `.env` de verdade e gravar `.env` de
   produção continuam bloqueados (fechado também o `curl ... @.env` e o `grep -E "A|B" .env` com `|` entre aspas); criar
   `.env.staging` e afins só em `~/dev/<projeto>`, sem imprimir valores. Aviso de `sudo` uma vez por sessão (60 min).
 - Staging sem pergunta: `guarda-producao` libera a pasta `<proj>-staging` (ou nomes em `"staging"` do config), e
-  `systemctl restart` de unidade `-staging` não avisa. Produção, DNS, firewall, SSH, senha, apagar e dinheiro continuam pedindo.
+  `systemctl restart` de unidade `-staging` não avisa (nginx continua avisando, mesmo `nginx-staging`; `reload` passa). Produção, DNS, firewall, SSH, senha, apagar e dinheiro continuam pedindo.
+- Correções da revisão do `qa`: o `grep` de chave sem segredo só passa se o `.env` for argumento de arquivo do próprio `grep`
+  (`$(`, crase, `<(` e `>(` no trecho bloqueiam), a chave casa exata (não prefixo nem comentário) e `APP_URL` só sem usuário/senha na
+  URL; `tee ... >/dev/null.txt` não vale como `/dev/null`. `guarda-producao` resolve caminho relativo e `cd` relativo contra o cwd
+  (`cd ../app && touch a` a partir de staging pergunta). `kit shot` só abre `http://localhost`, `127.0.0.1`, host de staging
+  (`<nome>-staging.<domínio>` com o domínio em `"staging_dominios"` do config, ou host exato em `"staging"`) e arquivo da pasta do projeto
+  atual que não seja `.env*`; `--no-sandbox` só como root, em contêiner ou com `KIT_SEM_SANDBOX=1`.
 - `kit_rota`: pedido com verbo claro e objeto não vira "dúbio, pergunte" nem "destrutivo, não aja"; só palavra realmente
   destrutiva (apagar, truncar, drop, reset --hard, rm -rf, migrate:fresh) ou objeto ausente.
 - `settings.md`: lista de leitura segura sugerida para `permissions.allow` (o instalador não a grava).

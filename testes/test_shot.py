@@ -4,6 +4,7 @@ chromium na máquina."""
 import functools
 import http.server
 import json
+import os
 import shutil
 import stat
 import struct
@@ -87,10 +88,10 @@ class TestArgumentos(unittest.TestCase):
         self.falso = chromium_falso(self.tmp)
         self.args = self.tmp / "args.txt"
 
-    def shot(self, *args, home, **env):
+    def shot(self, *args, home, cwd=None, **env):
         env.setdefault("KIT_CHROMIUM", self.falso)
         env.setdefault("FALSO_ARGS", self.args)
-        return rodar(KIT_PY, "shot", *args, home=home, **env)
+        return rodar(KIT_PY, "shot", *args, home=home, cwd=cwd, **env)
 
     def test_sem_chromium_diz_como_resolver_e_sai_com_3(self):
         with casa_falsa() as (home, _):
@@ -110,7 +111,8 @@ class TestArgumentos(unittest.TestCase):
     def test_captura_com_os_argumentos_combinados(self):
         with casa_falsa() as (home, _):
             saida = home / "tela.png"
-            r = self.shot("http://localhost:8080/reservas", "390", str(saida), home=home, FALSO_MEDIDA=medida(altura=1500))
+            r = self.shot("http://localhost:8080/reservas", "390", str(saida), home=home, FALSO_MEDIDA=medida(altura=1500),
+                          KIT_SEM_SANDBOX="1")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue(saida.read_bytes().startswith(b"\x89PNG"))
             linhas = self.args.read_text().splitlines()
@@ -127,7 +129,7 @@ class TestArgumentos(unittest.TestCase):
     def test_sem_o_pipe_cai_na_captura_simples_com_os_argumentos_combinados(self):
         with casa_falsa() as (home, _):
             saida = home / "tela.png"
-            r = self.shot("http://localhost:8080/reservas", "390", str(saida), home=home, FALSO_SEM_CDP="1")
+            r = self.shot("http://localhost:8080/reservas", "390", str(saida), home=home, FALSO_SEM_CDP="1", KIT_SEM_SANDBOX="1")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue(saida.read_bytes().startswith(b"\x89PNG"))
             captura = next(l for l in self.args.read_text().splitlines() if "--screenshot=" in l)
@@ -151,10 +153,75 @@ class TestArgumentos(unittest.TestCase):
         with casa_falsa() as (home, _):
             pagina = home / "p.html"
             pagina.write_text("<html></html>", encoding="utf-8")
-            r = self.shot(str(pagina), "1280", str(home / "a.png"), home=home, FALSO_MEDIDA=medida(largura=1280, conteudo=1280))
+            r = self.shot(str(pagina), "1280", str(home / "a.png"), home=home, cwd=home,
+                          FALSO_MEDIDA=medida(largura=1280, conteudo=1280))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("file://", self.args.read_text())
             self.assertIn('"width": 1280', self.args.read_text())
+
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0 or os.path.exists("/.dockerenv"),
+                     "como root ou em contêiner o --no-sandbox é esperado")
+    def test_sem_no_sandbox_quando_nao_e_root_nem_conteiner(self):
+        with casa_falsa() as (home, _):
+            for extra in ({}, {"FALSO_SEM_CDP": "1"}):
+                r = self.shot("http://localhost:8080/", "390", str(home / "a.png"), home=home, FALSO_MEDIDA=medida(), **extra)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertNotIn("--no-sandbox", self.args.read_text())
+                self.args.unlink()
+
+    def test_no_sandbox_so_se_pedido_por_kit_sem_sandbox(self):
+        with casa_falsa() as (home, _):
+            r = self.shot("http://localhost:8080/", "390", str(home / "a.png"), home=home, FALSO_MEDIDA=medida(),
+                          KIT_SEM_SANDBOX="1")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("--no-sandbox", self.args.read_text())
+
+    def test_destinos_de_teste_sao_aceitos(self):
+        with casa_falsa() as (home, _):
+            (home / ".config" / "kit").mkdir(parents=True)
+            (home / ".config" / "kit" / "config.json").write_text(json.dumps(
+                {"staging_dominios": ["exemplo.test"], "staging": ["homolog.cliente.test", "pasta-sem-ponto"]}), encoding="utf-8")
+            for url in ("http://localhost:8080/a", "http://127.0.0.1/", "https://reservas-staging.exemplo.test/x",
+                        "https://homolog.cliente.test/"):
+                with self.subTest(url=url):
+                    r = self.shot(url, "390", str(home / "a.png"), home=home, FALSO_MEDIDA=medida())
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_destinos_fora_da_lista_sao_recusados_com_mensagem_clara(self):
+        with casa_falsa() as (home, _):
+            (home / ".config" / "kit").mkdir(parents=True)
+            (home / ".config" / "kit" / "config.json").write_text(json.dumps({"staging_dominios": ["exemplo.test"]}), encoding="utf-8")
+            for url in ("https://example.com/", "http://localhost.evil.test/", "http://localhost@evil.test/",
+                        "http://127.0.0.1.evil.test/", "https://reservas.exemplo.test/", "https://reservas-staging.exemplo.test.evil.test/",
+                        "http://169.254.169.254/latest/meta-data/", "http://10.0.0.5:8080/", "http://[::1]/"):
+                with self.subTest(url=url):
+                    r = self.shot(url, "390", str(home / "a.png"), home=home, FALSO_MEDIDA=medida())
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertIn("fora da lista de teste", r.stderr)
+                    self.assertIn("staging", r.stderr)
+            self.assertFalse(self.args.exists(), "o chromium nem pode ter sido chamado")
+
+    def test_arquivo_so_dentro_da_pasta_do_projeto_e_nunca_env(self):
+        with casa_falsa() as (home, _):
+            proj = home / "proj"
+            proj.mkdir()
+            (proj / "ok.html").write_text("<html></html>", encoding="utf-8")
+            (proj / ".env.staging").write_text("A=1\n", encoding="utf-8")
+            (proj / ".env").write_text("A=1\n", encoding="utf-8")
+            (home / "fora.html").write_text("<html></html>", encoding="utf-8")
+            (proj / "atalho.html").symlink_to(home / "fora.html")
+            recusados = ("../fora.html", str(home / "fora.html"), (home / "fora.html").as_uri(), "/etc/passwd",
+                         "file:///etc/passwd", ".env", ".env.staging", (proj / ".env").as_uri(), "atalho.html",
+                         "file://outro-host/etc/passwd", "nao-existe.html")
+            for entrada in recusados:
+                with self.subTest(entrada=entrada):
+                    r = self.shot(entrada, "390", str(home / "a.png"), home=home, cwd=proj, FALSO_MEDIDA=medida())
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertIn("não aceito", r.stderr)
+            for entrada in ("ok.html", str(proj / "ok.html"), (proj / "ok.html").as_uri()):
+                with self.subTest(entrada=entrada):
+                    r = self.shot(entrada, "390", str(home / "a.png"), home=home, cwd=proj, FALSO_MEDIDA=medida())
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_falha_na_medida_sai_com_1_e_diz_o_que_e(self):
         ruim = medida(conteudo=520, cortados=[{"tag": "button", "texto": "Reservar qu…"}],
@@ -217,7 +284,8 @@ class TestChromiumReal(unittest.TestCase):
 
     def shot(self, endereco, largura, home):
         saida = home / f"tela-{largura}.png"
-        r = rodar(KIT_PY, "shot", endereco, str(largura), str(saida), home=home, timeout=150, KIT_CHROMIUM=CHROMIUM_REAL)
+        r = rodar(KIT_PY, "shot", endereco, str(largura), str(saida), home=home, timeout=150, cwd=self.pasta,
+                  KIT_CHROMIUM=CHROMIUM_REAL)
         return r, saida
 
     def arquivo(self, pagina, largura, home):

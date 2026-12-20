@@ -126,16 +126,49 @@ def tokens(cmd):
         return cmd.split()
 
 
+RX_SEPARADOR = re.compile(r"&&|\|\||[;|&\n]")
+
+
+def _candidatos(tok):
+    """Pedaços de um argumento que podem ser caminho: ele todo e o valor de --opcao=valor."""
+    if tok.startswith("-"):
+        return [tok.split("=", 1)[1]] if "=" in tok else []
+    return [tok]
+
+
+def _novo_cwd(toks, base):
+    """Pasta depois de um `cd` (relativo ao cwd do trecho). Sem destino claro (variável, crase, `-`), fica como estava."""
+    if not toks or toks[0] not in ("cd", "pushd"):
+        return base
+    alvo = next((a for a in toks[1:] if not a.startswith("-")), "~")
+    if re.search(r"[$`*?\[{]", alvo) or alvo == "-":
+        return base
+    try:
+        return str(Path(os.path.normpath(os.path.join(base, os.path.expanduser(alvo)))).resolve())
+    except (OSError, RuntimeError):
+        return base
+
+
 def avaliar_bash(cmd, cwd, prod, extras=()):
+    """Resolve cada caminho (inclusive relativo e depois de `cd`) contra a pasta em que o trecho roda."""
     if not cmd.strip():
         return None
-    toca_prod = any(em_producao(c, prod, cwd, extras) for c in caminhos_de_producao(cmd, prod))
-    cwd_prod = bool(cwd) and em_producao(cwd, prod, None, extras)
+    base = os.path.abspath(os.path.expanduser(cwd or os.getcwd()))
+    toca_prod = any(em_producao(c, prod, base, extras) for c in caminhos_de_producao(cmd, prod))
+    cwd_prod = em_producao(base, prod, None, extras)
     if RX_DEPLOY.search(cmd) and not RX_VERBO.search(RX_DEPLOY.sub(" ", cmd)):
         return None  # publicar pelo deploy.sh é o caminho combinado
-    for alvo in redirecoes(cmd):
-        if em_producao(alvo, prod, cwd, extras):
-            return "redireciona saída para um arquivo da produção"
+    for trecho in RX_SEPARADOR.split(cmd):
+        for alvo in redirecoes(trecho):
+            if em_producao(alvo, prod, base, extras):
+                return "redireciona saída para um arquivo da produção"
+        toks = tokens(trecho)
+        for tok in toks:
+            if any(em_producao(c, prod, base, extras) for c in _candidatos(tok) if c and not re.search(r"[$`]", c)):
+                toca_prod = True
+        base = _novo_cwd(toks, base)
+        if em_producao(base, prod, None, extras):
+            cwd_prod = True
     if (toca_prod or cwd_prod) and grava(cmd):
         return "comando que grava na produção" + (" (sessão aberta na pasta de produção)" if cwd_prod and not toca_prod else "")
     return None

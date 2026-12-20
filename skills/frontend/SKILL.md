@@ -54,7 +54,7 @@ Escolha com motivo: se a cor, a fonte ou o espaço não resolve um problema do u
 - Data e dinheiro no formato brasileiro (`31/12/2026`, `R$ 1.234,56`), com fuso do usuário.
 
 ## Verificar antes de entregar (captura, não só olhar o código)
-- Rode `python3 ~/.claude/kit/kit.py shot <endereço> 390` e `... shot <endereço> 1280`, e olhe as duas imagens.
+- Rode `python3 ~/.claude/kit/kit.py shot <endereço> 390` e `... shot <endereço> 1280`, e olhe as duas imagens. O endereço é de teste (`http://localhost`, staging configurado ou arquivo da pasta do projeto, nunca produção nem `.env`); o comando recusa o resto e explica.
   O comando também mede e **reprova** (saída 1) se houver rolagem horizontal da página, texto cortado com "…" ou
   alvo de toque menor que 44 px. Reprovou: corrija e rode de novo; não entregue com falha.
 - Sem chromium na máquina (saída 3) ou "MEDIDA: indisponível": confira à mão nas duas larguras, com as mesmas três regras.

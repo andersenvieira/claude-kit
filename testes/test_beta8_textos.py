@@ -82,15 +82,25 @@ class TestSkillsDeTela(unittest.TestCase):
         for nome in ("Playtomic", "Airbnb", "Booking"):
             self.assertIn(nome, t)
 
-    def test_ok_do_gerente_vale_e_ok_de_colega_nao(self):
-        raiz = RAIZ
+    def test_devops_continua_unico_e_o_ok_do_gerente_nao_basta(self):
         for arq in ("agents/devops.md", "nucleo/CLAUDE.md"):
-            t = (raiz / arq).read_text(encoding="utf-8")
-            self.assertNotIn("repassado", t, arq)
-            self.assertIn("outro subagente", t, arq)
-        nucleo = (raiz / "nucleo/CLAUDE.md").read_text(encoding="utf-8")
-        self.assertIn("ou o gerente, com ok direto do dono", nucleo)
+            t = (RAIZ / arq).read_text(encoding="utf-8")
+            with self.subTest(arq=arq):
+                self.assertNotIn("repassado", t)
+                self.assertRegex(t, r"(?i)o ok que o gerente cita[^.]*não basta|ok que o gerente cita, o de outro agente")
+                self.assertNotRegex(t, r"ou o gerente, com ok direto")
+        nucleo = (RAIZ / "nucleo/CLAUDE.md").read_text(encoding="utf-8")
+        self.assertIn("`devops`: único que faz merge, publica ou mexe em servidor.", nucleo)
         self.assertLess(len(nucleo.encode("utf-8")), 6000)
+
+    def test_staging_e_nginx_dizem_o_mesmo_no_nucleo_e_no_devops(self):
+        for arq in ("agents/devops.md", "nucleo/CLAUDE.md"):
+            t = (RAIZ / arq).read_text(encoding="utf-8")
+            with self.subTest(arq=arq):
+                self.assertIn("`prod`", t)
+                self.assertIn("~/dev", t)
+                self.assertRegex(t, r"(?is)nginx.{0,40}compartilhado.{0,60}restart.{0,20}pede\s+ok")
+                self.assertIn("reload", t)
 
     def test_frontend_tem_plano_visual_marcas_de_ia_e_captura(self):
         t = SKILL_FRONT.read_text(encoding="utf-8")
@@ -127,7 +137,7 @@ class TestAgentes(unittest.TestCase):
 
     def test_devops_aceita_aprovacoes_ou_ok_direto_e_staging_livre(self):
         t = ler("agents/devops.md")
-        for termo in ("docs/aprovacoes.md", "ok direto", "staging", "backup", "changelog"):
+        for termo in ("docs/aprovacoes.md", "confirmando a você", "staging", "backup", "changelog"):
             with self.subTest(termo=termo):
                 self.assertIn(termo.lower(), t.lower())
         self.assertRegex(t, r"(?i)staging.{0,80}(sem|não pede|livre)")

@@ -118,8 +118,8 @@ PADROES = [
     (r"\bsudo\b", MSG_SUDO),
     (r"\b(ufw|iptables)\b(?!\s+(?:-\w+\s+)*(?:status|-L|-S|--list)\b)",
      "comando mexe no firewall — revise antes de rodar"),
-    # unidade só de staging ("php8.3-fpm-staging", "app-staging.service") não avisa; serviço compartilhado (nginx) avisa
-    (r"\bsystemctl\s+(stop|disable|restart)\b(?!(?:\s+(?:-\S+|[\w.@:+-]*-staging(?:\.\w+)?))+\s*(?=$|[;&|\n]))",
+    # unidade só de staging ("php8.3-fpm-staging", "app-staging.service") não avisa; nginx (compartilhado, mesmo o "nginx-staging") e o que não é de staging avisam; reload não está na lista
+    (r"\bsystemctl\s+(stop|disable|restart)\b(?!(?:\s+(?:-\S+|(?!nginx)[\w.@:+-]*-staging(?:\.\w+)?))+\s*(?=$|[;&|\n]))",
      "comando para/reinicia um serviço do sistema — revise antes de rodar"),
     (r"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash)\b",
      "executa script baixado da internet direto no shell — revise antes de rodar"),
@@ -715,15 +715,48 @@ def _padrao_sem_segredo(padrao):
     return all(_ALT_SEM_SEGREDO.fullmatch(alt) for alt in p.split("|"))
 
 
-def _grep_sem_segredo(trecho):
-    """grep/egrep/fgrep que só procura chave sem segredo, com flags que não despejam o arquivo."""
+_SUBSTITUICAO = re.compile(r"\$\(|`|<\(|>\(")
+_LIMITE_LEITURA_ENV = 1_000_000
+
+
+def _linhas_so_de_chave_sem_segredo(padrao, caminhos):
+    """O grep só imprimiria linhas "CHAVE=valor" de chave da lista (chave exata, não prefixo nem comentário)?
+    APP_URL só se o valor não trouxer usuário/senha na URL. Simula o padrão em Python (aceita o mesmo ou mais que o grep)."""
+    try:
+        er = re.compile(padrao.replace("\\|", "|"), re.IGNORECASE)
+    except re.error:
+        return False
+    for caminho in caminhos:
+        try:
+            if not caminho.is_file() or caminho.stat().st_size > _LIMITE_LEITURA_ENV:
+                continue
+            linhas = caminho.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for linha in linhas:
+            if not er.search(linha):
+                continue
+            corpo = re.sub(r"^\s*export\s+", "", linha)
+            chave, igual, valor = corpo.partition("=")
+            if not igual or chave.strip().upper() not in CHAVES_SEM_SEGREDO:
+                return False
+            if re.search(r"://[^/\s]*@", valor):
+                return False
+    return True
+
+
+def _grep_sem_segredo(trecho, palavra=None, base=None):
+    """grep/egrep/fgrep que só procura chave sem segredo, com flags que não despejam o arquivo, e em que `palavra`
+    (o .env liberado) é argumento de arquivo do próprio grep. Substituição de comando ($(, crase, <(, >() reprova."""
+    if _SUBSTITUICAO.search(trecho) or base is None:
+        return False
     try:
         t = shlex.split(_REDIRECIONA.sub(" ", trecho), posix=True)
     except ValueError:
         return False
     if not t or t[0] not in ("grep", "egrep", "fgrep"):
         return False
-    padrao, arquivos, so_posicional = None, 0, False
+    padrao, arquivos, so_posicional = None, [], False
     for a in t[1:]:
         if not so_posicional and a == "--":
             so_posicional = True
@@ -736,8 +769,15 @@ def _grep_sem_segredo(trecho):
         elif padrao is None:
             padrao = a
         else:
-            arquivos += 1
-    return padrao is not None and arquivos >= 1 and _padrao_sem_segredo(padrao)
+            arquivos.append(a)
+    if padrao is None or not arquivos or not _padrao_sem_segredo(padrao):
+        return False
+    if palavra is not None and palavra not in arquivos:
+        return False
+    if any(re.search(r"[$*?\[\]{}!\\]", a) or a == "-" for a in arquivos):
+        return False
+    caminhos = [Path(os.path.normpath(os.path.join(base, os.path.expanduser(a)))) for a in arquivos]
+    return _linhas_so_de_chave_sem_segredo(padrao, caminhos)
 
 
 def _base_do_comando(cmd, ate, cwd):
@@ -785,7 +825,7 @@ def _escrita_sem_imprimir(cmd, ini, fim, trecho_ini, trecho_fim):
     if verbo == "sed" and fim_ok and re.search(r"\s(?:-[A-Za-z]*i[\w.]*|--in-place\S*)(?=\s)", trecho):
         return not re.search(r"\s-[A-Za-z]*n", trecho)
     if verbo == "tee":
-        return re.search(r">>?\s*/dev/null\b", trecho) is not None
+        return re.search(r">>?\s*/dev/null(?=[\s;&|)]|$)", trecho) is not None
     return False
 
 
@@ -819,7 +859,7 @@ def liberar_env(cmd, cwd=None):
             liberado = False
             if "://" in palavra and not palavra.lower().startswith("file:") and _comando_de_url(cmd[a:b]):
                 liberado = True
-            elif _grep_sem_segredo(cmd[a:b]):
+            elif _grep_sem_segredo(cmd[a:b], palavra, _base_do_comando(cmd, ini, cwd)):
                 liberado = True
             elif _destino_env_de_teste(palavra, _base_do_comando(cmd, ini, cwd), dev, prod):
                 liberado = _escrita_sem_imprimir(cmd, ini_palavra, fim, a, b)

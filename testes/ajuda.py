@@ -16,7 +16,7 @@ KIT = RAIZ / "kit"
 # Os testes nunca escrevem aqui; só usam como "ambiente que já tem coisa".
 VARIAVEIS_LIMPAS = ("CLAUDE_CONFIG_DIR", "KIT_CONFIG", "KIT_VERSAO_URL", "KIT_VERSAO_CACHE_H", "KIT_AVISO_VERSAO",
                     "FREIO_PAUSA_MIN", "FREIO_CTX_MIN", "KIT_ROTA_LOG", "GUARDA_FLUXO", "AVISO_RISCO_ESTADO",
-                    "KIT_CHROMIUM")
+                    "KIT_CHROMIUM", "KIT_SEM_SANDBOX")
 
 
 @contextlib.contextmanager
@@ -38,10 +38,10 @@ def env_falso(home, **extra):
     return env
 
 
-def rodar(script, *args, home, entrada="", timeout=20, **env):
+def rodar(script, *args, home, entrada="", timeout=20, cwd=None, **env):
     """Roda um script Python da biblioteca padrão com HOME falso; devolve CompletedProcess (texto)."""
     return subprocess.run([sys.executable, "-X", "utf8", str(script), *args], input=entrada, text=True,
-                          capture_output=True, timeout=timeout, env=env_falso(home, **env), encoding="utf-8")
+                          capture_output=True, timeout=timeout, env=env_falso(home, **env), encoding="utf-8", cwd=cwd)
 
 
 def hash_arvore(pasta):
