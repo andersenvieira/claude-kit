@@ -4,6 +4,7 @@
 Também PEDE OK DO DONO (permissionDecision "ask") para qualquer Write/Edit/MultiEdit no settings.json,
 settings.local.json e em hooks/ da pasta do Claude (~/.claude ou CLAUDE_CONFIG_DIR): é onde ficam as proteções
 do kit; o agente não as muda sozinho (o instalador escreve por fora, com backup).
+Também pede ok para gravar docs/aprovacoes.md (o ok durável do dono): o agente não se autoaprova.
 
 Kit roteamento F1. NEGA: segredo ou dado pessoal no texto novo; Write sobre
 ESTADO_*.md que já existe (use Edit); `assunto:` diferente do que já está no arquivo; Edit que
@@ -77,6 +78,9 @@ def avaliar(dados, hoje=None):
     if caminho and protegido(caminho):
         return ("ask", "isto muda o settings.json ou um hook do kit (as proteções da máquina). Só com o ok do dono; "
                 "para atualizar o kit use /kit-atualizar.")
+    if caminho and re.search(r"(?:^|[\\/])docs[\\/]aprovacoes\.md\Z", caminho):
+        return ("ask", "docs/aprovacoes.md é o ok durável do dono: só registre depois de o dono dizer ok na conversa "
+                "(formato `data | ação | alvo | \"ok <dono>\"`). Sem o ok dele, não grave.")
     if "/docs/" not in caminho:
         return None
     novo = "\n".join(textos(ti, nome))

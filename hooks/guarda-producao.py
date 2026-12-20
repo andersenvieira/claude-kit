@@ -2,6 +2,9 @@
 """PreToolUse (Bash e Edit|Write|MultiEdit|NotebookEdit): produção não se edita sem o dono ver.
 
 A pasta de produção vem de ~/.config/kit/config.json ("prod"). Sem "prod", o hook não faz nada.
+- Staging não pergunta (beta.8): dentro da pasta de produção, a subpasta de nível 1 chamada "staging", terminada em
+  -staging / _staging / .staging, ou listada em "staging" do config, é ambiente de teste e passa livre. O caminho é
+  resolvido antes (.. e links), então `meuapp-staging/../meuapp` e `meuapp-staging-velho` continuam perguntando.
 - Edit/Write/NotebookEdit num arquivo dentro da produção: pergunta ao dono (não bloqueia, porque com o ok
   dele editar produção é permitido).
 - Bash que grava na produção (rm, cp, mv, rsync, tee, >, sed -i, chmod, chown, git que muda arquivo,
@@ -38,6 +41,9 @@ RX_REDIR = re.compile(r"(?<![0-9&])>{1,2}\s*([^\s;&|]+)|\b[0-9]>{1,2}\s*([^\s;&|
 RX_DEPLOY = re.compile(r"(?:^|[;&|]\s*|\s)(?:\S*/)?deploy\.sh\b")
 
 
+SUFIXOS_STAGING = ("-staging", "_staging", ".staging")
+
+
 def pasta_prod():
     try:
         from kit_projetos import config
@@ -47,6 +53,40 @@ def pasta_prod():
     if not prod:
         return None
     return Path(prod).expanduser().resolve()
+
+
+def nomes_de_staging():
+    """Nomes de pasta de staging listados no config ("staging": ["nome", ...])."""
+    try:
+        from kit_projetos import config
+        lista = config().get("staging")
+    except Exception:
+        return ()
+    return tuple(x for x in lista if isinstance(x, str) and x.strip() and "/" not in x) if isinstance(lista, list) else ()
+
+
+def e_staging(nome, extras=()):
+    n = nome.lower()
+    return n == "staging" or n.endswith(SUFIXOS_STAGING) or nome in extras
+
+
+def em_producao(caminho, prod, base=None, extras=()):
+    """True se o caminho (resolvido) está na produção e NÃO é uma pasta de staging dela."""
+    try:
+        p = Path(os.path.expanduser(str(caminho)))
+        if not p.is_absolute():
+            p = Path(base or os.getcwd()) / p
+        rel = Path(os.path.normpath(str(p))).resolve().relative_to(prod)
+    except (ValueError, OSError, RuntimeError):
+        return False
+    return not (rel.parts and e_staging(rel.parts[0], extras))
+
+
+def caminhos_de_producao(cmd, prod):
+    """Trechos do comando que citam a produção: por texto (inclusive --opcao=/var/www/x) e por argumento."""
+    achados = set(re.findall(re.escape(str(prod)) + r"(?:/[^\s'\";&|)<>]*)?(?![\w.-])", cmd))
+    achados.update(t for t in tokens(cmd) if t.startswith(("/", "~")))
+    return achados
 
 
 def dentro(caminho, prod, base=None):
@@ -86,16 +126,15 @@ def tokens(cmd):
         return cmd.split()
 
 
-def avaliar_bash(cmd, cwd, prod):
+def avaliar_bash(cmd, cwd, prod, extras=()):
     if not cmd.strip():
         return None
-    p = str(prod)
-    toca_prod = p in cmd or any(dentro(t, prod, cwd) for t in tokens(cmd) if t.startswith(("/", "~")))
-    cwd_prod = bool(cwd) and dentro(cwd, prod)
+    toca_prod = any(em_producao(c, prod, cwd, extras) for c in caminhos_de_producao(cmd, prod))
+    cwd_prod = bool(cwd) and em_producao(cwd, prod, None, extras)
     if RX_DEPLOY.search(cmd) and not RX_VERBO.search(RX_DEPLOY.sub(" ", cmd)):
         return None  # publicar pelo deploy.sh é o caminho combinado
     for alvo in redirecoes(cmd):
-        if dentro(alvo, prod, cwd):
+        if em_producao(alvo, prod, cwd, extras):
             return "redireciona saída para um arquivo da produção"
     if (toca_prod or cwd_prod) and grava(cmd):
         return "comando que grava na produção" + (" (sessão aberta na pasta de produção)" if cwd_prod and not toca_prod else "")
@@ -116,10 +155,10 @@ def main():
     motivo = None
     if nome in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         alvo = ti.get("file_path") or ti.get("notebook_path") or ""
-        if alvo and dentro(alvo, prod, cwd):
+        if alvo and em_producao(alvo, prod, cwd, nomes_de_staging()):
             motivo = f"{nome} em arquivo da produção ({alvo})"
     elif nome == "Bash":
-        motivo = avaliar_bash(ti.get("command") or "", cwd, prod)
+        motivo = avaliar_bash(ti.get("command") or "", cwd, prod, nomes_de_staging())
     if motivo:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
