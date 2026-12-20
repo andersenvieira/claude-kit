@@ -15,7 +15,14 @@ Como rodar: `python3 ~/.claude/kit/kit.py <comando>`. Atalho opcional no termina
 | `kit iniciar` | Cria `docs/situacao.md` no projeto da pasta atual (não sobrescreve) | `kit iniciar` |
 | `kit frente <nome>` | Cria `docs/frentes/<nome>.md` e põe no índice | `kit frente login "refazer a tela de login"` |
 | `kit concluir <nome>` | Frente terminada: arquiva e grava uma linha em `docs/historico.md` | `kit concluir login` |
+| `kit shot <url> [largura] [saida.png]` | Captura a tela com o chromium (largura padrão 390; compare também 1280) e mede: **reprova** (saída 1) se a página tiver rolagem lateral, texto cortado com "…" ou alvo de toque menor que 44 px (esta última só até 768 px de largura). Saída 2 uso errado, 3 sem chromium ou captura falhou. Sem o pipe de depuração do chromium, só captura e avisa "MEDIDA: indisponível". `<url>` é http, https ou um arquivo local | `kit shot https://staging.exemplo.test/reservas 390` |
 | `kit migrar` | Mostra como os `ESTADO_*.md` antigos virariam frentes; com `--aplicar`, cria (não apaga nada) | `kit migrar --aplicar` |
+
+### Captura de tela (`kit shot`)
+Usa o `chromium` do PATH ou `/usr/bin/chromium` (ou o que estiver em `KIT_CHROMIUM`), com `--headless --no-sandbox`. Sem
+chromium, o comando diz como instalar (`sudo apt install chromium`) e sai com 3; aí confira a tela à mão em 390 e 1280 px.
+A imagem sai com a página inteira (até 8000 px de altura), na largura pedida. As skills `frontend` e `texto-interface` e o `qa` usam este comando.
+A página de staging pode demorar a abrir em máquina sem internet (o chromium espera a rede): o comando espera até 90 s.
 
 ## Estado da máquina (sem IA)
 `python3 ~/.claude/kit/coletar.py` mostra serviços, portas, disco, tarefas agendadas e versões; com `--atualizar` grava

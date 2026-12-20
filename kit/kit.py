@@ -10,11 +10,20 @@ Lista de comandos com exemplos: COMANDOS.md na raiz do kit.
   kit frente <nome>      cria docs/frentes/<nome>.md e põe no índice
   kit concluir <nome>    arquiva a frente e grava uma linha em docs/historico.md
   kit migrar [--aplicar] converte os ESTADO_*.md antigos em frentes (sem --aplicar só mostra)
+  kit shot <url> [largura] [saida.png]
+                         captura a tela com o chromium (padrão 390 px) e reprova rolagem lateral, texto cortado
+                         com "…" e alvo de toque menor que 44 px (saída 0 ok, 1 reprovou, 2 uso, 3 sem chromium)
 """
+import base64
+import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 from datetime import date
 from pathlib import Path
 
@@ -385,8 +394,268 @@ def cmd_migrar(args):
     return 0
 
 
+# ---- kit shot: captura de tela e medida (celular primeiro) ----
+LARGURA_PADRAO = 390
+ALVO_MINIMO_PX = 44
+LARGURA_CELULAR_MAX = 768  # a regra do alvo de toque vale de celular/tablet para baixo
+TEMPO_CHROMIUM_S = 90
+CHROMIUM_FIXOS = ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome")
+ORIENTACAO_CHROMIUM = ("Sem chromium nesta máquina. Instale (Debian/Ubuntu: sudo apt install chromium) ou aponte o "
+                       "executável em KIT_CHROMIUM=/caminho/do/chromium. Sem ele, confira a tela no navegador, "
+                       "em 390 e em 1280 px.")
+
+# A medida é uma função JS que o chromium executa dentro da página (protocolo de depuração pelo pipe, sem rede e sem
+# biblioteca). Sem esse pipe (Windows, chromium diferente), cai na captura simples e avisa "MEDIDA: indisponível".
+JS_MEDIR = r"""
+function medir(d, w, celular, minimo) {
+  function texto(el) { return (el.innerText || el.value || el.getAttribute('aria-label') || el.title || '').trim().replace(/\s+/g, ' ').slice(0, 40); }
+  var raiz = d.documentElement;
+  var m = {largura: w.innerWidth, conteudo: Math.max(raiz.scrollWidth, d.body ? d.body.scrollWidth : 0),
+           altura: Math.max(raiz.scrollHeight, d.body ? d.body.scrollHeight : 0), cortados: [], pequenos: []};
+  var todos = d.body ? d.body.querySelectorAll('*') : [];
+  for (var i = 0; i < todos.length && i < 4000; i++) {
+    var el = todos[i], c = w.getComputedStyle(el), r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0) || c.display === 'none' || c.visibility === 'hidden') continue;
+    var corta = (c.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1 && c.textOverflow === 'ellipsis')
+             || (c.overflow === 'hidden' && c.webkitLineClamp && c.webkitLineClamp !== 'none' && el.scrollHeight > el.clientHeight + 1);
+    if (corta && m.cortados.length < 8) m.cortados.push({tag: el.tagName.toLowerCase(), texto: texto(el)});
+    if (celular && el.matches('a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab],[role=menuitem]')) {
+      var emTexto = el.tagName === 'A' && c.display === 'inline' && el.parentElement &&
+                    (el.parentElement.textContent || '').length > (el.textContent || '').length + 12;
+      var tipo = (el.getAttribute('type') || '').toLowerCase();
+      var comRotulo = (tipo === 'checkbox' || tipo === 'radio') && el.labels && el.labels.length;
+      if ((r.width < minimo - 0.5 || r.height < minimo - 0.5) && !emTexto && !comRotulo && m.pequenos.length < 8)
+        m.pequenos.push({tag: el.tagName.toLowerCase(), texto: texto(el), w: Math.round(r.width), h: Math.round(r.height)});
+    }
+  }
+  return m;
+}
+"""
+
+
+def achar_chromium():
+    """Executável do chromium: KIT_CHROMIUM (se definido, vale só ele), depois PATH, depois os caminhos comuns."""
+    pedido = os.environ.get("KIT_CHROMIUM")
+    if pedido is not None:
+        return pedido if pedido and os.access(pedido, os.X_OK) and Path(pedido).is_file() else None
+    for nome in ("chromium", "chromium-browser", "google-chrome"):
+        achado = shutil.which(nome)
+        if achado:
+            return achado
+    return next((c for c in CHROMIUM_FIXOS if os.access(c, os.X_OK)), None)
+
+
+def _url_da_pagina(entrada):
+    """http(s):// e file:// passam; caminho de arquivo existente vira file://. Outra coisa (ftp, javascript:) é recusada."""
+    if re.match(r"(?i)https?://[^\s]+$", entrada) or re.match(r"(?i)file://[^\s]+$", entrada):
+        return entrada
+    arq = Path(entrada).expanduser()
+    if arq.is_file():
+        return arq.resolve().as_uri()
+    return None
+
+
+def _chromium(exe, *args, perfil):
+    return subprocess.run([exe, "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+                           "--disable-dev-shm-usage", f"--user-data-dir={perfil}", *args],
+                          capture_output=True, text=True, timeout=TEMPO_CHROMIUM_S, encoding="utf-8", errors="replace")
+
+
+class _Cdp:
+    """Protocolo de depuração do chromium por pipe (--remote-debugging-pipe): JSON separado por byte nulo, fd 3 entra e fd 4 sai."""
+
+    def __init__(self, exe, perfil):
+        c_r, c_w = os.pipe()
+        r_r, r_w = os.pipe()
+        try:
+            self.proc = subprocess.Popen(
+                ["/bin/sh", "-c", f'exec "$0" "$@" 3<&{c_r} 4>&{r_w}', exe, "--headless", "--no-sandbox", "--disable-gpu",
+                 "--hide-scrollbars", "--disable-dev-shm-usage", "--remote-debugging-pipe", f"--user-data-dir={perfil}",
+                 "about:blank"],
+                pass_fds=(c_r, r_w), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+        finally:
+            os.close(c_r)
+            os.close(r_w)
+        self.escrita, self.leitura = c_w, r_r
+        self.buffer, self.eventos, self.proximo = b"", [], 0
+
+    def _ler(self, limite):
+        """Mensagens já recebidas e, se não houver, as da próxima leitura (espera até `limite`)."""
+        import select
+        while True:
+            if b"\0" in self.buffer:
+                bruto, self.buffer = self.buffer.split(b"\0", 1)
+                if bruto.strip():
+                    yield json.loads(bruto.decode("utf-8", "replace"))
+                continue
+            pronto, _, _ = select.select([self.leitura], [], [], max(limite - time.monotonic(), 0))
+            if not pronto:
+                raise TimeoutError("o chromium não respondeu a tempo")
+            dado = os.read(self.leitura, 1 << 20)
+            if not dado:
+                raise EOFError("o chromium fechou o pipe")
+            self.buffer += dado
+
+    def chamar(self, metodo, params=None, sessao=None, segundos=30):
+        self.proximo += 1
+        pedido = {"id": self.proximo, "method": metodo, "params": params or {}}
+        if sessao:
+            pedido["sessionId"] = sessao
+        os.write(self.escrita, json.dumps(pedido).encode("utf-8") + b"\0")
+        limite = time.monotonic() + segundos
+        while True:
+            for msg in self._ler(limite):
+                if msg.get("id") == self.proximo:
+                    if "error" in msg:
+                        raise RuntimeError(str(msg["error"].get("message", msg["error"]))[:120])
+                    return msg.get("result") or {}
+                if "method" in msg:
+                    self.eventos.append(msg["method"])
+
+    def esperar_evento(self, nome, segundos=60):
+        limite = time.monotonic() + segundos
+        while nome not in self.eventos:
+            for msg in self._ler(limite):
+                if "method" in msg:
+                    self.eventos.append(msg["method"])
+                    break
+        self.eventos.remove(nome)
+
+    def fechar(self):
+        for fd in (self.escrita, self.leitura):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        for sinal in (signal.SIGTERM, signal.SIGKILL):  # o chromium deixa processos filhos: derruba o grupo todo
+            try:
+                os.killpg(self.proc.pid, sinal)
+                self.proc.wait(timeout=5)
+                break
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+
+
+def _capturar_com_medida(exe, url, largura, saida, perfil):
+    """Abre a página na largura pedida, mede e grava o PNG da página inteira. (medida|None, altura) ou None se o pipe falhar."""
+    if os.name != "posix":
+        return None
+    cdp = None
+    try:
+        cdp = _Cdp(exe, perfil)
+        alvo = next(t for t in cdp.chamar("Target.getTargets").get("targetInfos", []) if t.get("type") == "page")
+        sessao = cdp.chamar("Target.attachToTarget", {"targetId": alvo["targetId"], "flatten": True})["sessionId"]
+        for dominio in ("Page", "Runtime"):
+            cdp.chamar(f"{dominio}.enable", sessao=sessao)
+        cdp.chamar("Emulation.setDeviceMetricsOverride", {"width": largura, "height": 900, "deviceScaleFactor": 1,
+                                                         "mobile": False}, sessao=sessao)
+        cdp.chamar("Page.navigate", {"url": url}, sessao=sessao)
+        cdp.esperar_evento("Page.loadEventFired", TEMPO_CHROMIUM_S)
+        cdp.chamar("Runtime.evaluate", {"expression": "new Promise(r => setTimeout(r, 500))", "awaitPromise": True},
+                   sessao=sessao)
+        medida = None
+        res = cdp.chamar("Runtime.evaluate", {
+            "expression": JS_MEDIR + f"JSON.stringify(medir(document, window, {str(largura <= LARGURA_CELULAR_MAX).lower()}, {ALVO_MINIMO_PX}))",
+            "returnByValue": True}, sessao=sessao)
+        try:
+            valor = json.loads((res.get("result") or {}).get("value") or "")
+            medida = valor if isinstance(valor, dict) else None
+        except ValueError:
+            medida = None
+        altura = min(max(int((medida or {}).get("altura") or 0), 900), 8000)
+        foto = cdp.chamar("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": True,
+                                                    "clip": {"x": 0, "y": 0, "width": largura, "height": altura, "scale": 1}},
+                          sessao=sessao)
+        saida.parent.mkdir(parents=True, exist_ok=True)
+        saida.write_bytes(base64.b64decode(foto["data"]))
+        return medida, altura
+    except Exception:
+        return None
+    finally:
+        if cdp:
+            cdp.fechar()
+
+
+def _limpo(texto):
+    """Texto vindo da página, seguro para imprimir (sem caractere de controle)."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(texto))[:60]
+
+
+def _falhas(m, largura):
+    falhas = []
+    tela, conteudo = int(m.get("largura") or largura), int(m.get("conteudo") or 0)
+    if conteudo > tela + 1:
+        falhas.append(f"rolagem lateral na página: o conteúdo tem {conteudo} px e a tela {tela} px "
+                      "(quadro largo rola dentro do próprio quadro, com a 1ª coluna fixa)")
+    for c in m.get("cortados") or []:
+        falhas.append(f'texto cortado com "…": <{_limpo(c.get("tag"))}> "{_limpo(c.get("texto"))}"')
+    if largura <= LARGURA_CELULAR_MAX:
+        for a in m.get("pequenos") or []:
+            falhas.append(f'alvo de toque menor que {ALVO_MINIMO_PX} px: <{_limpo(a.get("tag"))}> "{_limpo(a.get("texto"))}" ({_limpo(a.get("w"))}x{_limpo(a.get("h"))} px)')
+    return falhas
+
+
+def cmd_shot(args):
+    if not args or len(args) > 3 or args[0].startswith("-"):
+        print("Uso: kit shot <url> [largura] [saida.png]   (largura padrão 390; compare também em 1280)", file=sys.stderr)
+        return 2
+    url = _url_da_pagina(args[0])
+    if not url:
+        print(f"Endereço não aceito: {args[0]}. Use http://, https:// ou um arquivo local.", file=sys.stderr)
+        return 2
+    try:
+        largura = int(args[1]) if len(args) > 1 else LARGURA_PADRAO
+    except ValueError:
+        largura = 0
+    if not 200 <= largura <= 4000:
+        print("Largura deve ser um número de pixels entre 200 e 4000 (390 celular, 1280 computador).", file=sys.stderr)
+        return 2
+    saida = Path(args[2] if len(args) > 2 else f"shot-{largura}.png").expanduser().resolve()
+    exe = achar_chromium()
+    if not exe:
+        print(ORIENTACAO_CHROMIUM, file=sys.stderr)
+        return 3
+    medida, altura, r = None, 2000, None
+    pasta = tempfile.mkdtemp(prefix="kit-shot-")
+    try:
+        if saida.exists():
+            saida.unlink()
+        feito = _capturar_com_medida(exe, url, largura, saida, str(Path(pasta) / "perfil"))
+        if feito and saida.is_file():
+            medida, altura = feito
+        else:  # sem o pipe de depuração: captura simples da janela, sem medida
+            try:
+                saida.parent.mkdir(parents=True, exist_ok=True)
+                r = _chromium(exe, f"--window-size={largura},{altura}", "--virtual-time-budget=15000",
+                              f"--screenshot={saida}", url, perfil=str(Path(pasta) / "perfil-captura"))
+            except (OSError, subprocess.TimeoutExpired) as e:
+                print(f"O chromium não terminou a captura ({type(e).__name__}).", file=sys.stderr)
+                return 3
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+    if not saida.is_file() or saida.stat().st_size == 0:
+        print("O chromium não gerou a imagem. Confira se o endereço abre no navegador."
+              + (f" Detalhe: {r.stderr.strip().splitlines()[-1][:160]}" if r is not None and r.stderr.strip() else ""),
+              file=sys.stderr)
+        return 3
+    print(f"Captura: {saida} ({largura}x{altura} px)")
+    if medida is None:
+        print(f"MEDIDA: indisponível (confira à mão em {largura} px: rolagem lateral, texto cortado e alvos de toque).")
+        return 0
+    falhas = _falhas(medida, largura)
+    if falhas:
+        print(f"FALHOU em {largura} px:")
+        for f in falhas:
+            print(f"  - {f}")
+        return 1
+    print(f"Medida em {largura} px: ok (sem rolagem lateral, sem texto cortado"
+          + (f", alvos de toque de {ALVO_MINIMO_PX} px ou mais)." if largura <= LARGURA_CELULAR_MAX else "; alvo de toque só se mede no celular)."))
+    return 0
+
+
 COMANDOS = {"onde": cmd_onde, "projetos": cmd_projetos, "pendencias": cmd_pendencias, "conferir": cmd_conferir,
-            "iniciar": cmd_iniciar, "frente": cmd_frente, "concluir": cmd_concluir, "migrar": cmd_migrar}
+            "iniciar": cmd_iniciar, "frente": cmd_frente, "concluir": cmd_concluir, "migrar": cmd_migrar, "shot": cmd_shot}
 
 
 def main(argv):

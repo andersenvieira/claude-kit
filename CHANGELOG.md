@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## 4.0-beta.8
+Rodada 8 (branch `v4`, em teste): tela e texto sem "cara de IA" e um fluxo com menos pedido de ok à toa.
+- Skill `frontend` reescrita: plano visual de 5 linhas antes de codar (paleta de 4 a 6 cores em hexadecimal, tipografia, layout,
+  1 elemento marcante, conferência contra "cara de IA"), lista de marcas de IA a evitar, captura em 390 e 1280 px que
+  REPROVA rolagem horizontal, texto cortado com "…" e alvo de toque menor que 44 px, e quadro largo que rola dentro do
+  próprio quadro com a 1ª coluna fixa. Cita o plugin `frontend-design` (Anthropic) e as `web-design-guidelines` (Vercel) como "se instalada, leia".
+- Skill nova `texto-interface` (+ `proibidos.txt` para o `grep -niEf` do qa): rótulo é substantivo, botão é um verbo igual no
+  fluxo, termo exato, `13:00 → 14:00`, erro em 1 frase; proíbe instrução de como o sistema funciona, promessa sem medida,
+  diminutivo, exclamação e legenda pequena à toa. Lista única dos textos públicos em `docs/textos-ui.md`, validada pelo `analista`.
+- `dev` entrega plano visual, `kit shot` em 390 e 1280 e a lista de textos; `qa` ganha o item obrigatório "tela e texto"
+  (reprova se falhar); `analista` valida `docs/textos-ui.md` antes do staging.
+- Comando `kit shot <url> [largura] [saida.png]`: captura com o chromium (protocolo de depuração por pipe, sem biblioteca)
+  e mede rolagem lateral, texto cortado e alvo de toque. Sem chromium, diz como instalar (saída 3). Documentado em `kit/COMANDOS.md`.
+- Fluidez: ok durável em `docs/aprovacoes.md` (`data | ação | alvo | "ok <dono>"`), regra no núcleo e no `devops` (o ok direto
+  do dono ao gerente também vale; "ok repassado" não). O agente não grava esse arquivo (guarda-docs pede ok; shell bloqueado).
+- `aviso-risco`: `.env` só citado como endereço ou `grep` de chave sem segredo passam; ler `.env` de verdade e gravar `.env` de
+  produção continuam bloqueados (fechado também o `curl ... @.env` e o `grep -E "A|B" .env` com `|` entre aspas); criar
+  `.env.staging` e afins só em `~/dev/<projeto>`, sem imprimir valores. Aviso de `sudo` uma vez por sessão (60 min).
+- Staging sem pergunta: `guarda-producao` libera a pasta `<proj>-staging` (ou nomes em `"staging"` do config), e
+  `systemctl restart` de unidade `-staging` não avisa. Produção, DNS, firewall, SSH, senha, apagar e dinheiro continuam pedindo.
+- `kit_rota`: pedido com verbo claro e objeto não vira "dúbio, pergunte" nem "destrutivo, não aja"; só palavra realmente
+  destrutiva (apagar, truncar, drop, reset --hard, rm -rf, migrate:fresh) ou objeto ausente.
+- `settings.md`: lista de leitura segura sugerida para `permissions.allow` (o instalador não a grava).
+- Testes novos: `test_rota.py`, `test_beta8_hooks.py`, `test_beta8_textos.py`, `test_shot.py`.
+
 ## 4.0-beta.7
 Rodada 7 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real (lógica do Windows validada por simulação).
 - `preparar.py` (menu interativo estilo `massgrave.dev` + assistente SSH): em terminal interativo sem flags, abre menu com setas ↑/↓ e teclas numéricas (`curses` no Linux/macOS, `msvcrt` no Windows e fallback textual) exibindo status em tempo real de ferramentas, logins, `PATH` e atalho curto `kit-preparar`. `--simular` e `--nao-interativo` seguem sem efeitos colaterais.

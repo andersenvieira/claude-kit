@@ -37,6 +37,8 @@ skills/planejamento/SKILL.md skills/planejamento/SKILL.md
 skills/registro-de-sistema/SKILL.md skills/registro-de-sistema/SKILL.md
 skills/requisitos/SKILL.md skills/requisitos/SKILL.md
 skills/retomada/SKILL.md skills/retomada/SKILL.md
+skills/texto-interface/SKILL.md skills/texto-interface/SKILL.md
+skills/texto-interface/proibidos.txt skills/texto-interface/proibidos.txt
 
 # Hooks
 hooks/aviso-risco.py hooks/aviso-risco.py

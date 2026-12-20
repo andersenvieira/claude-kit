@@ -46,4 +46,29 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
      demais para conferir". Heredoc e texto entre aspas não contam.
    - `php artisan`, `sail artisan` e `docker [compose] exec|run ... php artisan` com `migrate:fresh`, `migrate:refresh` ou
      `db:wipe` são bloqueados.
-9. Nunca escreva segredo neste arquivo nem em exemplo dele.
+9. Fluidez (beta.8), o que o `aviso-risco` e as guardas deixam passar. O resto continua como antes.
+   - `.env` citado como endereço (`curl https://site/.env`, `test`) não bloqueia, nem `grep` só das chaves sem segredo
+     (`APP_DEBUG`, `APP_ENV`, `APP_URL`, `APP_NAME`). Ler o conteúdo de um `.env` de verdade (cat, head, grep de outra chave,
+     grep -r/-v/-A/-f) e gravar `.env` de produção continuam bloqueados.
+   - O agente pode criar ou atualizar `.env.staging` (e `.env.test`, `.env.local`, `.env.dev`, `.env.homolog`, `.env.ci`,
+     `.env.qa`...) SÓ dentro de `~/dev/<projeto>` (a pasta `dev` do `~/.config/kit/config.json`), nunca na pasta de produção
+     e sem imprimir os valores (`tee` só com saída para `/dev/null`; `cat`, `sed -n` e `w /dev/stdout` bloqueiam).
+   - O aviso de `sudo` aparece uma vez por sessão (estado em `~/.claude/state/aviso-risco-sudo.json`, vale 60 min). Outros
+     avisos do mesmo comando (`systemctl`, `rm`...) continuam toda vez; comando catastrófico continua bloqueado.
+   - Staging não pergunta: dentro da pasta de produção, a subpasta `staging`, terminada em `-staging`/`_staging`/`.staging`
+     ou listada em `"staging": ["nome"]` no config é tratada como teste (`guarda-producao` passa). O caminho é resolvido
+     antes; `<proj>-staging-velho` e `<proj>-staging/../<proj>` continuam perguntando. `systemctl restart|stop` de unidade
+     terminada em `-staging` não avisa; `nginx` e `php-fpm` compartilhados continuam avisando.
+   - `docs/aprovacoes.md` (o ok durável do dono): Edit/Write pedem ok no `guarda-docs` e gravar pelo shell é bloqueado.
+10. Leitura segura, permissões sugeridas (`permissions.allow`, sintaxe da documentação de permissões do Claude Code:
+    `*` no fim com espaço antes casa o comando puro também; `Bash(ls *)` não casa `lsof`). O instalador NÃO as grava
+    (ele só acrescenta `deny` e hooks); copie as que quiser para o seu `settings.json`:
+    ```
+    "Bash(git status *)", "Bash(git log *)", "Bash(git diff *)", "Bash(ls *)", "Bash(grep *)",
+    "Bash(curl http://localhost*)", "Bash(curl -s http://localhost*)", "Bash(systemctl status *)", "Bash(crontab -l)",
+    "Bash(php artisan route:list *)", "Bash(php artisan --version)", "Bash(cat docs/*)", "Bash(cat README*)"
+    ```
+    `cat` aparece só com pasta ou nome fixo de propósito: um `Bash(cat *)` liberaria também o `cat .env` na permissão
+    (o `aviso-risco` ainda bloquearia, mas não dependa de um só). `curl` fica preso a `localhost`; para o endereço de staging,
+    acrescente a sua linha com o nome real. Comando composto (`&&`, `|`, `;`) só passa se cada parte estiver na lista.
+11. Nunca escreva segredo neste arquivo nem em exemplo dele.

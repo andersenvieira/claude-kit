@@ -1,0 +1,24 @@
+ao clicar (aqui|n[oa]|em)
+(clique|toque|aperte|pressione) (aqui|abaixo|no bot[ãa]o)
+o sistema (ir[áa]|vai|ser[áa]|ficar[áa]|far[áa])
+(vamos|iremos|ir[ée]mos) (te |lhe )?(enviar|avisar|notificar|mandar|redirecionar)
+menos de [0-9]+ ?(s|seg|segundos?|min|minutos?|h|horas?)
+(leva|levar[áa]|demora|demorar[áa]) (s[óo]|apenas|menos|poucos|pouco)
+em (poucos|alguns) (segundos|minutos|cliques|passos)
+\b(r[áa]pid[oa]s?|rapidinh[oa]|instant[âa]ne[oa]s?|imediat[oa]s?|sem complica[çc][õo]es)\b
+\b(seguro|segura|seguros|seguras|garantid[oa]s?|garantia|garantimos|garantimos)\b
+100 ?%
+[[:alnum:])]!([[:space:]"'<]|$)
+[[:alpha:]]{3,}zinh[oa]s?\b
+\b(pouquinh[oa]s?|agorinha|cedinho|certinho|direitinho|bonitinh[oa]s?|rapidinh[oa]|facilzinh[oa])\b
+·
+[^0-9 ] ?→
+→ ?([^0-9 ]|$)
+^ ?→
+\b(termina|come[çc]a|acaba|finaliza)\b
+\b(come[çc]o|hora (inicial|final)|data (inicial|final)|tempo de jogo|dura[çc][ãa]o total)\b
+\bpor favor\b
+\b(ops|oops|eita|uau|opa)\b
+<small\b
+\btext-(xs|\[1[01]px\])\b
+font-size: ?([0-9]|1[01])px

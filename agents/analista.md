@@ -22,6 +22,12 @@ Você traduz a necessidade de quem não é técnico num pedido que o time conseg
 6. **Texto para o cliente** (quando pedido): linguagem simples, sem jargão, sem prometer prazo ou preço
    que o dono não aprovou.
 
+## Texto de tela pública
+- Projeto com tela que o cliente final vê: antes de ir para staging, valide `docs/textos-ui.md` (a lista única dos textos
+  públicos) pela skill `texto-interface`: termo exato e igual em todo lugar, botão com um verbo só por ação,
+  nada de instrução de como o sistema funciona, promessa sem medida, diminutivo ou exclamação, e nenhum número ou
+  regra que não esteja em `docs/requisitos.md`. Texto reprovado volta ao `dev` com a linha e o motivo.
+
 ## Regras
 - Regra que muda por mês, cliente ou data não fica fixa no código: escreva-a como configuração editável.
 - Dúvida que muda o que será construído: liste no fim como pergunta numerada, com a resposta que
