@@ -55,6 +55,10 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    - `.env` citado como endereço (`curl https://site/.env`, `test`) não bloqueia, nem `grep` só das chaves sem segredo
      (`APP_DEBUG`, `APP_ENV`, `APP_URL`, `APP_NAME`). Ler o conteúdo de um `.env` de verdade (cat, head, grep de outra chave,
      grep -r/-v/-A/-f) e gravar `.env` de produção continuam bloqueados.
+   - (beta.9) Citar o nome passa em `grep`/`rg` quando o padrão é só o nome (`grep -n ".env" deploy.sh`,
+     `ls -a | grep .env`). Continua bloqueado: abrir o `.env` (também por link), `grep -r ".env"` (escreva
+     `'\.env'` ou use `rg`), padrão com mais que o nome, curinga, variável, `-f`, redireção de entrada e
+     `curl file:///.../.env`.
    - O agente pode criar ou atualizar `.env.staging` (e `.env.test`, `.env.local`, `.env.dev`, `.env.homolog`, `.env.ci`,
      `.env.qa`...) SÓ dentro de `~/dev/<projeto>` (a pasta `dev` do `~/.config/kit/config.json`), nunca na pasta de produção
      e sem imprimir os valores (`tee` só com saída para `/dev/null`; `cat`, `sed -n` e `w /dev/stdout` bloqueiam).

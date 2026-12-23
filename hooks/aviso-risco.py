@@ -263,6 +263,8 @@ BLOQUEAR_ENV = [
      "tee em .env: só .env.<ambiente de teste> dentro de ~/dev/<projeto> e com a saída em /dev/null (não imprima valores)"),
     (_P + r"(?:curl|wget)\b[^;&|\n]*?(?:@|\s-T\s*|--upload-file[=\s]+|--post-file[=\s]+|--body-file[=\s]+)" + _ENV_ALVO,
      "mandar .env pela rede (segredo)"),
+    (_P + r"curl\b[^;&|\n]*?\bfile:[^\s;&|\"']*\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])",
+     "ler .env pelo curl file: (segredo)"),
 ]
 BLOQUEAR += BLOQUEAR_EXTRA + BLOQUEAR_ENV
 
@@ -671,6 +673,11 @@ _GREP_LONGAS = frozenset(("--quiet", "--silent", "--count", "--line-number", "--
                           "--extended-regexp", "--fixed-strings", "--word-regexp", "--no-filename", "--with-filename"))
 _REDIRECIONA = re.compile(r"(?<![\w])\d?>>?\s*\S+|&>\s*\S+")
 _FIM_PALAVRA = " \t\r\n\"';&|)<>`"
+# beta.9: grep/rg que só PROCURA o nome. O padrão tem de ser o próprio nome (".env", "^\.env$", ".env.staging") e
+# nada mais; só estas opções (nenhuma recursiva, nem que leia arquivo oculto ou siga link).
+_PADRAO_E_O_NOME = re.compile(r"\^?\\?\.env(?:\\?\.\w+)*(?:\$|\\b|\\>)?", re.IGNORECASE)
+_OPCOES_SO_NOME = {"grep": frozenset("nilLcwxFEGHhqsoI"), "rg": frozenset("nilcwxFqSso")}
+_DESCARTA = re.compile(r"(?<![\w])(?:[12]?>>?\s*/dev/null|2>&1)(?![\w./])")
 MAX_OCORRENCIAS_ENV = 40
 
 
@@ -780,6 +787,46 @@ def _grep_sem_segredo(trecho, palavra=None, base=None):
         return False
     caminhos = [Path(os.path.normpath(os.path.join(base, os.path.expanduser(a)))) for a in arquivos]
     return _linhas_so_de_chave_sem_segredo(padrao, caminhos)
+
+
+def _grep_so_do_nome(cmd, a, b, base):
+    """O trecho cmd[a:b] só procura o NOME ".env": o padrão é o nome, nenhum arquivo aberto é um .env (nem link
+    para um) e o conteúdo de um .env não chega à tela. Na dúvida (opção fora da lista, curinga, variável,
+    redireção de entrada, substituição): False, e a regra de sempre bloqueia."""
+    trecho = _DESCARTA.sub(" ", cmd[a:b])
+    if base is None or "\\\n" in cmd or _SUBSTITUICAO.search(trecho) or trecho.lower().count(".env") != 1:
+        return False  # "\" + quebra de linha cola a palavra no shell, mas não no shlex
+    try:
+        t = shlex.split(trecho, posix=True)
+    except ValueError:
+        return False
+    if not t or t[0] not in ("grep", "egrep", "fgrep", "rg"):
+        return False
+    if t[0] == "rg" and os.environ.get("RIPGREP_CONFIG_PATH"):  # o arquivo pode ligar --hidden
+        return False
+    opcoes = _OPCOES_SO_NOME["rg" if t[0] == "rg" else "grep"]
+    padrao, arquivos, so_posicional = None, [], False
+    for x in t[1:]:
+        if not so_posicional and x == "--":
+            so_posicional = True
+        elif not so_posicional and x.startswith("-") and len(x) > 1:
+            if not set(x[1:]) <= opcoes:  # opção longa cai aqui também
+                return False
+        elif padrao is None:
+            padrao = x
+        else:
+            arquivos.append(x)
+    if padrao is None or not _PADRAO_E_O_NOME.fullmatch(padrao):
+        return False
+    if not arquivos:  # lê o que vem pelo cano: nenhum outro ".env" no comando, nem colado em "<" ou "="
+        return cmd.lower().count(".env") == 1
+    for x in arquivos:
+        if x == "-" or re.search(r"[$*?\[\]{}()!\\<>]", x):
+            return False
+        real = Path(os.path.join(base, os.path.expanduser(x))).resolve()
+        if re.search(_ENV, "/" + real.name, re.IGNORECASE):
+            return False
+    return True
 
 
 def _base_do_comando(cmd, ate, cwd):
@@ -897,6 +944,8 @@ def liberar_env(cmd, cwd=None):
             if "://" in palavra and not palavra.lower().startswith("file:") and _comando_de_url(cmd[a:b]):
                 liberado = True
             elif _grep_sem_segredo(cmd[a:b], palavra, _base_do_comando(cmd, ini, cwd)):
+                liberado = True
+            elif _grep_so_do_nome(cmd, a, b, _base_do_comando(cmd, ini, cwd)):
                 liberado = True
             elif _destino_env_de_teste(palavra, _base_do_comando(cmd, ini, cwd), dev, prod):
                 liberado = _escrita_sem_imprimir(cmd, ini_palavra, fim, a, b)
