@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## 4.0-beta.9
+Rodada 9 (branch `v4`, em teste): faxina. Menos aviso repetido e menos peça.
+- Saem a linha de roteiro (`[rota]`), o contador, o aviso de contexto e o freio de pausa (com o `seguir:`). Os arquivos
+  ficam em `arquivo/` na fonte. No computador, o `--aplicar` guarda o instalado no backup e tira as linhas dos hooks do
+  `settings.json`; `--voltar --aplicar` devolve tudo. O comando antigo `/kit-enviar` também vai para o backup.
+- Passo manual (o instalador só avisa): `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` no `env` do `settings.json`, para a
+  compactação nativa agir depois de uma pausa longa (README).
+- `situacao-em-dia`: cada aviso 1 vez por sessão; ESTADO antigo sugere `kit migrar <pasta>` ou `docs/arquivo/`.
+- `decisoes-pendentes` entra no kit e mostra só o vermelho; ele e `reinjetar_estado` não agem dentro de subagente.
+- O mesmo hook mostra as revisões vencidas de `~/docs/REVISOES.md` (uma por linha: `AAAA-MM-DD | o que medir`).
+- Os 7 agentes param em 100 turnos (`maxTurns`).
+- `aviso-risco`: `grep`/`rg` que só procura o nome `.env` passa; ler, copiar ou imprimir o conteúdo continua bloqueado,
+  e `curl file:///.../.env` passa a bloquear. Também passa `cp .env.<ambiente de teste> .env` no mesmo projeto em `~/dev`.
+
 ## 4.0-beta.8
 Rodada 8 (branch `v4`, em teste): tela e texto sem "cara de IA" e um fluxo com menos pedido de ok à toa.
 - Skill `frontend` reescrita: plano visual de 5 linhas antes de codar (paleta de 4 a 6 cores em hexadecimal, tipografia, layout,

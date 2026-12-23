@@ -166,9 +166,10 @@ class TestNucleoESettings(unittest.TestCase):
 
 
 class TestVersao(unittest.TestCase):
-    def test_versao_beta8_no_changelog_e_no_arquivo_de_versao(self):
-        self.assertEqual(ler("VERSAO").strip(), "4.0-beta.8")
-        self.assertIn("4.0-beta.8", ler("CHANGELOG.md"))
+    def test_versao_atual_no_changelog_e_no_arquivo_de_versao(self):
+        self.assertEqual(ler("VERSAO").strip(), "4.0-beta.9")
+        self.assertIn("## 4.0-beta.9", ler("CHANGELOG.md"))
+        self.assertIn("## 4.0-beta.8", ler("CHANGELOG.md"))
 
     def test_manifesto_lista_a_skill_nova(self):
         m = ler("MANIFESTO.txt")
