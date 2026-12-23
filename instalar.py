@@ -51,6 +51,7 @@ HOOKS = [
     ("Stop", None, "estado_em_dia", 10),
     ("SessionStart", "compact|clear", "reinjetar_estado", 5),
     ("SessionStart", "startup", "kit_versao_aviso", 5),
+    ("SessionStart", None, "decisoes-pendentes", 5),
 ]
 
 # Peças que o kit deixou de usar: --aplicar tira do lugar e guarda em backups/kit-.../arquivos/ (--voltar devolve).

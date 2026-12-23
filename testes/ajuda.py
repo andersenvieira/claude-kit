@@ -16,7 +16,7 @@ KIT = RAIZ / "kit"
 # Os testes nunca escrevem aqui; só usam como "ambiente que já tem coisa".
 VARIAVEIS_LIMPAS = ("CLAUDE_CONFIG_DIR", "KIT_CONFIG", "KIT_VERSAO_URL", "KIT_VERSAO_CACHE_H", "KIT_AVISO_VERSAO",
                     "FREIO_PAUSA_MIN", "FREIO_CTX_MIN", "KIT_ROTA_LOG", "GUARDA_FLUXO", "AVISO_RISCO_ESTADO",
-                    "KIT_CHROMIUM", "KIT_SEM_SANDBOX", "KIT_DIR", "KIT_ESTADO_DIR")
+                    "KIT_CHROMIUM", "KIT_SEM_SANDBOX", "KIT_DIR", "KIT_ESTADO_DIR", "KIT_PAINEL_URL")
 
 
 @contextlib.contextmanager

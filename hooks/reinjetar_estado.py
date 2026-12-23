@@ -3,7 +3,7 @@
 - source=compact: injeta a secao 'Falta' do ESTADO da sessao (o que ela citou; senao o mais recente), em ate
   12 linhas no total.
 - source=clear: injeta 1 linha com ate 3 caminhos de ESTADO das ultimas 12 h (KIT_CLEAR_JANELA_H).
-Outras origens (startup, resume): nada. Nao escreve nada. Erro ou entrada invalida: sai 0 sem efeito."""
+Outras origens (startup, resume) e dentro de subagente: nada. Nao escreve nada. Erro ou entrada invalida: sai 0 sem efeito."""
 import json
 import sys
 import time
@@ -33,7 +33,7 @@ def _filtro(linha):
 
 
 def contexto(dados, agora=None):
-    if not isinstance(dados, dict):
+    if not isinstance(dados, dict) or dados.get("agent_id"):  # subagente: o ESTADO é do gerente, não é a tarefa dele
         return None
     origem = dados.get("source")
     agora = time.time() if agora is None else agora
