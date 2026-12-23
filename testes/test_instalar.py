@@ -170,11 +170,11 @@ class TestHooksNoSettings(unittest.TestCase):
     def test_reconhece_comando_antigo_da_vps_pelo_nome_do_script(self):
         base = montar_ambiente_settings = {
             "hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command":
-                "test -r /home/x/.claude/hooks/freio-pausa.py && env FREIO_PAUSA_MIN=55 "
-                "python3 -I /home/x/.claude/hooks/freio-pausa.py || exit 0"}]}]}}
+                "test -r /home/x/.claude/hooks/projeto-citado.py && env X=1 "
+                "python3 -I /home/x/.claude/hooks/projeto-citado.py || exit 0"}]}]}}
         novo, add = inst.acrescentar_hooks(base, self.comando)
-        self.assertNotIn(("UserPromptSubmit", None, "freio-pausa"), [(e, m, s) for e, m, s in add])
-        self.assertEqual(len(comandos_do_hook(novo, "freio-pausa.py")), 1)
+        self.assertNotIn(("UserPromptSubmit", None, "projeto-citado"), [(e, m, s) for e, m, s in add])
+        self.assertEqual(len(comandos_do_hook(novo, "projeto-citado.py")), 1)
 
     def test_nome_parecido_nao_conta_como_presente(self):
         base = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
@@ -302,7 +302,7 @@ class TestInstalacao(unittest.TestCase):
             self.assertEqual(s["permissions"]["allow"], antes_cfg["permissions"]["allow"])
             self.assertEqual(s["permissions"]["deny"][:1], antes_cfg["permissions"]["deny"])  # o do dono continua primeiro
             self.assertEqual(s["hooks"]["UserPromptSubmit"][0], antes_cfg["hooks"]["UserPromptSubmit"][0])
-            self.assertEqual(len(comandos_do_hook(s, "freio-pausa.py")), 1)
+            self.assertEqual(comandos_do_hook(s, "freio-pausa.py"), [])  # aposentado: o registro antigo sai
             self.assertEqual(sorted(m for _, m, _ in comandos_do_hook(s, "aviso-risco.py")), ["Bash", "PowerShell"])
             self.assertIn("outro-hook.py", json.dumps(s))
             self.assertEqual(depois["agents/dev.md"], (RAIZ / "agents" / "dev.md").read_bytes())
@@ -319,7 +319,7 @@ class TestInstalacao(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(snapshot(claude), antes)
             self.assertIn("Voltei", r.stdout)
-            novos = list((claude / "backups").glob("kit-*/novos/hooks/aviso_contexto.py"))
+            novos = list((claude / "backups").glob("kit-*/novos/hooks/projeto-citado.py"))
             self.assertEqual(len(novos), 1, "o que foi criado vai para novos/, nada é apagado")
 
     def test_voltar_em_ambiente_limpo_e_voltar_duas_vezes(self):
@@ -848,7 +848,7 @@ class TestSimulacaoDaVolta(unittest.TestCase):
             self.assertEqual(snapshot(claude), antes)
             out = r.stdout
             self.assertIn("settings.json", out)
-            self.assertRegex(out, r"(?m)^\s+[-+].*(aviso_contexto|PowerShell|Read\()")  # linha do diff do settings
+            self.assertRegex(out, r"(?m)^\s+[-+].*(projeto-citado|PowerShell|Read\()")  # linha do diff do settings
             self.assertIn("hooks/aviso-risco.py", out)
             self.assertIn("# meu hook antigo", out)  # diff do hook que volta
 

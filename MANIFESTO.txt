@@ -42,10 +42,8 @@ skills/texto-interface/proibidos.txt skills/texto-interface/proibidos.txt
 
 # Hooks
 hooks/aviso-risco.py hooks/aviso-risco.py
-hooks/aviso_contexto.py hooks/aviso_contexto.py
 hooks/comando-ditado.py hooks/comando-ditado.py
 hooks/estado_em_dia.py hooks/estado_em_dia.py
-hooks/freio-pausa.py hooks/freio-pausa.py
 hooks/guarda-docs.py hooks/guarda-docs.py
 hooks/guarda-fluxo.py hooks/guarda-fluxo.py
 hooks/guarda-producao.py hooks/guarda-producao.py

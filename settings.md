@@ -3,7 +3,8 @@
 O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem prefere conferir ou aplicar à mão.
 
 1. Lê o `settings.json` atual. Não existe: cria um só com os hooks do kit. JSON inválido: para e não muda nada.
-2. Só mexe em `hooks` e em `permissions.deny`, e só ACRESCENTA. `env`, `model`, `permissions.allow` e qualquer outra
+2. Só mexe em `hooks` e em `permissions.deny`, e só ACRESCENTA (única exceção: os hooks que o próprio kit aposentou,
+   item 11). `env`, `model`, `permissions.allow` e qualquer outra
    chave ficam como estão; regra sua em `deny` nunca é tirada. As negações acrescentadas (só leitura, só o que falta):
    `Read(//**/.env)`, `Read(//**/.env.<sufixo>)` para `local`, `production`, `development`, `staging`, `test`,
    `prod`, `dev`, `stage`, `homolog`, `bak`, `backup`, `old`, `ci` e `live`, `Read(//**/.env.*.local)` e `Read(~/.ssh/**)`. A lista é explícita de propósito:
@@ -15,13 +16,13 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    ler `~/.ssh/config` pela ferramenta.
 3. Para cada hook do kit, procura pelo nome do script (por evento e por ferramenta). Já existe: não duplica e não
    troca. Existe só para parte das ferramentas (ex.: só `Bash`): acrescenta só o que falta (`PowerShell`).
-   Hook de outra origem nunca é apagado.
+   Hook de outra origem nunca é apagado (ver item 11).
 4. O comando gravado chama o Python direto, com caminho absoluto resolvido na instalação, sem shell Unix:
    - Linux: `'/usr/bin/python3' -X utf8 '/home/<usuario>/.claude/hooks/<nome>.py'`
    - Windows: `"C:/Python312/python.exe" -X utf8 "C:/Users/<usuario>/.claude/hooks/<nome>.py"`
    As aspas entram SEMPRE (simples no Linux, duplas no Windows), mesmo sem espaço no caminho.
 5. Tabela de hooks (evento, ferramenta, script, limite em segundos):
-   - UserPromptSubmit: comando-ditado, projeto-citado, aviso_contexto, freio-pausa (5)
+   - UserPromptSubmit: comando-ditado, projeto-citado (5)
    - PreToolUse `Bash|PowerShell`: aviso-risco (5)
    - PreToolUse `Bash`: guarda-fluxo, guarda-producao (5)
    - PreToolUse `Edit|Write|MultiEdit`: guarda-docs (5)
@@ -72,4 +73,12 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
     `cat` aparece só com pasta ou nome fixo de propósito: um `Bash(cat *)` liberaria também o `cat .env` na permissão
     (o `aviso-risco` ainda bloquearia, mas não dependa de um só). `curl` fica preso a `localhost`; para o endereço de staging,
     acrescente a sua linha com o nome real. Comando composto (`&&`, `|`, `;`) só passa se cada parte estiver na lista.
-11. Nunca escreva segredo neste arquivo nem em exemplo dele.
+11. Peças aposentadas (beta.9: `aviso_contexto`, `freio-pausa` e o roteiro `[rota]`). O `--aplicar` guarda o arquivo
+    no backup e tira o registro do hook do `settings.json`; `--voltar --aplicar` devolve. Fica como está, com aviso:
+    comando que junte o hook aposentado com outro script seu, ou arquivo que o `settings.local.json` ainda chame.
+12. Compactação (passo manual, o instalador não grava `env`): `"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "100000"}`.
+    Pede Claude Code 2.1.290 ou mais novo (o menor valor aceito é 100000; o padrão é 200000). A compactação por
+    ociosidade precisa da compactação automática ligada e age depois de cerca de 1 hora parado; a documentação cita
+    terminal interativo, painel do VS Code e aba Code do app de mesa. Acesso remoto (`remote-control`) não é citado:
+    confira na sua máquina. Fonte: code.claude.com/docs/en/env-vars.
+13. Nunca escreva segredo neste arquivo nem em exemplo dele.

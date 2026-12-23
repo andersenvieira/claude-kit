@@ -244,31 +244,7 @@ class TestReadmeDocumenta(unittest.TestCase):
         self.assertIn("skills/kit-coletar/SKILL.md", texto("MANIFESTO.txt"))
 
 
-class TestFreio(unittest.TestCase):
-    def test_padrao_55_min_e_100000_tokens_sem_variavel_de_ambiente(self):
-        f = (HOOKS / "freio-pausa.py").read_text(encoding="utf-8")
-        self.assertRegex(f, r"PADRAO_PAUSA_MIN\b[^=\n]*=\s*55(?:\.0)?\b")
-        self.assertRegex(f, r"PADRAO_CTX_MIN\b[^=\n]*=\s*100000(?:\.0)?\b")
-        self.assertIn("55 min e 100.000 tokens", f)
-        a = (HOOKS / "aviso_contexto.py").read_text(encoding="utf-8")
-        self.assertRegex(a, r"100000(?:\.0)?")
-
-    def test_freio_sem_variavel_usa_os_padroes(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("freio_pausa", HOOKS / "freio-pausa.py")
-        m = importlib.util.module_from_spec(spec)
-        antigo = {k: os.environ.pop(k, None) for k in ("FREIO_PAUSA_MIN", "FREIO_CTX_MIN")}
-        try:
-            spec.loader.exec_module(m)
-        finally:
-            for k, v in antigo.items():
-                if v is not None:
-                    os.environ[k] = v
-        self.assertEqual(float(m.PADRAO_CTX_MIN), 100000.0)
-
-
-SCRIPTS_HOOK = ["comando-ditado", "projeto-citado", "aviso_contexto", "freio-pausa", "aviso-risco", "guarda-fluxo",
-                "guarda-producao", "guarda-docs", "situacao-em-dia", "estado_em_dia", "reinjetar_estado",
+SCRIPTS_HOOK = ["comando-ditado", "projeto-citado", "aviso-risco", "guarda-fluxo", "guarda-producao", "guarda-docs", "situacao-em-dia", "estado_em_dia", "reinjetar_estado",
                 "kit_versao_aviso"]
 
 # Simula um Windows: sem fcntl, sem O_NOFOLLOW/O_NONBLOCK, sem fchmod/geteuid.
@@ -346,7 +322,7 @@ class TestSemPercentualDeUso(unittest.TestCase):
     """Regra do dono (R17): nunca mostrar percentual de uso (contexto, janela de 5 h, semana), só em palavras.
     beta.5 conferiu o pacote: nenhum hook nem texto manda mostrar percentual; estes testes seguram isso."""
 
-    HOOKS_QUE_FALAM = ("aviso_contexto.py", "freio-pausa.py", "reinjetar_estado.py", "estado_em_dia.py",
+    HOOKS_QUE_FALAM = ("reinjetar_estado.py", "estado_em_dia.py",
                        "projeto-citado.py", "comando-ditado.py", "kit_versao_aviso.py")
 
     def test_textos_dos_hooks_nao_tem_sinal_de_percentual(self):

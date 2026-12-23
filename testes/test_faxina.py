@@ -120,5 +120,80 @@ class TestAposentaRota(Aposentadoria):
         self.conferir_ida_e_volta(["kit/kit_rota.py", "kit/kit_contador.py"])
 
 
+FREIO_ANTIGO = ("test -r /home/x/.claude/hooks/freio-pausa.py && env FREIO_PAUSA_MIN=55 FREIO_CTX_MIN=100000 "
+                "python3 -I /home/x/.claude/hooks/freio-pausa.py || exit 0")
+VARIAVEL = "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS"
+CONTEXTO = ["hooks/aviso_contexto.py", "hooks/freio-pausa.py"]
+
+
+class TestAposentaContexto(Aposentadoria):
+    def test_tira_arquivo_e_registro_e_voltar_devolve(self):
+        def settings(claude):
+            return {"hooks": {"UserPromptSubmit": [
+                um_hook(f"python3 {claude.as_posix()}/hooks/aviso_contexto.py"), um_hook(FREIO_ANTIGO),
+                um_hook("python3 /opt/alheio/outro.py")]}}
+        cmds, saida = self.conferir_ida_e_volta(CONTEXTO, settings)
+        self.assertFalse([c for c in cmds if "aviso_contexto" in c or "freio-pausa" in c], cmds)
+        self.assertIn("python3 /opt/alheio/outro.py", cmds)
+        self.assertIn("2 hook(s) do settings.json", saida)
+
+    def test_comando_composto_do_dono_fica_e_o_arquivo_tambem(self):
+        def settings(claude):
+            return {"hooks": {"UserPromptSubmit": [
+                um_hook(f"bash /opt/meu.sh && python3 {claude.as_posix()}/hooks/aviso_contexto.py")]}}
+        cmds, saida = self.conferir_ida_e_volta(CONTEXTO, settings, sobram=("hooks/aviso_contexto.py",))
+        self.assertTrue([c for c in cmds if "aviso_contexto" in c])
+        self.assertIn("ainda chama", saida)
+
+    def test_arquivo_chamado_pelo_settings_local_nao_sai(self):
+        with casa_falsa() as (home, claude):
+            por_antigos(claude, *CONTEXTO)
+            (claude / "settings.local.json").write_text(json.dumps({"hooks": {"Stop": [
+                um_hook("python3 ~/.claude/hooks/freio-pausa.py")]}}), encoding="utf-8")
+            r = instalar(home, "--aplicar")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((claude / "hooks" / "freio-pausa.py").is_file())
+            self.assertFalse((claude / "hooks" / "aviso_contexto.py").exists())
+
+    def test_instalacao_limpa_nao_tem_o_que_aposentar(self):
+        with casa_falsa() as (home, claude):
+            r = instalar(home, "--aplicar")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("Aposenta", r.stdout)
+            self.assertFalse([c for c in comandos(claude) if "aviso_contexto" in c or "freio-pausa" in c])
+
+    def test_pacote_sem_os_dois_hooks(self):
+        for rel in CONTEXTO:
+            nome = Path(rel).name
+            self.assertFalse((RAIZ / rel).exists(), rel)
+            self.assertNotIn(rel, MANIFESTO)
+            self.assertTrue((RAIZ / "arquivo" / nome).is_file(), nome)
+            self.assertNotIn(Path(rel).stem, [s for _, _, s, _ in inst.HOOKS])
+
+
+class TestPassoDaCompactacao(unittest.TestCase):
+    def test_instalador_mostra_o_passo_e_nao_grava_a_variavel(self):
+        with casa_falsa() as (home, claude):
+            sim = instalar(home)
+            self.assertIn(VARIAVEL, sim.stdout)
+            r = instalar(home, "--aplicar")
+            self.assertIn(VARIAVEL, r.stdout)
+            self.assertNotIn(VARIAVEL, (claude / "settings.json").read_text(encoding="utf-8"))
+            self.assertIn(VARIAVEL, instalar(home, "--aplicar").stdout, "continua lembrando enquanto faltar")
+
+    def test_com_a_variavel_posta_nao_repete(self):
+        with casa_falsa() as (home, claude):
+            (claude / "settings.json").write_text(json.dumps({"env": {VARIAVEL: "100000"}}), encoding="utf-8")
+            r = instalar(home, "--aplicar")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn(VARIAVEL, r.stdout)
+
+    def test_documentado(self):
+        for arq in ("README.md", "settings.md"):
+            t = (RAIZ / arq).read_text(encoding="utf-8")
+            self.assertIn(VARIAVEL, t, arq)
+            self.assertIn("2.1.290", t, arq)
+
+
 if __name__ == "__main__":
     unittest.main()

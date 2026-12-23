@@ -42,8 +42,6 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 HOOKS = [
     ("UserPromptSubmit", None, "comando-ditado", 5),
     ("UserPromptSubmit", None, "projeto-citado", 5),
-    ("UserPromptSubmit", None, "aviso_contexto", 5),
-    ("UserPromptSubmit", None, "freio-pausa", 5),
     ("PreToolUse", "Bash|PowerShell", "aviso-risco", 5),
     ("PreToolUse", "Bash", "guarda-fluxo", 5),
     ("PreToolUse", "Bash", "guarda-producao", 5),
@@ -56,9 +54,11 @@ HOOKS = [
 ]
 
 # Peças que o kit deixou de usar: --aplicar tira do lugar e guarda em backups/kit-.../arquivos/ (--voltar devolve).
-APOSENTADOS = ("kit/kit_rota.py", "kit/kit_contador.py")
+APOSENTADOS = ("kit/kit_rota.py", "kit/kit_contador.py", "hooks/aviso_contexto.py", "hooks/freio-pausa.py")
 # Hooks aposentados: o registro deles sai do settings.json junto, senão o comando apontaria para arquivo que não existe.
-HOOKS_APOSENTADOS = ()
+HOOKS_APOSENTADOS = ("aviso_contexto", "freio-pausa")
+# Compactação depois de pausa longa: hoje é do próprio Claude Code; o dono põe a variável (o instalador não grava env).
+VAR_COMPACTACAO = "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS"
 
 # Pastas e arquivos que o manifesto nunca pode citar como destino (camada local, dados e credenciais).
 PROIBIDOS = ("local", "rules", "memory", "projects", "backups", "settings.json", "settings.local.json",
@@ -277,6 +277,16 @@ def retirar_hooks(settings, destino, scripts=None):
         else:
             novo["hooks"][evento] = grupos
     return (novo, retirados) if retirados else (settings, [])
+
+
+def passo_da_compactacao(settings, destino):
+    """Lembrete do passo manual enquanto a variável não estiver no settings.json."""
+    env = settings.get("env")
+    if isinstance(env, dict) and env.get(VAR_COMPACTACAO):
+        return
+    dizer(f"Passo manual (o instalador não faz): para compactar sozinho depois de pausa longa, ponha em "
+          f"{Path(destino) / 'settings.json'}, dentro de \"env\": \"{VAR_COMPACTACAO}\": \"100000\" "
+          "(Claude Code 2.1.290 ou mais novo; detalhes no settings.md do kit).")
 
 
 def _comandos(settings):
@@ -984,6 +994,7 @@ def _fluxo(args, gancho, destino):
         if not adicionados and not negacoes and not retirados:
             dizer("settings.json: nada a acrescentar.")
         dizer("Não toco: rules/, local/, memory/, projects/, credenciais e chaves do settings.json que não são hooks.")
+        passo_da_compactacao(settings, destino)
         dizer(f"Para aplicar: {py_curto} {repo / 'instalar.py'} --aplicar")
         return 0
 
@@ -993,6 +1004,7 @@ def _fluxo(args, gancho, destino):
             dizer(f"Aviso: não substituí {i.rel}: {i.motivo}")
         for a in avisos_ap:
             dizer(f"Aviso: {a}")
+        passo_da_compactacao(settings, destino)
         return 0
 
     problemas = testar_hooks(repo, python)
@@ -1030,6 +1042,7 @@ def _fluxo(args, gancho, destino):
     dizer("Tudo certo; perfil preservado (rules/, local/ e memory/ intocados, hash igual antes e depois).")
     dizer(f"Para ver como voltar: {py_curto} {repo / 'instalar.py'} --voltar (simula); com --aplicar desfaz.")
     dizer("Abra uma sessão nova do Claude Code para os hooks valerem.")
+    passo_da_compactacao(settings, destino)
     if primeira_vez:
         dizer(f"Primeira vez nesta máquina: rode {py_curto} ~/.claude/kit/perfil.py (ou /kit-perfil)")
     return 0
