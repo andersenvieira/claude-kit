@@ -1,7 +1,6 @@
 ---
 name: kit-atualizar
-description: Atualiza o kit nesta máquina a partir do repositório (mostra o que muda e só aplica com ok).
-disable-model-invocation: true
+description: Atualiza o kit nesta máquina a partir do repositório (mostra o que muda e só aplica com ok). Use quando o dono disser "atualiza o kit".
 ---
 Atualiza só o kit. Nada fora da lista do kit muda, e o perfil local (`~/.claude/rules/maquina.md` e `~/.claude/local/`) fica como está.
 O clone baixado traz código novo (instalador e hooks). Por isso nada dele roda antes de o dono ver o que muda e dar ok.

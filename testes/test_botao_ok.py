@@ -229,6 +229,16 @@ class TestNaoGrava(Base):
         self.nao_grava(antes={"tool_use_id": "../../x"}, depois={"tool_use_id": "../../x"})
         self.nao_grava(depois={"tool_name": "Bash"})
 
+    def test_fora_de_um_projeto_grava_em_home_docs(self):
+        (self.home / "docs").mkdir()
+        (self.home / "solta").mkdir()
+        for n, cwd in enumerate((self.home, self.home / "solta"), 1):
+            with self.subTest(cwd=str(cwd)):
+                self.fluxo(antes={"cwd": str(cwd)}, depois={"cwd": str(cwd)})
+                linhas = self.linhas(self.home / "docs" / "aprovacoes.md")
+                self.assertEqual(len(linhas), n)
+                self.assertIn("| [máquina] ", linhas[-1])
+
     def test_fora_de_um_projeto_ou_na_producao(self):
         site = self.home / "www" / "meuapp"
         (site / ".git").mkdir(parents=True)
@@ -299,7 +309,8 @@ class TestAgenteNaoRodaOHook(unittest.TestCase):
                   "find . -name botao-ok.py -exec python3 {} +", "echo 'hooks/botao-ok.py' | xargs python3",
                   "bash <<'EOF'\nhooks/botao-ok.py\nEOF", "git status && (hooks/botao-ok.py)",
                   "< e.json python3 hooks/botao-ok.py", "cat hooks/botao-ok.py |\npython3", "echo $((1<<n))\npython3 hooks/botao-ok.py",
-                  "echo '<<X'\npython3 hooks/botao-ok.py\nX", "timeout 5 ./hooks/botao-ok.py"):
+                  "echo '<<X'\npython3 hooks/botao-ok.py\nX", "timeout 5 ./hooks/botao-ok.py",
+                  "perl -e 'exec(\"hooks/botao-ok.py\")'"):
             with self.subTest(comando=c):
                 self.assertEqual(self.decisao(c), "deny")
 

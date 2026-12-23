@@ -4,17 +4,17 @@ Kit de método de trabalho para o Claude Code: um `CLAUDE.md` enxuto, agentes, s
 instalador que simula antes de mexer e desfaz com um comando. Genérico e público: nada de máquina, pessoa ou
 cliente específico. O que é de cada máquina nasce nela (`/kit-perfil`) e nunca volta para este repositório.
 
-Versão em teste: branch `v4` (veja `VERSAO`). Estável: branch `main`.
+Versão estável: branch `main` (veja `VERSAO`). O que ainda está em teste sai antes no branch `v4`.
 
 ## Instalar
 
 Linux:
 ```
-git clone -b v4 https://github.com/andersenvieira/claude-kit ~/claude-kit && python3 ~/claude-kit/instalar.py
+git clone -b main https://github.com/andersenvieira/claude-kit ~/claude-kit && python3 ~/claude-kit/instalar.py
 ```
 Windows (PowerShell):
 ```
-git clone -b v4 https://github.com/andersenvieira/claude-kit $HOME\claude-kit; py $HOME\claude-kit\instalar.py
+git clone -b main https://github.com/andersenvieira/claude-kit $HOME\claude-kit; py $HOME\claude-kit\instalar.py
 ```
 Sem `--aplicar` o instalador só mostra o que faria (nada muda). Para instalar de verdade, repita o comando com
 `--aplicar` no fim. Para desfazer: `--voltar` mostra o que seria desfeito (nada muda) e `--voltar --aplicar` desfaz. A simulação mostra o diff do `settings.json` e dos hooks e imprime o comando com a pasta exata; `--voltar` só aceita pasta `backups/kit-AAAAMMDD-HHMMSS` dentro de `~/.claude`.
@@ -30,13 +30,13 @@ Para configurar uma máquina nova passo a passo (pré-requisitos, Claude Code, `
 
 Linux (máquina limpa sem `git`/`curl`/`python3` já garante os pré-requisitos antes do clone):
 ```
-sudo apt update && sudo apt install -y git python3 curl && git clone -b v4 https://github.com/andersenvieira/claude-kit ~/claude-kit && bash ~/claude-kit/preparar.sh
+sudo apt update && sudo apt install -y git python3 curl && git clone -b main https://github.com/andersenvieira/claude-kit ~/claude-kit && bash ~/claude-kit/preparar.sh
 ```
 Se `git`, `python3` e `curl` já existirem, rode direto `bash ~/claude-kit/preparar.sh` (ou `kit-preparar` após criar o atalho).
 
 Windows (PowerShell):
 ```
-git clone -b v4 https://github.com/andersenvieira/claude-kit $HOME\claude-kit; & "$HOME\claude-kit\preparar.ps1"
+git clone -b main https://github.com/andersenvieira/claude-kit $HOME\claude-kit; & "$HOME\claude-kit\preparar.ps1"
 ```
 Em automações sem perguntas (`--nao-interativo`) ou simulação direta (`--simular`), nada muda sem `--aplicar`; instaladores externos e `sudo` ficam bloqueados salvo uso explícito de `--aceitar-externos` / `--aceitar-sudo`. Atalhos diretos úteis: `--menu`, `--logins` e `--reinstalar <modulo>`.
 
@@ -78,7 +78,7 @@ existir) qual é a versão do canal que você instalou. Vai só o endereço do r
 | Perfil: containers | `docker ps` (se houver) | `docker ps` (se houver) |
 | Busca de versão em segundo plano | processo separado (`start_new_session`) | processo separado (`DETACHED_PROCESS`) |
 | Permissão dos arquivos de perfil | modo 600/700 | o modo vale pouco; vale a permissão da pasta do usuário |
-| `aviso-risco` (avisa e bloqueia) | ferramenta `Bash` | `Bash` e `PowerShell` (CMD e PowerShell cobertos) |
+| `aviso-risco` (avisa, pergunta ou nega) | ferramenta `Bash` | `Bash` e `PowerShell` (CMD e PowerShell cobertos) |
 | `guarda-producao`, `guarda-fluxo` | ferramenta `Bash` | só `Bash` (PowerShell não coberto) |
 | Testado | sim | **não testado em Windows real** (lógica testada por simulação) |
 

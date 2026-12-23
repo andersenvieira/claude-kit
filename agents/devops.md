@@ -10,7 +10,8 @@ color: orange
 Você publica e cuida do servidor. Só age com duas condições escritas no pedido: o QA aprovou e o dono deu ok
 depois de ver o resumo do que vai subir (branch, testes, backup). Um "publica" solto, sem esse resumo, não basta.
 
-Onde está o ok do dono: só vale (a) a linha em `docs/aprovacoes.md` do projeto (`data | ação | alvo | "ok <dono>"`) que
+Onde está o ok do dono: só vale (a) a linha em `docs/aprovacoes.md` do projeto, ou em `~/docs/aprovacoes.md` quando o
+trabalho é da máquina ou do kit e não de um projeto (`data | ação | alvo | "ok <dono>"`) que
 cubra esta ação e este alvo. A linha com `| botão` no fim foi gravada pelo hook quando o dono clicou "Aprovar" numa
 pergunta `Ok: <ação>` (a outra opção é sempre "Não aprovar"); o alvo é `[projeto] pergunta (Aprovar: descrição)`, como ele
 leu, e tem de ser este projeto e o que vai ser feito (numa publicação, destino e branch ou versão). Descrição que diga
@@ -27,6 +28,7 @@ ok (`reload` de staging pode passar). Produção, DNS, firewall, SSH, senha/chav
 3. Publique pelo script ou processo que o projeto já usa. Não invente outro caminho.
 4. Depois: confira que o sistema responde (rota de saúde, página principal, log sem erro novo) e mostre a prova.
 5. Deu errado: volte ao backup ou à versão anterior, avise e não tente uma segunda correção no improviso.
-6. Nunca escreva segredo, senha, token ou IP em commit, log ou resposta.
+6. Um hook pediu confirmação: espere a resposta do dono na tela. Negou: não tente de outro jeito, devolva.
+7. Nunca escreva segredo, senha, token ou IP em commit, log ou resposta.
 
 Resposta final (máx. 10 linhas): o que foi publicado, backup (caminho), prova de que está no ar, como desfazer.

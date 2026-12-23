@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## 4.0
+Versão definitiva: os hooks pedem consentimento na tela em vez de travar, e o dono não precisa do terminal.
+- `aviso-risco` com 3 respostas: o arriscado **pergunta** (botões), ler segredo é **negado com o caminho seguro** e o que
+  não tem volta (formatar, apagar sistema, zerar banco, mandar `.env` pela rede) é **negado sempre**. Antes, tudo era negado.
+  Num comando com vários riscos vale o mais grave. Sem ninguém para responder, a pergunta vira negação.
+- `guarda-fluxo` pergunta em commit e push no main (antes negava) e não confunde mais texto de heredoc com comando.
+- `guarda-docs` pergunta em dado pessoal (pode ser o contato público da empresa); segredo continua negado.
+- `botao-ok` registra o ok também fora de um projeto, em `~/docs/aprovacoes.md`; o `devops` aceita essa linha para
+  trabalho da máquina.
+- Comando novo `kit env <arquivo .env>`: mostra as chaves sem mostrar senha.
+- `kit-atualizar` atende também por fala ("atualiza o kit"), com os mesmos dois pedidos de ok.
+- README instala pelo `main`. Limite conhecido: não testado em Windows real.
+
 ## 4.0-beta.10
 Botão registra (branch `v4`, em teste): o dono aprova na tela e não digita nada no terminal.
 - Hook novo `botao-ok` (PreToolUse e PostToolUse do `AskUserQuestion`): pergunta com `header` `Ok: <ação>`, escolha

@@ -16,6 +16,7 @@ Como rodar: `python3 ~/.claude/kit/kit.py <comando>`. Atalho opcional no termina
 | `kit frente <nome>` | Cria `docs/frentes/<nome>.md` e põe no índice | `kit frente login "refazer a tela de login"` |
 | `kit concluir <nome>` | Frente terminada: arquiva e grava uma linha em `docs/historico.md` | `kit concluir login` |
 | `kit shot <url> [largura] [saida.png]` | Captura a tela com o chromium (largura padrão 390; compare também 1280) e mede: **reprova** (saída 1) se a página tiver rolagem lateral, texto cortado com "…" ou alvo de toque menor que 44 px (esta última só até 768 px de largura). Saída 2 uso errado, 3 sem chromium ou captura falhou. Sem o pipe de depuração do chromium, só captura e avisa "MEDIDA: indisponível". `<url>` só aceita `http://localhost`, `127.0.0.1`, domínio de staging (veja abaixo) ou arquivo da pasta do projeto atual (nunca `.env*`); o resto sai com 2 e a explicação | `kit shot https://reservas-staging.exemplo.test/ 390` |
+| `kit env <arquivo .env>` | Lista as chaves de um `.env` sem mostrar senha: só configuração comum (`APP_ENV`, `APP_URL`, `DB_HOST`...) aparece com valor; o resto sai como `(preenchida)` ou `(vazia)` | `kit env ~/dev/meuprojeto/.env` |
 | `kit migrar` | Mostra como os `ESTADO_*.md` antigos virariam frentes; com `--aplicar`, cria (não apaga nada) | `kit migrar --aplicar` |
 
 ### Captura de tela (`kit shot`)
@@ -52,7 +53,10 @@ Apelidos (`apelidos:` no cabeçalho) são outros jeitos de chamar: "fila card", 
 
 ## Automático (hooks)
 - `botao-ok`: o Claude pergunta `Ok: <ação>` e você clica em `Aprovar`; o ok fica registrado em
-  `docs/aprovacoes.md` do projeto, sem digitar nada. O nome na linha é a chave `"dono"` do `config.json`.
+  `docs/aprovacoes.md` do projeto (ou em `~/docs/aprovacoes.md`, fora de um projeto), sem digitar nada. O nome na linha é a chave `"dono"` do `config.json`.
+- `aviso-risco`: comando arriscado aparece como pergunta, com botões para aprovar ou negar. O que não tem volta (formatar,
+  zerar banco) é negado sempre; ler senha é negado e o Claude usa o `kit env`.
+- `guarda-fluxo`: commit ou push direto no main pergunta antes.
 - `guarda-producao`: comando ou edição que grava na pasta de produção pergunta ao dono antes. Ler e
   publicar pelo `deploy.sh` passam. O kit também não grava `docs/` na produção (`migrar`, `iniciar`, `frente`).
 - `projeto-citado`: você citou um projeto, ele acrescenta uma linha com pastas, situação e onde está o Falta.

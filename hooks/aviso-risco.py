@@ -5,8 +5,11 @@ Com `permissions.defaultMode: bypassPermissions` quase nada pede confirmação.
 Este hook (PreToolUse, matcher Bash|PowerShell) compensa isso: olha o comando prestes a
 rodar e, se bater num padrão arriscado, mostra um aviso curto ao usuário.
 
-Avisa (systemMessage) nos padrões de risco e BLOQUEIA (permissionDecision "deny")
-só os catastróficos listados em BLOQUEAR. Comando sem risco: sai calado.
+Avisa (systemMessage) nos padrões de risco. No que está em BLOQUEAR a resposta depende do motivo (veja `resposta`):
+- PERGUNTA ao dono (permissionDecision "ask", botões na tela): arriscado, mas pode ser o que ele quer;
+- NEGA e ensina o caminho (REFAZER): há um jeito seguro que o agente segue sozinho, sem parar o dono;
+- NEGA sempre (NUNCA): não tem volta (formatar, apagar o sistema, zerar banco, mandar segredo pela rede).
+Comando sem risco: sai calado. Sem ninguém para responder (claude -p, cron), a pergunta vira negação.
 
 Limite honesto: é um filtro por texto que pega o erro e o descuido. Não é proteção contra injeção nem contra
 quem quer contornar (variável, alias, base64, nome montado em pedaços). O que está entre aspas ou num heredoc
@@ -39,9 +42,9 @@ _SEGREDO = re.compile(r"(?i)(senha|password|passwd|token|secret|api[_-]?key)(\s*
 LIMITE_COMANDO = 16 * 1024
 ORCAMENTO_S = 1.5
 MAX_ATRIBUICOES = 16  # "A=1 B=2 ... comando": até 16 atribuições antes do comando; com mais, o comando fica fora do padrão
-MSG_GRANDE = "comando grande demais para conferir (mais de 16 KB): divida em partes menores ou peça ok ao dono"
-MSG_TRECHO = "um trecho do comando é longo demais para conferir (mais de 2000 caracteres seguidos): divida em partes menores ou peça ok ao dono"
-MSG_DEMOROU = "a conferência do comando passou do tempo: divida em partes menores ou peça ok ao dono"
+MSG_GRANDE = "comando grande demais para conferir (mais de 16 KB): divida em partes menores"
+MSG_TRECHO = "um trecho do comando é longo demais para conferir (mais de 2000 caracteres seguidos): divida em partes menores"
+MSG_DEMOROU = "a conferência do comando passou do tempo: divida em partes menores"
 # Dentro de um mesmo comando ("rm ... -rf", "git push ... --force"), o regex olha no máximo TRECHO_MAX caracteres adiante.
 # Sem esse teto, "rm rm rm ..." (uma palavra repetida) faz o regex reler o resto do texto a cada repetição (tempo quadrático).
 TRECHO_MAX = 2000
@@ -192,17 +195,17 @@ BLOQUEAR = [
     (_P + r"chmod\s+-R\s+[0-7]*7\s+/(\s|$)", "chmod -R aberto na raiz"),
     # php [opções] [caminho/]artisan, ou ./artisan direto: com caminho e com opções do php (-d x) também;
     # e o mesmo pelo Sail ("sail artisan", "sail php artisan") e dentro do contêiner (docker [compose] exec|run ...)
-    (_P + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco (regra: nunca sem pedido e backup)"),
-    (_P + r"sail\s+" + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco pelo Sail (regra: nunca sem pedido e backup)"),
+    (_P + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco (regra: nunca)"),
+    (_P + r"sail\s+" + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco pelo Sail (regra: nunca)"),
     (_P + r"docker(?:-compose|\s+compose)?\b[^;&|\n]{0,300}?\s(?:exec|run)\s[^;&|\n]{0,300}?\s" + _ARTISAN_PHP + _ARTISAN_SUB,
-     "reinicializa o banco dentro do contêiner (regra: nunca sem pedido e backup)"),
+     "reinicializa o banco dentro do contêiner (regra: nunca)"),
 ]
 # (_P, _RM e _PREFIXO ficam definidos antes de PADROES.)
 BLOQUEAR_EXTRA = [
     # apagar dados
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdrop\s+(?:database|schema)\b", "DROP DATABASE/SCHEMA"),
     (_P + r"mysqladmin\b[^;&|]*\bdrop\b", "mysqladmin drop"),
-    (r"\b(?:mysql|mariadb|psql)\b[^|]*\btruncate\b", "TRUNCATE em banco (regra: nunca sem pedido e backup)"),
+    (r"\b(?:mysql|mariadb|psql)\b[^|]*\btruncate\b", "TRUNCATE em banco (regra: nunca)"),
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdelete\s+from\s+[\w.`\"]+\s*(?:;|\"|'|$)", "DELETE sem WHERE"),
     (r"\bredis-cli\b[^;&|]*\bflush(?:all|db)\b", "redis flush"),
     (r"\bcrontab\b[^;&|]*\s-r\b", "crontab -r apaga todas as rotinas"),
@@ -253,7 +256,9 @@ BLOQUEAR_EXTRA += [
     (_P + r"systemctl\s+(?:--user\s+)?(?:stop|kill|restart)\s+[^;&|]*\b(?:claude|remote-control|tmux)", "parar o serviço da sessão remota"),
 ]
 BLOQUEAR_EXTRA += [
-    (_P + r"(?:cat|less|more|head|tail|cp|scp|base64|xxd|strings|grep|egrep|fgrep|rg|awk|sed|cut|nl|tac|od)\b" + _ARG_CITADO + _ENV, "ler .env pelo Bash (segredo)"),
+    (_P + r"(?:cat|less|more|head|tail|base64|xxd|strings|grep|egrep|fgrep|rg|awk|sed|cut|nl|tac|od)\b" + _ARG_CITADO + _ENV, "ler .env pelo Bash (segredo)"),
+    (_P + r"scp\b" + _ARG_CITADO + _ENV, "mandar .env pela rede (segredo)"),
+    (_P + r"cp\b" + _ARG_CITADO + _ENV, "copiar ou mover .env (o arquivo tem as senhas do projeto)"),
 ]
 # Gravar .env pelo shell e mandar o arquivo pela rede. O que é permitido (".env.<ambiente de teste>" dentro de ~/dev/<proj>,
 # sem imprimir valor) é retirado do comando ANTES por liberar_env(); o que sobrar aqui é bloqueado.
@@ -299,10 +304,10 @@ _ALVO_WIN = (r"(?<![\w.\\/-])[\"']?(?:"
 _REC_PS = r"(?=[^;&|\n]*\s-r(?:e\w*)?(?=[\s:]|$))"
 _REC_CMD = r"(?=[^;&|\n]*\s/s\b)"
 _SEG_WIN = (r"(?:\.ssh[\\/]id_\w+\b(?!\.pub)|_rsa\b(?!\.pub)|\.credentials\.json|\.claude[\\/]\.api-key"
-            r"|(?:^|[\s\\/\"'])\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])"
             r"|(?:appdata|user\sdata|profiles)[^;&|\n]*(?:cookies|login\sdata|logins\.json|key4\.db|web\sdata|local\sstate))")
-_LER_WIN = (r"(?:get-content|gc|type|cat|more|less|select-string|sls|copy-item|copy|cp|xcopy|robocopy|certutil"
-            r"|get-item|get-itemproperty|move-item|mv|move|base64|strings)")
+_ENV_WIN = r"(?:^|[\s\\/\"'])\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])"
+_LER_WIN = r"(?:get-content|gc|type|cat|more|less|select-string|sls|certutil|get-item|get-itemproperty|base64|strings)"
+_COPIA_WIN = r"(?:copy-item|copy|cp|xcopy|robocopy|move-item|mv|move)"
 BLOQUEAR_WINDOWS = [
     # apagar em massa
     (_PW + r"(?:remove-item|ri|rm|rmdir|rd|del|erase)\b" + _REC_PS + r"[^;&|\n]*" + _ALVO_WIN,
@@ -352,17 +357,19 @@ BLOQUEAR_WINDOWS = [
     # política de execução
     (_PW + r"set-executionpolicy\b[^;&|\n]*\b(?:bypass|unrestricted)\b", "Set-ExecutionPolicy Bypass/Unrestricted"),
     # segredo pelo shell
-    (_PW + _LER_WIN + r"\b[^;&|\n]*" + _SEG_WIN, "ler chave/credencial/cookie pelo shell"),
+    (_PW + r"(?:" + _LER_WIN + "|" + _COPIA_WIN + r")\b[^;&|\n]*" + _SEG_WIN, "ler chave/credencial/cookie pelo shell"),
+    (_PW + _LER_WIN + r"\b[^;&|\n]*" + _ENV_WIN, "ler .env pelo shell (segredo)"),
+    (_PW + _COPIA_WIN + r"\b[^;&|\n]*" + _ENV_WIN, "copiar ou mover .env (o arquivo tem as senhas do projeto)"),
 ]
 BLOQUEAR += BLOQUEAR_WINDOWS
 
 _FLAGS = re.IGNORECASE | re.MULTILINE
 
 
-def _grupo_por_prefixo(brutos, prefixo):
+def _grupo_por_prefixo(brutos, prefixo, so=None):
     """Junta numa regex só todos os padrões que começam com o mesmo prefixo de posição de comando: o prefixo (a parte
     cara) é conferido uma vez por posição do texto, e não uma vez por padrão. Devolve (regex, índices em BLOQUEAR)."""
-    indices = [k for k, (p, _) in enumerate(brutos) if p.startswith(prefixo)]
+    indices = [k for k, (p, m) in enumerate(brutos) if p.startswith(prefixo) and (so is None or m in so)]
     restos = ["(?:" + brutos[k][0][len(prefixo):] + ")" for k in indices]
     return re.compile(prefixo + "(?:" + "|".join(restos) + ")", _FLAGS), frozenset(indices)
 
@@ -371,6 +378,7 @@ def _grupo_por_prefixo(brutos, prefixo):
 # Quem casa continua sendo achado um a um (na ordem de BLOQUEAR), então a mensagem não muda.
 BLOQUEAR = [(_teto(p), m) for p, m in BLOQUEAR]
 _GRUPOS_BLOQUEAR = [_grupo_por_prefixo(BLOQUEAR, pre) for pre in (_P, _PW)]
+_BRUTOS_BLOQUEAR = BLOQUEAR
 BLOQUEAR = [(re.compile(p, _FLAGS), m) for p, m in BLOQUEAR]
 _BLOQUEAR_DO_KIT = BLOQUEAR
 
@@ -672,7 +680,8 @@ MSG_BOTAO = "botao-ok é o hook que registra o ok do dono: só o Claude Code o r
 # Olha comando a comando (aspas de texto não separam nada): só bloqueia quem roda o arquivo, não quem cita o nome.
 _BOTAO_CORTE = re.compile(r"[<>]&|&>|>\||\|\||&&|\|&|[;&|\n()`]")
 _BOTAO_PALAVRA = re.compile(r"""(?:"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'\\])+""")
-_BOTAO_INTERPRETE = re.compile(r"(?:python[\d.]*w?|pypy[\d.]*|py|(?:ba|z|da|k|c|fi)?sh|source|\.|eval|exec|pwsh|powershell|iex)"
+_BOTAO_INTERPRETE = re.compile(r"(?:python[\d.]*w?|pypy[\d.]*|py|(?:ba|z|da|k|c|fi)?sh|source|\.|eval|exec|pwsh|powershell|iex"
+                               r"|perl|ruby|node|php)"
                                r"(?:\.exe)?")
 _BOTAO_ENVOLVE = frozenset(("sudo", "doas", "su", "env", "nohup", "nice", "ionice", "timeout", "setsid", "stdbuf", "flock",
                             "command", "builtin", "xargs", "parallel", "watch", "busybox", "time", "coproc", "if", "then",
@@ -1219,7 +1228,7 @@ def _env_disfarcado(cmd, cwd):
 
 def _analisar_com_env(comando, cwd):
     r = _analisar(liberar_env(comando, cwd))
-    if r and r[0] == "deny":
+    if _decidido(r):
         return r
     motivo = _env_disfarcado(comando, cwd)
     if motivo:
@@ -1312,7 +1321,7 @@ def _com_prazo(f, *args):
 def _analisar(comando):
     spans, corpos = trechos_de_texto(comando)
     r = _confere_bloqueio(comando, spans, corpos)
-    if r:
+    if _decidido(r):  # se só pergunta, segue conferindo: o ok do dono não pode esconder um risco mais grave no mesmo comando
         return r
     if "aprovacoes" in comando and any(casa_fora_do_texto(rx, sem_corpo_de_heredoc(comando, corpos), spans)
                                        for rx in _ESCRITA_APROVACOES):
@@ -1328,29 +1337,110 @@ def _analisar(comando):
             return ("deny", MSG_TRECHO)
         if curto != comando:
             spans2, corpos2 = trechos_de_texto(curto)
-            r = _confere_bloqueio(curto, spans2, corpos2)
-            if r:
-                return r
+            r2 = _confere_bloqueio(curto, spans2, corpos2)
+            r = r2 if _decidido(r2) else (r or r2)
+    if r:
+        return r
     mensagem = avaliar(comando)
     return ("warn", mensagem) if mensagem else None
 
 
+# ---- O que fazer com cada motivo de BLOQUEAR ----
+# Motivo novo que não estiver aqui vira pergunta ao dono. O teste confere que todo nome destas listas existe.
+NUNCA = frozenset((
+    "rm recursivo em diretório de sistema/home", "rm recursivo em dados/home/.git",
+    "sudo com comando destrutivo de disco", "formatação/apagamento de disco", "escrita bruta em dispositivo",
+    "redirecionamento para disco", "find -delete na raiz", "chmod -R aberto na raiz", "chmod/chown -R na raiz",
+    "mv de diretório de sistema/home", "fork bomb", "kill -9 no init",
+    "reinicializa o banco (regra: nunca)", "reinicializa o banco pelo Sail (regra: nunca)",
+    "reinicializa o banco dentro do contêiner (regra: nunca)", "TRUNCATE em banco (regra: nunca)",
+    "truncate em arquivo de banco", "DROP DATABASE/SCHEMA", "mysqladmin drop", "mandar .env pela rede (segredo)",
+    # Windows
+    "Remove-Item recursivo em raiz de unidade, Windows, Users ou pasta pessoal",
+    "rd/rmdir /s em raiz de unidade, Windows, Users ou pasta pessoal",
+    "del em raiz de unidade, Windows, Users ou pasta pessoal",
+    "Get-ChildItem | Remove-Item em raiz, Windows, Users ou pasta pessoal",
+    "formata ou apaga disco/partição", "diskpart (partições)", "format de unidade",
+    "robocopy /mir ou /purge apaga o destino (raiz, Windows, Users ou pasta pessoal)",
+    "Stop-Process em todos os processos",
+))
+_VER_ENV = ("para ver quais chaves existem sem mostrar senha, rode `python3 ~/.claude/kit/kit.py env <arquivo>` "
+            "(no Windows, `py`). Precisa do valor de um segredo: explique ao dono e use o cofre dele")
+_VER_CHAVE = ("ssh, git, gpg e rclone usam a chave sem você ler o arquivo; para identificar uma chave, leia a `.pub` "
+              "ou use `ssh-keygen -lf`. Precisa mesmo do valor: explique ao dono e use o cofre dele")
+REFAZER = {
+    "ler chave/credencial pelo Bash": _VER_CHAVE,
+    "ler chave/credencial/cookie pelo shell": _VER_CHAVE,
+    "ler .env pelo Bash (segredo)": _VER_ENV,
+    "ler .env pelo shell (segredo)": _VER_ENV,
+    "ler .env por redireção (segredo)": _VER_ENV,
+    "ler .env pelo dd (segredo)": _VER_ENV,
+    "ler .env de um commit pelo git (segredo)": _VER_ENV,
+    "ler .env pelo curl file: (segredo)": _VER_ENV,
+    "ler .env por curinga (segredo): use o nome do arquivo que você quer": _VER_ENV,
+    "ler .env por um link (segredo)": _VER_ENV,
+    "curl file: com %xx, chaves ou curinga pode esconder um .env: escreva o caminho por extenso": "",
+    MSG_GRANDE: "", MSG_TRECHO: "", MSG_DEMOROU: "", MSG_APROVACOES: "", MSG_BOTAO: "",
+}
+
+
+def _peso(motivo):
+    """0 nunca, 1 refazer, 2 perguntar. Num comando com vários riscos vale o mais grave."""
+    return 0 if motivo in NUNCA else 1 if motivo in REFAZER else 2
+
+
+def _decidido(r):
+    """True se a decisão já é negar; pergunta ou aviso ainda podem perder para algo mais grave."""
+    return bool(r) and r[0] == "deny" and _peso(r[1]) < 2
+
+
+# Mesmo atalho de velocidade, só com os motivos graves (os que valem mais que um risco que apenas pergunta).
+_GRUPOS_GRAVES = [_grupo_por_prefixo(_BRUTOS_BLOQUEAR, pre, NUNCA | set(REFAZER)) for pre in (_P, _PW)]
+
+
+def _sem_chance(grupos, visivel, spans):
+    """Índices de BLOQUEAR que nem precisam ser testados: a regex do grupo inteiro não casa."""
+    fora = set()
+    for grupo, indices in grupos:
+        if not casa_fora_do_texto(grupo, visivel, spans):
+            fora |= indices
+    return fora
+
+
+def resposta(motivo):
+    """(permissionDecision, texto) para um motivo de BLOQUEAR."""
+    if motivo in NUNCA:
+        return "deny", ("Bloqueado pelo aviso-risco: " + motivo + ". Não tem volta e não há ok que libere pelo agente: "
+                        "não tente de outro jeito. Explique ao dono e proponha um caminho com backup.")
+    if motivo in REFAZER:
+        caminho = REFAZER[motivo]
+        return "deny", "Bloqueado pelo aviso-risco: " + motivo + "." + (" Siga assim: " + caminho + "." if caminho else "")
+    return "ask", "aviso-risco: " + motivo + ". Aprovar roda este comando agora; na dúvida, negue."
+
+
 def _confere_bloqueio(cmd, spans, corpos):
     visivel = sem_corpo_de_heredoc(cmd, corpos)
-    pular = set()
-    if BLOQUEAR is _BLOQUEAR_DO_KIT:  # (o teste troca a lista por outra: aí vale a lista nova, sem atalho)
-        for grupo, indices in _GRUPOS_BLOQUEAR:
-            if not casa_fora_do_texto(grupo, visivel, spans):
-                pular |= indices
+    do_kit = BLOQUEAR is _BLOQUEAR_DO_KIT  # (o teste troca a lista por outra: aí vale a lista nova, sem atalho)
+    pular = _sem_chance(_GRUPOS_BLOQUEAR, visivel, spans) if do_kit else set()
+    if do_kit and any(not indices <= pular for _, indices in _GRUPOS_BLOQUEAR):
+        pular |= _sem_chance(_GRUPOS_GRAVES, visivel, spans)
+    achado = None
     for k, (padrao, motivo) in enumerate(BLOQUEAR):
-        if k not in pular and casa_fora_do_texto(padrao, visivel, spans):
-            registrar(motivo, cmd)
-            return ("deny", motivo)
-    return None
+        if k in pular or (achado and _peso(motivo) >= _peso(achado)):
+            continue
+        if casa_fora_do_texto(padrao, visivel, spans):
+            achado = motivo
+            if motivo in NUNCA:
+                break
+    if not achado:
+        return None
+    registrar(achado, cmd)
+    return ("deny", achado)
 
 
 def decidir(dados):
-    """None (sem risco) | ("deny", motivo) | ("warn", mensagem). Só olha as ferramentas Bash e PowerShell.
+    """None (sem risco) | ("deny", motivo) | ("warn", mensagem). "deny" aqui é "não deixe passar calado": quem escolhe
+    entre perguntar e negar é `resposta(motivo)`. Só olha as ferramentas Bash e PowerShell.
     Comando maior que LIMITE_COMANDO nem é analisado: vira "revisar" (deny curto). Estourou ORCAMENTO_S: idem."""
     if not isinstance(dados, dict):
         return None
@@ -1385,9 +1475,9 @@ def main():
     if r is None:
         return
     if r[0] == "deny":
+        decisao, texto = resposta(r[1])
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-              "permissionDecision": "deny",
-              "permissionDecisionReason": "Bloqueado pelo aviso-risco: " + r[1] + ". Peça ao usuário."}},
+              "permissionDecision": decisao, "permissionDecisionReason": texto}},
               ensure_ascii=False))
     else:
         print(json.dumps({"systemMessage": "⚠ " + r[1]}, ensure_ascii=False))

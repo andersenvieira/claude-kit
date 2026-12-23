@@ -6,6 +6,7 @@ anota as perguntas. PostToolUse: grava só se a chamada foi anotada, se não é 
 cabeçalho "Ok: <ação>", escolha única, só as opções "Aprovar" (sem prévia) e "Não aprovar" e a resposta é "Aprovar".
 Linha: `data | ação | [projeto] pergunta (Aprovar: descrição) | "ok <dono>" | botão` (<dono>: chave "dono" do config
 do kit). O projeto vai na linha, e não é exigido na pergunta, porque ação de servidor ("Reiniciar o nginx?") não cita pasta.
+Fora de um projeto (trabalho da máquina, conversa aberta na home), a linha vai para ~/docs/aprovacoes.md, se ~/docs existir.
 Qualquer dúvida = não grava. Não é barreira contra quem controla o shell ou o programa que mostra a pergunta."""
 import datetime
 import hashlib
@@ -132,7 +133,8 @@ def config_do_kit():
 
 
 def raiz_do_projeto(cwd, prod):
-    """A pasta com .git ou docs/ mais próxima da atual. Nunca a home, a raiz do disco nem a produção."""
+    """A pasta com .git ou docs/ mais próxima da atual; sem projeto, a home (se tiver docs/). Nunca a raiz do disco
+    nem a produção."""
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
         return None
     atual = Path(os.path.realpath(cwd))
@@ -143,7 +145,7 @@ def raiz_do_projeto(cwd, prod):
     home = Path(os.path.realpath(os.path.expanduser("~")))
     for pasta in (atual, *atual.parents):
         if pasta == home or pasta == pasta.parent:
-            return None
+            return home if (home / "docs").is_dir() else None
         if (pasta / ".git").exists() or (pasta / "docs").is_dir():
             return pasta
     return None
@@ -202,13 +204,13 @@ def depois(dados):
     cfg = config_do_kit()
     raiz = raiz_do_projeto(dados.get("cwd"), cfg.get("prod"))
     if not raiz:
-        msg = "botão: ok não registrado, a pasta atual não é de um projeto (com .git ou docs/) fora da produção."
+        msg = "botão: ok não registrado, a pasta atual é de produção ou não há projeto (com .git ou docs/) nem ~/docs."
         return aviso(msg + " Entre na pasta do projeto e pergunte de novo.", msg)
     dono = limpar(str(cfg.get("dono") or "").replace('"', "")) or "dono"
     hoje = datetime.date.today().isoformat()
     acoes = [limpar(p["header"][len(MARCA):]) for p in ok]
     try:
-        projeto = limpar(raiz.name)
+        projeto = "máquina" if raiz == Path(os.path.realpath(os.path.expanduser("~"))) else limpar(raiz.name)
         arq = gravar(raiz, [f'{hoje} | {acao} | [{projeto}] {o_que(p)} | "ok {dono}" | botão'
                             for acao, p in zip(acoes, ok)])
     except OSError as e:

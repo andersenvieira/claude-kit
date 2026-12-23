@@ -6,7 +6,9 @@ settings.local.json e em hooks/ da pasta do Claude (~/.claude ou CLAUDE_CONFIG_D
 do kit; o agente não as muda sozinho (o instalador escreve por fora, com backup).
 Também pede ok para gravar docs/aprovacoes.md (o ok durável do dono): o agente não se autoaprova.
 
-Kit roteamento F1. NEGA: segredo ou dado pessoal no texto novo; Write sobre
+Também pede ok para dado pessoal (CPF, telefone) no texto novo: pode ser o contato público da empresa.
+
+Kit roteamento F1. NEGA: segredo no texto novo; Write sobre
 ESTADO_*.md que já existe (use Edit); `assunto:` diferente do que já está no arquivo; Edit que
 acrescenta um 2º `ultimo:` num ESTADO (assunto misturado). SÓ AVISA: arquivo > 12 KB, `ultimo:` com
 data futura.
@@ -87,9 +89,10 @@ def avaliar(dados, hoje=None):
     if "/docs/" not in caminho.replace("\\", "/"):
         return None
     novo = "\n".join(textos(ti, nome))
-    for padrao, rotulo in SEGREDOS + PII:
+    for padrao, rotulo in SEGREDOS:
         if re.search(padrao, novo):
             return ("deny", rotulo + " no texto novo de " + Path(caminho).name + ". Tire do documento; segredo vai pro cofre.")
+    pessoal = next((rotulo for padrao, rotulo in PII if re.search(padrao, novo)), None)
     arq = Path(caminho)
     existe = arq.is_file()
     if nome == "Write" and existe and re.fullmatch(r"ESTADO_.*\.md", arq.name):
@@ -116,6 +119,8 @@ def avaliar(dados, hoje=None):
         depois = atual.replace(ti.get("old_string") or "", ti.get("new_string") or "", 1)
         if conta(atual) >= 1 and conta(depois) > conta(atual):
             return ("deny", "%s já tem `ultimo:`; um 2º indica assunto misturado. Atualize o `ultimo:` existente ou crie ESTADO próprio." % arq.name)
+    if pessoal:  # por último: o que é negado acima não vira pergunta
+        return ("ask", pessoal + " no texto novo de " + arq.name + ". Aprove só se for público (ex.: contato da empresa).")
     return ("warn", "; ".join(avisos)) if avisos else None
 
 

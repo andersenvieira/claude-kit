@@ -13,6 +13,7 @@ Lista de comandos com exemplos: COMANDOS.md na raiz do kit.
   kit shot <url> [largura] [saida.png]
                          captura a tela com o chromium (padrão 390 px) e reprova rolagem lateral, texto cortado
                          com "…" e alvo de toque menor que 44 px (saída 0 ok, 1 reprovou, 2 uso, 3 sem chromium)
+  kit env <arquivo .env> lista as chaves sem mostrar senha: só configuração comum (APP_ENV, DB_HOST...) aparece
 """
 import base64
 import json
@@ -781,8 +782,62 @@ def cmd_shot(args):
     return 0
 
 
+# ---- kit env: ver um .env sem expor segredo ----
+ENV_VISIVEIS = frozenset((
+    "APP_NAME", "APP_ENV", "APP_DEBUG", "APP_URL", "APP_LOCALE", "APP_TIMEZONE", "DB_CONNECTION", "DB_HOST", "DB_PORT",
+    "DB_DATABASE", "CACHE_STORE", "CACHE_DRIVER", "QUEUE_CONNECTION", "SESSION_DRIVER", "FILESYSTEM_DISK",
+    "BROADCAST_CONNECTION", "MAIL_MAILER", "LOG_CHANNEL", "LOG_LEVEL"))
+_ENV_LINHA = re.compile(r"\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=(.*)", re.DOTALL)
+_ENV_VALOR_SIMPLES = re.compile(r"[\w.:/ -]{1,120}")  # sem @ nem ?: endereço com usuário, senha ou token fica oculto
+
+
+def linhas_do_env(texto):
+    """["CHAVE=valor" ou "CHAVE=(preenchida|vazia)"]. Continuação de valor com várias linhas nunca é impressa."""
+    saida, aberta = [], ""
+    for linha in texto.splitlines():
+        if aberta:  # dentro de um valor entre aspas que começou em outra linha
+            if aberta in linha.replace("\\" + aberta, ""):
+                aberta = ""
+            continue
+        m = _ENV_LINHA.fullmatch(linha)
+        if not m:
+            continue
+        chave, valor = m.group(1), m.group(2).strip()
+        if valor[:1] in ("'", '"'):
+            aspas, resto = valor[0], valor[1:].replace("\\" + valor[0], "")
+            aberta = "" if aspas in resto else aspas
+            valor = resto.split(aspas)[0]
+        else:
+            valor = re.split(r"(?:^|\s+)#", valor)[0].strip()
+        if not valor and not aberta:
+            saida.append(f"{chave}=(vazia)")
+        elif chave in ENV_VISIVEIS and not aberta and _ENV_VALOR_SIMPLES.fullmatch(valor):
+            saida.append(f"{chave}={valor}")
+        else:
+            saida.append(f"{chave}=(preenchida)")
+    return saida
+
+
+def cmd_env(args):
+    if len(args) != 1:
+        print("uso: kit env <arquivo .env>", file=sys.stderr)
+        return 2
+    arq = Path(args[0]).expanduser()
+    if not re.fullmatch(r"\.env(\.[\w-]+)*", arq.name):
+        print("kit env só abre arquivo .env (ou .env.<ambiente>).", file=sys.stderr)
+        return 2
+    try:
+        texto = arq.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        print(f"não consegui abrir {arq}: {e.strerror}", file=sys.stderr)
+        return 1
+    print("\n".join(linhas_do_env(texto)) or "(sem chaves)")
+    return 0
+
+
 COMANDOS = {"onde": cmd_onde, "projetos": cmd_projetos, "pendencias": cmd_pendencias, "conferir": cmd_conferir,
-            "iniciar": cmd_iniciar, "frente": cmd_frente, "concluir": cmd_concluir, "migrar": cmd_migrar, "shot": cmd_shot}
+            "iniciar": cmd_iniciar, "frente": cmd_frente, "concluir": cmd_concluir, "migrar": cmd_migrar, "shot": cmd_shot,
+            "env": cmd_env}
 
 
 def main(argv):

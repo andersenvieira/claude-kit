@@ -196,8 +196,11 @@ class TestSkillsEAgentes(unittest.TestCase):
             self.assertEqual(f.get("name"), p.parent.name, p)
             self.assertTrue(f.get("description"), p)
 
-    def test_kit_atualizar_e_kit_perfil_so_por_comando(self):
-        for nome in ("kit-atualizar", "kit-perfil", "kit-coletar"):
+    def test_kit_perfil_e_coletar_so_por_comando_e_atualizar_tambem_por_fala(self):
+        atualizar = (RAIZ / "skills" / "kit-atualizar" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("disable-model-invocation", atualizar)
+        self.assertEqual(atualizar.count("Pergunte (AskUserQuestion)"), 2, "baixar e aplicar pedem ok")
+        for nome in ("kit-perfil", "kit-coletar"):
             f = self.frontmatter(RAIZ / "skills" / nome / "SKILL.md")
             self.assertEqual(f.get("disable-model-invocation"), "true", nome)
 

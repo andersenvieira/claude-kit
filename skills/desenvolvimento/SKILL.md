@@ -29,7 +29,7 @@ O gerente (sessão principal) conduz. Cada etapa tem um dono e um critério de s
 ## Regras
 - Pedido pequeno e claro (até 2 arquivos, sem regra nova): o gerente faz e o `qa` valida. Pule 1, 2 e 3 da tabela, mas siga os 6 passos do padrão de mudança.
 - Trabalhe num branch por entrega (`feat/<assunto>` ou `fix/<assunto>`), nunca direto no main. O hook `guarda-fluxo`
-  barra commit e push no main.
+  pergunta ao dono antes de commit ou push no main.
 - Commits pequenos, mensagem dizendo o que mudou. Ao fim do QA, abra um pull request com o veredito do QA na descrição.
 - Publicou: o `devops` cria a tag de versão (`v1.4.0`: o 1º número para mudança que quebra, o 2º para funcionalidade,
   o 3º para correção) e uma linha no `CHANGELOG.md`.

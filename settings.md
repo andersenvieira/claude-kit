@@ -39,9 +39,20 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    o `aviso-risco` instalado.
 7. O `guarda-docs` pede o ok do dono para qualquer edição, pelo agente, do `settings.json`, do `settings.local.json`
    e dos hooks instalados em `~/.claude/hooks/` (são as proteções do kit). O instalador escreve por fora, com backup.
-8. Limites do `aviso-risco` (é um filtro por texto, feito para errar para o lado de pedir ok):
+8. O que o `aviso-risco` responde (4.0). Num comando com vários riscos vale o mais grave:
+   - **Pergunta** (botões na tela, no computador ou no celular): arriscado, mas pode ser o que o dono quer. Reiniciar a máquina,
+     `crontab -r`, firewall, `docker compose down -v`, `--force` no main, copiar, mover ou gravar `.env`, derrubar a sessão.
+   - **Nega e ensina o caminho**: ler `.env` (use `kit env <arquivo>`), ler chave privada (use a `.pub` ou `ssh-keygen -lf`),
+     comando grande demais (divida). O agente segue sozinho, sem parar o dono.
+   - **Nega sempre**: formatar disco, apagar sistema ou home, zerar banco (`migrate:fresh`, `db:wipe`, `DROP DATABASE`, `TRUNCATE`),
+     mandar `.env` pela rede. Não há botão que libere.
+   - A pergunta aparece mesmo em `bypassPermissions` e no modo automático (testado com `claude -p` no 2.1.337). Sem ninguém
+     para responder (`claude -p`, cron), ela vira negação.
+   - `guarda-fluxo` pergunta em commit e push no main; `guarda-producao` pergunta ao gravar na produção; `guarda-docs` pergunta
+     em dado pessoal e nega segredo.
+   Limites (é um filtro por texto, feito para errar para o lado de perguntar):
    - Comando com mais de 16 KB (16384 caracteres) não é analisado: o hook nega com "comando grande demais" e pede para
-     dividir em partes menores ou pedir ok ao dono. A decisão fica no log `~/.claude/state/aviso-risco-bloqueios.log`.
+     dividir em partes menores. A decisão fica no log `~/.claude/state/aviso-risco-bloqueios.log`.
    - A análise inteira tem 1,5 s no Linux/macOS (alarme do sistema); passou disso, nega com "passou do tempo". No
      Windows não há alarme: lá vale só o limite de tamanho. O `settings.json` dá 5 s ao hook.
    - Até 16 atribuições antes do comando (`A=1 B=2 ... comando`); com mais, o comando fica fora do padrão.
@@ -52,7 +63,8 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
      demais para conferir". Heredoc e texto entre aspas não contam.
    - `php artisan`, `sail artisan` e `docker [compose] exec|run ... php artisan` com `migrate:fresh`, `migrate:refresh` ou
      `db:wipe` são bloqueados.
-9. Fluidez (beta.8), o que o `aviso-risco` e as guardas deixam passar. O resto continua como antes.
+9. Fluidez (beta.8), o que o `aviso-risco` e as guardas deixam passar. Abaixo, "bloqueia" quer dizer "não passa calado": o item 8
+   diz se pergunta ou nega.
    - `.env` citado como endereço (`curl https://site/.env`, `test`) não bloqueia, nem `grep` só das chaves sem segredo
      (`APP_DEBUG`, `APP_ENV`, `APP_URL`, `APP_NAME`). Ler o conteúdo de um `.env` de verdade (cat, head, grep de outra chave,
      grep -r/-v/-A/-f) e gravar `.env` de produção continuam bloqueados.
@@ -102,7 +114,8 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
     `<dono>` é a chave `"dono"` do `~/.config/kit/config.json`; sem ela, fica `dono`.
     - Não grava: "Não aprovar", outros rótulos ou uma terceira opção, prévia no `Aprovar`, caractere que inverte o texto
       em qualquer campo, texto digitado, "Aprovar" com observação, pergunta que fechou sozinha, múltipla escolha,
-      subagente ou `--agent`, pasta atual sem `.git` nem `docs/`, home, produção, arquivo que é link.
+      subagente ou `--agent`, produção, arquivo que é link. Fora de um projeto (sem `.git` nem `docs/`), a linha
+      vai para `~/docs/aprovacoes.md` com `[máquina]`; sem `~/docs`, não grava.
     - Pergunta que chega com a resposta preenchida pelo agente é negada. O `aviso-risco` nega rodar o `botao-ok` pelo
       shell; Edit/Write e gravação pelo shell no `aprovacoes.md` continuam como no item 9.
     - Não garante: outro hook ou programa (Agent SDK, `--permission-prompt-tool`, `claude -p` aberto pelo agente) que
