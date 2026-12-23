@@ -5,10 +5,10 @@ Versão definitiva: os hooks pedem consentimento na tela em vez de travar, e o d
 - `aviso-risco` com 3 respostas: o arriscado **pergunta** (botões), ler segredo é **negado com o caminho seguro** e o que
   não tem volta (formatar, apagar sistema, zerar banco, mandar `.env` pela rede) é **negado sempre**. Antes, tudo era negado.
   A pergunta cita todos os riscos do comando e o que se perde. Sem ninguém para responder, a pergunta vira negação.
-- Copiar `.env` para a tela ou outra máquina, ou copiar e ler no mesmo comando, é negado como leitura. `DELETE` sem
-  `WHERE` e `rsync --delete` em pasta de sistema são negados sempre. `instalar.py --aplicar` passa a perguntar.
+- Copiar `.env` para a tela ou outra máquina, ou copiar e usar a cópia no mesmo comando, é negado como leitura. `DELETE` sem
+  `WHERE` e `rsync --delete` em pasta de sistema são negados sempre (staging e `~/dev/<projeto>`: pergunta). `instalar.py --aplicar` passa a perguntar.
 - `guarda-fluxo` pergunta em commit e push no main (antes negava) e cita o envio primeiro. Heredoc que só grava um
-  arquivo não conta mais como comando.
+  `.md` ou `.txt` não conta mais como comando.
 - `guarda-docs` pergunta em dado pessoal (pode ser o contato público da empresa); segredo, mesmo curto junto de
   dado pessoal, continua negado.
 - `botao-ok` registra o ok também fora de um projeto, em `~/docs/aprovacoes.md`; o `devops` aceita essa linha para

@@ -201,12 +201,14 @@ BLOQUEAR = [
      "reinicializa o banco dentro do contêiner (regra: nunca)"),
 ]
 # (_P, _RM e _PREFIXO ficam definidos antes de PADROES.)
+_RSYNC_SISTEMA = (r"(?:/var/www|/etc|/home|/root|/usr|/var/lib|/opt|/srv|/boot|/bin|/sbin|/lib)[^\s;&|]*[\"']?"
+                  r"\s*(?:$|[;&|\n])")
 BLOQUEAR_EXTRA = [
     # apagar dados
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdrop\s+(?:database|schema)\b", "DROP DATABASE/SCHEMA"),
     (_P + r"mysqladmin\b[^;&|]*\bdrop\b", "mysqladmin drop"),
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\btruncate\b", "TRUNCATE em banco (regra: nunca)"),
-    (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdelete\s+from\s+[\w.`\"]+\s*(?:;|\"|'|$)", "DELETE sem WHERE"),
+    (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdelete\s+from\s+[\w.`\"]+\s*(?:;|\"|'|$(?!\s*where\b))", "DELETE sem WHERE"),
     (r"\bredis-cli\b[^;&|]*\bflush(?:all|db)\b", "redis flush"),
     (r"\bcrontab\b[^;&|]*\s-r\b", "crontab -r apaga todas as rotinas"),
     (_RM + r"(?:/var/lib/mysql|/var/www|/root|~/\.ssh|\$HOME/\.ssh|/home/\w+|\.git)/?\*?[\"']?(?:\s|$|[)`;&|])", "rm recursivo em dados/home/.git"),
@@ -233,8 +235,11 @@ BLOQUEAR_EXTRA = [
     (_P + r"rclone\s+(?:sync|purge|delete|deletefile|cleanup)\b", "rclone apaga no destino"),
     (_P + r"docker\s+system\s+prune\b[^;&|]*(?:\s-\w*a\w*\b|--all\b|--volumes\b)", "docker system prune -a/--volumes"),
     (_P + r"rsync\b[^;&|\n]*\s--(?:delete[\w-]*|del)\b[^;&|\n]*\s[\"']?"
-          r"(?:/var/www|/etc|/home|/root|/usr|/var/lib|/opt|/srv|/boot|/bin|/sbin|/lib)[^\s;&|]*[\"']?\s*(?:$|[;&|\n])",
+          r"(?!(?:/home/[^/\s;&|\"']+/dev/|/var/www/(?:[^/\s;&|\"']+/)*?[^/\s;&|\"']+-staging(?=[/\s;&|\"']|$))(?![^\s;&|]*\.\.)"
+          r"(?:(?<=/dev/)[\w-]|(?<!/dev/)))" + _RSYNC_SISTEMA,
      "rsync --delete com destino em diretório de sistema/dados"),
+    (_P + r"rsync\b[^;&|\n]*\s--(?:delete[\w-]*|del)\b[^;&|\n]*\s[\"']?" + _RSYNC_SISTEMA,
+     "rsync --delete em staging ou em ~/dev (apaga no destino o que não existe na origem)"),
     (_P + r"docker\s+volume\s+(?:rm|prune)\b", "docker volume rm/prune"),
     (_P + r"docker(?:\s+compose|-compose)\s+down\b[^;&|]*(?:\s-v\b|--volumes)", "docker compose down -v"),
     # arquivos de sistema e git
@@ -260,15 +265,14 @@ BLOQUEAR_EXTRA += [
     (_P + r"scp\b" + _ARG_CITADO + _ENV, "mandar .env pela rede (segredo)"),
     (_P + r"cp\b" + _ARG_CITADO + _ENV, "copiar ou mover .env (o arquivo tem as senhas do projeto)"),
 ]
-# Cópia que na prática lê ou manda o .env: destino que é a tela ou outra máquina, ou a cópia usada no mesmo comando.
+# Cópia que na prática lê ou manda o .env: destino que é a tela ou outra máquina (aqui e em BLOQUEAR_WINDOWS), ou a
+# cópia usada no mesmo comando (_copia_env_e_usa).
 _COPIA = r"(?:cp|mv|install|copy-item|copy|xcopy|robocopy|move-item|move)\b"
 _USA_COPIA = (r"(?:cat|less|more|head|tail|base64|xxd|strings|[ef]?grep|rg|awk|sed|cut|nl|tac|od|get-content|gc|type|select-string"
               r"|sls|scp|sftp|rsync|curl|wget|nc|ncat|socat|ssh|rclone|mail)\b")
 BLOQUEAR_EXTRA += [
     (_P + _COPIA + r"(?=" + _ARG_CITADO + _ENV + r")[^;&|\n]*?\s[\"']?(?:/(?:dev/(?!null\b)|proc/)|con:?(?=[\s\"';&|]|$)|\\\\|//)",
      "copiar .env para a tela ou para outra máquina (segredo)"),
-    (_P + _COPIA + _ARG_CITADO + _ENV + r"[^\n]{0,2000}?[;&|\n]\s*(?:sudo\s+)?" + _USA_COPIA,
-     "copiar .env e ler ou mandar arquivo no mesmo comando (pode mostrar o segredo)"),
 ]
 BLOQUEAR_EXTRA += [
     (r"\binstalar\.py\b[^;&|\n]*\s--aplicar\b", "aplicar o kit nesta máquina (troca hooks, regras e agentes em ~/.claude)"),
@@ -373,6 +377,8 @@ BLOQUEAR_WINDOWS = [
     (_PW + r"(?:" + _LER_WIN + "|" + _COPIA_WIN + r")\b[^;&|\n]*" + _SEG_WIN, "ler chave/credencial/cookie pelo shell"),
     (_PW + _LER_WIN + r"\b[^;&|\n]*" + _ENV_WIN, "ler .env pelo shell (segredo)"),
     (_PW + _COPIA_WIN + r"\b[^;&|\n]*" + _ENV_WIN, "copiar ou mover .env (o arquivo tem as senhas do projeto)"),
+    (_PW + _COPIA_WIN + r"\b(?=[^;&|\n]*" + _ENV_WIN + r")[^;&|\n]*?\s[\"']?(?:con:?(?=[\s\"';&|]|$)|\\\\|//)",
+     "copiar .env para a tela ou para outra máquina (segredo)"),
 ]
 BLOQUEAR += BLOQUEAR_WINDOWS
 
@@ -1295,6 +1301,12 @@ def avaliar(comando, sem_sudo=False):
     return None
 
 
+def avisos(comando):
+    """Todas as mensagens de aviso do comando, menos a de sudo."""
+    achados = [_AVISO_ESCRITA_KIT] if escreve_no_kit(comando) else []
+    return achados + [m for p, m in PADROES if m != MSG_SUDO and p.search(comando)]
+
+
 FERRAMENTAS = ("bash", "powershell")
 
 
@@ -1331,11 +1343,47 @@ def _com_prazo(f, *args):
         signal.signal(signal.SIGALRM, antigo)
 
 
+MSG_COPIA_ENV = "copiar .env e usar a cópia no mesmo comando (pode mostrar o segredo)"
+_COPIAS_ENV = [re.compile(_teto(p), _FLAGS) for p in (_P + _COPIA + _ARG_CITADO + _ENV,
+                                                     _PW + _COPIA_WIN + r"\b[^;&|\n]*" + _ENV_WIN)]
+_USO_NA_LINHA = re.compile(r"[;&|]\s*(?:sudo\s+)?" + _USA_COPIA, re.IGNORECASE)
+MAX_COPIAS_ENV = 50
+
+
+def _copia_env_e_usa(cmd, spans):
+    """True se o comando copia um .env e depois lê/manda algo na mesma linha, ou cita o destino da cópia outra vez."""
+    if ".env" not in cmd.lower():
+        return False
+    inicios = [a for a, _ in spans]
+    for padrao in _COPIAS_ENV:
+        for n, m in enumerate(padrao.finditer(cmd)):
+            if n >= MAX_COPIAS_ENV:
+                return True
+            k = bisect_right(inicios, m.start()) - 1
+            if k >= 0 and m.start() < spans[k][1]:
+                continue
+            fim_linha = cmd.find("\n", m.end())
+            if _USO_NA_LINHA.search(cmd, m.end(), fim_linha if fim_linha >= 0 else len(cmd)):
+                return True
+            fim = re.compile(r"[;&|\n]|$").search(cmd, m.end()).start()
+            args = [a.strip("\"'()`{}") for a in cmd[m.start():fim].split()]
+            destino = next((a for a in reversed(args) if a and not a.startswith("-")), "")
+            nome = re.split(r"[\\/]", destino)[-1]
+            # pasta ("/tmp/", ".") ou outro .env: ler o .env de lá já tem regra própria
+            if nome.strip(".") and not nome.lower().startswith(".env") and re.search(
+                    r"(?<![\w.-])" + re.escape(destino) + r"(?![\w-])", cmd[fim:]):
+                return True
+    return False
+
+
 def _analisar(comando):
     spans, corpos = trechos_de_texto(comando)
     r = _confere_bloqueio(comando, spans, corpos)
     if _decidido(r):  # se só pergunta, segue conferindo: o ok do dono não pode esconder um risco mais grave no mesmo comando
         return r
+    if r and _copia_env_e_usa(sem_corpo_de_heredoc(comando, corpos), spans):
+        registrar(MSG_COPIA_ENV, comando)
+        return ("deny", MSG_COPIA_ENV)
     if "aprovacoes" in comando and any(casa_fora_do_texto(rx, sem_corpo_de_heredoc(comando, corpos), spans)
                                        for rx in _ESCRITA_APROVACOES):
         registrar(MSG_APROVACOES, comando)
@@ -1352,9 +1400,9 @@ def _analisar(comando):
             spans2, corpos2 = trechos_de_texto(curto)
             r2 = _confere_bloqueio(curto, spans2, corpos2)
             r = r2 if _decidido(r2) else ("deny", _junta(r and r[1], r2 and r2[1])) if r or r2 else None
-    mensagem = avaliar(comando, sem_sudo=bool(r))
-    if r:
-        return ("deny", _junta(r[1], mensagem))
+    if r:  # vai virar pergunta: cita também tudo o que sozinho só avisaria
+        return ("deny", _junta(r[1], *avisos(comando)))
+    mensagem = avaliar(comando)
     return ("warn", mensagem) if mensagem else None
 
 
@@ -1410,7 +1458,7 @@ REFAZER = {
     "ler .env por curinga (segredo): use o nome do arquivo que você quer": _VER_ENV,
     "ler .env por um link (segredo)": _VER_ENV,
     "copiar .env para a tela ou para outra máquina (segredo)": _VER_ENV,
-    "copiar .env e ler ou mandar arquivo no mesmo comando (pode mostrar o segredo)":
+    MSG_COPIA_ENV:
         "faça a cópia num comando só dela; " + _VER_ENV,
     "curl file: com %xx, chaves ou curinga pode esconder um .env: escreva o caminho por extenso": "",
     MSG_GRANDE: "", MSG_TRECHO: "", MSG_DEMOROU: "", MSG_APROVACOES: "", MSG_BOTAO: "",

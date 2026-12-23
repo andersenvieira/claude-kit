@@ -45,9 +45,9 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    - **Nega e ensina o caminho**: ler `.env` (use `kit env <arquivo>`), ler chave privada (use a `.pub` ou `ssh-keygen -lf`),
      comando grande demais (divida). O agente segue sozinho, sem parar o dono.
    - **Nega sempre**: formatar disco, apagar sistema ou home, zerar banco (`migrate:fresh`, `db:wipe`, `DROP DATABASE`, `TRUNCATE`),
-     `DELETE` sem `WHERE`, `rsync --delete` em pasta de sistema, mandar `.env` pela rede. Não há botão que libere.
+     `DELETE` sem `WHERE`, `rsync --delete` em pasta de sistema (staging e `~/dev/<projeto>`: pergunta), mandar `.env` pela rede. Não há botão que libere.
    - A pergunta lista todos os riscos do comando e, quando o nome não diz, o que se perde. Aprovar roda o comando inteiro.
-   - Copiar `.env` para a tela ou outra máquina, ou copiar e ler no mesmo comando, é negado como leitura.
+   - Copiar `.env` para a tela ou outra máquina, ou copiar e usar a cópia no mesmo comando, é negado como leitura.
    - A pergunta aparece mesmo em `bypassPermissions` e no modo automático (testado com `claude -p` no 2.1.337). Sem ninguém
      para responder (`claude -p`, cron), ela vira negação.
    - `guarda-fluxo` pergunta em commit e push no main; `guarda-producao` pergunta ao gravar na produção; `guarda-docs` pergunta

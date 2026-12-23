@@ -3,7 +3,7 @@
 
 PERGUNTA ao dono (botões na tela) antes de `git commit` e `git push` direto no branch main/master: o caminho
 normal é branch, QA e pull request. Não injeta texto no contexto: só age quando bate. O corpo de um
-heredoc que só grava um arquivo (`cat > nota.md <<EOF`) é texto e não conta; em qualquer outro caso, conta.
+heredoc que só grava um .md ou .txt (`cat > nota.md <<EOF`) é texto e não conta; em qualquer outro caso, conta.
 Para não perguntar (ex.: repositório pessoal sem PR), só o dono, por VARIÁVEL DE AMBIENTE REAL do
 processo do hook: abrir o Claude Code com `GUARDA_FLUXO=off claude` (vale só para essa sessão).
 O texto do comando NÃO vale: quem o escreve é o modelo, então GUARDA_FLUXO=off escrito dentro do comando (inclusive com export ou env) continua perguntando.
@@ -50,9 +50,11 @@ def sem_texto_de_heredoc(cmd):
         fora.append(linha)
         n += 1
         m = _GRAVA.search(linha) if "<<" in linha and linha.count("<<") == 1 and len(linha) <= 2000 else None
-        if not m:
+        if not m or "#" in linha[:m.start() + 1]:  # depois de "#" é comentário: não há heredoc nenhum
             continue
         k = next(k for k in "123" if m.group("f" + k))
+        if not m.group("a" + k).lower().endswith((".md", ".txt")):
+            continue  # Makefile, script, gancho do git: outro comando pode rodar
         fim = next((j for j in range(n, len(linhas))
                     if (linhas[j].lstrip("\t") if "<<-" in linha else linhas[j]) == m.group("f" + k)), None)
         if fim is None:
