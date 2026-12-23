@@ -73,7 +73,7 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
     `cat` aparece só com pasta ou nome fixo de propósito: um `Bash(cat *)` liberaria também o `cat .env` na permissão
     (o `aviso-risco` ainda bloquearia, mas não dependa de um só). `curl` fica preso a `localhost`; para o endereço de staging,
     acrescente a sua linha com o nome real. Comando composto (`&&`, `|`, `;`) só passa se cada parte estiver na lista.
-11. Peças aposentadas (beta.9: `aviso_contexto`, `freio-pausa` e o roteiro `[rota]`). O `--aplicar` guarda o arquivo
+11. Peças aposentadas (beta.9: `aviso_contexto`, `freio-pausa`, o roteiro `[rota]` e o comando `/kit-enviar`). O `--aplicar` guarda o arquivo
     no backup e tira o registro do hook do `settings.json`; `--voltar --aplicar` devolve. Fica como está, com aviso:
     comando que junte o hook aposentado com outro script seu, ou arquivo que o `settings.local.json` ainda chame.
 12. Compactação (passo manual, o instalador não grava `env`): `"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "100000"}`.

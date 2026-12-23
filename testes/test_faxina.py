@@ -291,5 +291,18 @@ class TestSituacaoUmaVezPorSessao(unittest.TestCase):
             self.assertNotIn("kit migrar", linha)
 
 
+class TestAposentaKitEnviar(Aposentadoria):
+    def test_comando_antigo_vai_para_o_backup_e_volta(self):
+        self.conferir_ida_e_volta(["commands/kit-enviar.md"])
+
+    def test_heartbeat_nao_e_do_kit_e_fica(self):
+        # outra ferramenta da máquina pode chamar esse script (fora do settings.json): o kit não mexe
+        with casa_falsa() as (home, claude):
+            por_antigos(claude, "hooks/ai-heartbeat.sh")
+            r = instalar(home, "--aplicar")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((claude / "hooks" / "ai-heartbeat.sh").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

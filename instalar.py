@@ -54,7 +54,8 @@ HOOKS = [
 ]
 
 # Peças que o kit deixou de usar: --aplicar tira do lugar e guarda em backups/kit-.../arquivos/ (--voltar devolve).
-APOSENTADOS = ("kit/kit_rota.py", "kit/kit_contador.py", "hooks/aviso_contexto.py", "hooks/freio-pausa.py")
+APOSENTADOS = ("kit/kit_rota.py", "kit/kit_contador.py", "hooks/aviso_contexto.py", "hooks/freio-pausa.py",
+               "commands/kit-enviar.md")
 # Hooks aposentados: o registro deles sai do settings.json junto, senão o comando apontaria para arquivo que não existe.
 HOOKS_APOSENTADOS = ("aviso_contexto", "freio-pausa")
 # Compactação depois de pausa longa: hoje é do próprio Claude Code; o dono põe a variável (o instalador não grava env).
