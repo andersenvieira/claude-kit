@@ -678,6 +678,9 @@ _FIM_PALAVRA = " \t\r\n\"';&|)<>`"
 _PADRAO_E_O_NOME = re.compile(r"\^?\\?\.env(?:\\?\.\w+)*(?:\$|\\b|\\>)?", re.IGNORECASE)
 _OPCOES_SO_NOME = {"grep": frozenset("nilLcwxFEGHhqsoI"), "rg": frozenset("nilcwxFqSso")}
 _DESCARTA = re.compile(r"(?<![\w])(?:[12]?>>?\s*/dev/null|2>&1)(?![\w./])")
+# depois do grep do nome, só o que mostra na tela: sem opção que grave arquivo (sort -o) nem operando
+_SO_MOSTRA = re.compile(r"(?:head(?:\s+-\d+|\s+-[nc]\s*\d+)*|wc(?:\s+-[lwcm]+)*|sort(?:\s+-[urnfVb]+)*)")
+_CD_ANTES = re.compile(r"^\s*cd\s+[\w./~-]+\s*&&")
 MAX_OCORRENCIAS_ENV = 40
 
 
@@ -789,13 +792,48 @@ def _grep_sem_segredo(trecho, palavra=None, base=None):
     return _linhas_so_de_chave_sem_segredo(padrao, caminhos)
 
 
-def _grep_so_do_nome(cmd, a, b, base):
-    """O trecho cmd[a:b] só procura o NOME ".env": o padrão é o nome, nenhum arquivo aberto é um .env (nem link
-    para um) e o conteúdo de um .env não chega à tela. Na dúvida (opção fora da lista, curinga, variável,
-    redireção de entrada, substituição): False, e a regra de sempre bloqueia."""
-    trecho = _DESCARTA.sub(" ", cmd[a:b])
-    if base is None or "\\\n" in cmd or _SUBSTITUICAO.search(trecho) or trecho.lower().count(".env") != 1:
-        return False  # "\" + quebra de linha cola a palavra no shell, mas não no shlex
+def _estagios(cmd):
+    """Os estágios de um comando que é UM cano só ("a | b | c", com "cd x &&" antes ou não), já sem o que descarta
+    saída (2>/dev/null, 2>&1). None se houver qualquer outra coisa: ; & ( ) { } < > ou $' fora de aspas, "$(",
+    crase ou quebra de linha."""
+    if re.search(r"[`\n]|\$\(", cmd):
+        return None
+    resto = _CD_ANTES.sub("", _DESCARTA.sub(" ", cmd), count=1)
+    estagios, ini, aspa, i = [], 0, "", 0
+    while i < len(resto):
+        c = resto[i]
+        if aspa:
+            if c == "\\" and aspa == '"':
+                i += 2
+                continue
+            if c == aspa:
+                aspa = ""
+        elif c == "\\":
+            i += 2
+            continue
+        elif c in "'\"":
+            aspa = c
+        elif c == "|":
+            estagios.append(resto[ini:i])
+            ini = i + 1
+        elif c in ";&(){}<>" or resto[i:i + 2] in ("$'", '$"'):
+            return None
+        i += 1
+    estagios.append(resto[ini:])
+    return estagios if not aspa and all(e.strip() for e in estagios) else None
+
+
+def _grep_so_do_nome(cmd, base):
+    """O comando só procura o NOME ".env" e o resultado só vai para a tela: o padrão é o nome, nenhum arquivo aberto
+    é um .env (nem link para um) e nada do que o grep imprime alimenta outro comando ou arquivo. Lista fechada:
+    na dúvida (forma de comando, opção ou destino fora dela): False, e a regra de sempre bloqueia."""
+    estagios = _estagios(cmd)
+    if base is None or estagios is None or cmd.lower().count(".env") != 1:
+        return False
+    k = next((k for k, e in enumerate(estagios) if ".env" in e.lower()), None)
+    if k is None or not all(_SO_MOSTRA.fullmatch(e.strip()) for e in estagios[k + 1:]):
+        return False
+    trecho = estagios[k]
     try:
         t = shlex.split(trecho, posix=True)
     except ValueError:
@@ -818,8 +856,6 @@ def _grep_so_do_nome(cmd, a, b, base):
             arquivos.append(x)
     if padrao is None or not _PADRAO_E_O_NOME.fullmatch(padrao):
         return False
-    if not arquivos:  # lê o que vem pelo cano: nenhum outro ".env" no comando, nem colado em "<" ou "="
-        return cmd.lower().count(".env") == 1
     for x in arquivos:
         if x == "-" or re.search(r"[$*?\[\]{}()!\\<>]", x):
             return False
@@ -945,7 +981,7 @@ def liberar_env(cmd, cwd=None):
                 liberado = True
             elif _grep_sem_segredo(cmd[a:b], palavra, _base_do_comando(cmd, ini, cwd)):
                 liberado = True
-            elif _grep_so_do_nome(cmd, a, b, _base_do_comando(cmd, ini, cwd)):
+            elif _grep_so_do_nome(cmd, _base_do_comando(cmd, ini, cwd)):
                 liberado = True
             elif _destino_env_de_teste(palavra, _base_do_comando(cmd, ini, cwd), dev, prod):
                 liberado = _escrita_sem_imprimir(cmd, ini_palavra, fim, a, b)

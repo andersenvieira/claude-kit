@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 
 from testes.ajuda import HOOKS, KIT, RAIZ, casa_falsa, env_falso, rodar
+from testes.test_beta8_hooks import BLOQUEIA, PASSA, Ambiente
 
 SPEC = importlib.util.spec_from_file_location("instalar_faxina", RAIZ / "instalar.py")
 inst = importlib.util.module_from_spec(SPEC)
@@ -483,6 +484,31 @@ class TestRevisoesVencidas(unittest.TestCase):
         with casa_falsa() as (home, _):
             self.escrever(home, "2000-01-01 | Velha | - | -")
             self.assertEqual(inicio(home, SEM_PAINEL, json.dumps({"source": "compact", "agent_id": "a"})), "")
+
+
+class TestGrepDoNomeNaoAlimentaOutroComando(Ambiente):
+    """O grep do nome ".env" só passa se o que ele imprime fica na tela (no máximo head, wc ou sort)."""
+
+    def test_saida_que_alimenta_outro_comando_ou_arquivo_fica_barrada(self):
+        self.conferir([(c, BLOQUEIA) for c in (
+            "ls -a | grep .env | xargs cat", "ls -a | grep .env | xargs head", "ls -a | grep .env | xargs grep .",
+            'ls -a | grep .env | while read f; do cat "$f"; done', "grep .env lista | xargs cat",
+            "grep -l .env lista | xargs cat", "ls -a | grep .env | head -1 | xargs cat", "ls -a | grep .env | sh",
+            "ls -a | grep .env 2>&1 | xargs cat", "ls -a | grep .env |& xargs cat", "ls -a | grep .env | tee lista",
+            "ls -a | grep .env | sort -o lista", "ls -a | grep .env >lista", "ls -a | grep .env > lista; xargs cat < lista",
+            "exec >lista; ls -a | grep .env", "ls -a | grep .env && xargs cat lista",
+            "cat $(ls -a | grep .env | head -1)", "cat `ls -a | grep .env | head -1`",
+            'cat "$(ls -a | grep .env | head -1)"', "{ ls -a | grep .env; } | xargs cat",
+            "(ls -a | grep .env) | xargs cat", "for i in 1; do ls -a | grep .env; done | xargs cat",
+            "ls -a | grep .env $'\\'' | xargs cat ''",
+        )], self.proj)
+
+    def test_saida_so_na_tela_passa(self):
+        self.conferir([(c, PASSA) for c in (
+            "ls -a | grep .env", "ls -a | grep .env | head -n 5", "ls -a | grep .env | sort -u | wc -l",
+            "ls -a 2>/dev/null | grep .env 2>&1 | sort", "grep -n '.env' deploy.sh | head -20",
+            "grep -ni '^.env$' .gitignore | wc -l", "cd . && grep -n '.env' deploy.sh", "rg -n '.env' | head -c 500",
+        )], self.proj)
 
 
 class TestLimiteDeTurnos(unittest.TestCase):

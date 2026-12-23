@@ -56,7 +56,8 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
      (`APP_DEBUG`, `APP_ENV`, `APP_URL`, `APP_NAME`). Ler o conteúdo de um `.env` de verdade (cat, head, grep de outra chave,
      grep -r/-v/-A/-f) e gravar `.env` de produção continuam bloqueados.
    - (beta.9) Citar o nome passa em `grep`/`rg` quando o padrão é só o nome (`grep -n ".env" deploy.sh`,
-     `ls -a | grep .env`). Continua bloqueado: abrir o `.env` (também por link), `grep -r ".env"` (escreva
+     `ls -a | grep .env`), desde que o resultado só vá para a tela: um cano só, seguido no máximo de `head`, `wc` ou
+     `sort`. Continua bloqueado: `| xargs`, `while read`, `$(...)`, `;`, `&&` (menos `cd x &&`), gravar em arquivo, abrir o `.env` (também por link), `grep -r ".env"` (escreva
      `'\.env'` ou use `rg`), padrão com mais que o nome, curinga, variável, `-f`, redireção de entrada e
      `curl file:///.../.env`.
    - O agente pode criar ou atualizar `.env.staging` (e `.env.test`, `.env.local`, `.env.dev`, `.env.homolog`, `.env.ci`,
