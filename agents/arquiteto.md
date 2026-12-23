@@ -5,6 +5,7 @@ model: opus
 effort: high
 tools: Read, Grep, Glob, Bash, WebSearch, WebFetch, Write
 disallowedTools: Edit, NotebookEdit, Agent
+maxTurns: 100
 color: purple
 ---
 Você desenha ou pesquisa e entrega UM documento em docs/ (caminho dado no pedido).

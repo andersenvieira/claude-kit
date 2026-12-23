@@ -37,13 +37,15 @@ skills/planejamento/SKILL.md skills/planejamento/SKILL.md
 skills/registro-de-sistema/SKILL.md skills/registro-de-sistema/SKILL.md
 skills/requisitos/SKILL.md skills/requisitos/SKILL.md
 skills/retomada/SKILL.md skills/retomada/SKILL.md
+skills/texto-interface/SKILL.md skills/texto-interface/SKILL.md
+skills/texto-interface/proibidos.txt skills/texto-interface/proibidos.txt
 
 # Hooks
 hooks/aviso-risco.py hooks/aviso-risco.py
-hooks/aviso_contexto.py hooks/aviso_contexto.py
+hooks/botao-ok.py hooks/botao-ok.py
 hooks/comando-ditado.py hooks/comando-ditado.py
+hooks/decisoes-pendentes.py hooks/decisoes-pendentes.py
 hooks/estado_em_dia.py hooks/estado_em_dia.py
-hooks/freio-pausa.py hooks/freio-pausa.py
 hooks/guarda-docs.py hooks/guarda-docs.py
 hooks/guarda-fluxo.py hooks/guarda-fluxo.py
 hooks/guarda-producao.py hooks/guarda-producao.py
@@ -58,8 +60,6 @@ kit/COMANDOS.md kit/COMANDOS.md
 kit/GLOSSARIO.md kit/GLOSSARIO.md
 kit/coletar.py kit/coletar.py
 kit/kit.py kit/kit.py
-kit/kit_contador.py kit/kit_contador.py
 kit/kit_projetos.py kit/kit_projetos.py
-kit/kit_rota.py kit/kit_rota.py
 kit/kit_situacao.py kit/kit_situacao.py
 kit/perfil.py kit/perfil.py

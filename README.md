@@ -4,21 +4,41 @@ Kit de método de trabalho para o Claude Code: um `CLAUDE.md` enxuto, agentes, s
 instalador que simula antes de mexer e desfaz com um comando. Genérico e público: nada de máquina, pessoa ou
 cliente específico. O que é de cada máquina nasce nela (`/kit-perfil`) e nunca volta para este repositório.
 
-Versão em teste: branch `v4` (veja `VERSAO`). Estável: branch `main`.
+Versão estável: branch `main` (veja `VERSAO`). O que ainda está em teste sai antes no branch `v4`.
 
 ## Instalar
 
 Linux:
 ```
-git clone -b v4 https://github.com/andersenvieira/claude-kit ~/claude-kit && python3 ~/claude-kit/instalar.py
+git clone -b main https://github.com/andersenvieira/claude-kit ~/claude-kit && python3 ~/claude-kit/instalar.py
 ```
 Windows (PowerShell):
 ```
-git clone -b v4 https://github.com/andersenvieira/claude-kit $HOME\claude-kit; py $HOME\claude-kit\instalar.py
+git clone -b main https://github.com/andersenvieira/claude-kit $HOME\claude-kit; py $HOME\claude-kit\instalar.py
 ```
 Sem `--aplicar` o instalador só mostra o que faria (nada muda). Para instalar de verdade, repita o comando com
 `--aplicar` no fim. Para desfazer: `--voltar` mostra o que seria desfeito (nada muda) e `--voltar --aplicar` desfaz. A simulação mostra o diff do `settings.json` e dos hooks e imprime o comando com a pasta exata; `--voltar` só aceita pasta `backups/kit-AAAAMMDD-HHMMSS` dentro de `~/.claude`.
 Depois, abra uma sessão nova e rode `/kit-perfil`.
+
+### Passo manual: compactar depois de pausa longa
+O kit não tem mais hook que barra ou avisa sobre contexto: isso é do próprio Claude Code. No `settings.json`, dentro
+de `env`, ponha `"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "100000"` (Claude Code 2.1.290 ou mais novo). Detalhes e
+limites no `settings.md`.
+
+### Preparar máquina limpa (guiado)
+Para configurar uma máquina nova passo a passo (pré-requisitos, Claude Code, `agy`, Kit v4 via `instalar.py`, espelho em `~/.gemini/config/rules/`, acesso remoto sem `root`, Tailscale, backup e assistente de logins SSH), cada alteração exige `ok` explícito. No terminal interativo (SSH), abre o menu estilo `massgrave.dev` (setas ↑/↓ e teclas numéricas) com status ao vivo, detecção/reinstalação de falhas, ajuste opcional de `PATH` + atalho `kit-preparar` e passo a passo de logins (`--simular` e `--nao-interativo` rodam em simulação pura):
+
+Linux (máquina limpa sem `git`/`curl`/`python3` já garante os pré-requisitos antes do clone):
+```
+sudo apt update && sudo apt install -y git python3 curl && git clone -b main https://github.com/andersenvieira/claude-kit ~/claude-kit && bash ~/claude-kit/preparar.sh
+```
+Se `git`, `python3` e `curl` já existirem, rode direto `bash ~/claude-kit/preparar.sh` (ou `kit-preparar` após criar o atalho).
+
+Windows (PowerShell):
+```
+git clone -b main https://github.com/andersenvieira/claude-kit $HOME\claude-kit; & "$HOME\claude-kit\preparar.ps1"
+```
+Em automações sem perguntas (`--nao-interativo`) ou simulação direta (`--simular`), nada muda sem `--aplicar`; instaladores externos e `sudo` ficam bloqueados salvo uso explícito de `--aceitar-externos` / `--aceitar-sudo`. Atalhos diretos úteis: `--menu`, `--logins` e `--reinstalar <modulo>`.
 
 ## O que o instalador garante
 - Só copia o que está no `MANIFESTO.txt`. Nunca toca `rules/`, `local/`, `memory/`, `projects/` nem credenciais.
@@ -26,7 +46,9 @@ Depois, abra uma sessão nova e rode `/kit-perfil`.
   (com o mesmo modo de arquivo de antes) e move o que foi criado para `novos/` (nada é apagado). O `manifesto.json`
   do backup é conferido antes: caminho fora da lista permitida ou dentro de pasta que seja link, e ele recusa.
 - No `settings.json` só acrescenta: os hooks do kit que faltam (sem duplicar, sem apagar hook de outra origem) e
-  as negações de leitura de `.env` e `~/.ssh` em `permissions.deny` (veja `settings.md`).
+  as negações de leitura de `.env` e `~/.ssh` em `permissions.deny` (veja `settings.md`). A única retirada é a das
+  peças que o próprio kit aposentou: o arquivo vai para o backup, o registro dele sai do `settings.json`, e
+  `--voltar --aplicar` devolve os dois.
 - Não substitui um `CLAUDE.md` que não seja o do kit (sem a marca `<!-- claude-kit` na primeira linha): avisa e
   segue com o resto. Não escreve através de link simbólico (no arquivo ou nas pastas dentro do destino).
 - Duas execuções com `--aplicar` ao mesmo tempo: a segunda para (arquivo `.kit-instalando.lock`; esquecido após 10 min).
@@ -56,7 +78,7 @@ existir) qual é a versão do canal que você instalou. Vai só o endereço do r
 | Perfil: containers | `docker ps` (se houver) | `docker ps` (se houver) |
 | Busca de versão em segundo plano | processo separado (`start_new_session`) | processo separado (`DETACHED_PROCESS`) |
 | Permissão dos arquivos de perfil | modo 600/700 | o modo vale pouco; vale a permissão da pasta do usuário |
-| `aviso-risco` (avisa e bloqueia) | ferramenta `Bash` | `Bash` e `PowerShell` (CMD e PowerShell cobertos) |
+| `aviso-risco` (avisa, pergunta ou nega) | ferramenta `Bash` | `Bash` e `PowerShell` (CMD e PowerShell cobertos) |
 | `guarda-producao`, `guarda-fluxo` | ferramenta `Bash` | só `Bash` (PowerShell não coberto) |
 | Testado | sim | **não testado em Windows real** (lógica testada por simulação) |
 

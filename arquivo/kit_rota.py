@@ -2,7 +2,9 @@
 """Roteiro local: LOCAL + TIPO + MODO do pedido, por script, a custo zero de modelo.
 SÓ SUGERE: devolve até 2 linhas de texto fixo para o hook projeto-citado injetar. Nunca bloqueia, nunca repete
 o texto do pedido (as linhas vêm da tabela abaixo) e a urgência nunca é deduzida.
-Pedido com verbo destrutivo ou dúbio gera UMA linha mandando perguntar o que exatamente antes de agir.
+Pergunta antes de agir só em dois casos: palavra realmente destrutiva (apagar, deletar, excluir, truncar, drop, wipe,
+reset --hard, rm -rf, migrate:fresh) ou pedido sem objeto claro depois do verbo. Verbo + objeto claros (ex.: "tira o
+redirecionamento do chat") seguem a rota normal, com lembrete de backup quando o verbo é de remoção.
 Os radicais são palpite inicial (desenho 15/12/2026, parte B): ajustar com o contador (kit_contador.py)."""
 import re
 import unicodedata
@@ -11,7 +13,6 @@ from pathlib import Path
 JANELA = 14          # só as primeiras palavras do pedido contam (o verbo vem no começo)
 MAX_PEDIDO = 1500    # acima disso é texto colado, não pedido
 MAX_LINHAS = 2
-PEDIDO_CURTO = 6     # até quantas palavras um pedido sem local conta como dúbio
 
 
 def norm(s):
@@ -38,6 +39,8 @@ ENTRADAS = [
     ("destrutivo", "cancel", r"cancel\w*"), ("destrutivo", "arquiv", r"arquiv(?:a|ar|e|em|ei)\b"),
     ("destrutivo", "revert", r"revert\w*"), ("destrutivo", "derrub", r"derrub\w*"),
     ("destrutivo", "drop", r"drop\b"), ("destrutivo", "truncate", r"truncate\b"), ("destrutivo", "wipe", r"wipe\b"),
+    ("destrutivo", "trunc", r"trunc(?:a|ar|e|em|ei)\b"), ("destrutivo", "migrate:fresh", r"migrate:(?:fresh|refresh)\b"),
+    ("destrutivo", "rm -rf", r"rm -rf\b"),
     ("planejar", "planej", r"planej\w*"), ("planejar", "plano", r"plano\b"), ("planejar", "ideia", r"ideia\w*"),
     ("planejar", "como ficaria", r"como ficaria"), ("planejar", "pensar", r"pensar\b"),
     ("planejar", "brainstorm", r"brainstorm\w*"), ("planejar", "propost", r"propost\w*"),
@@ -80,6 +83,15 @@ SUGESTAO = {
 MODO_PLANEJAMENTO = _rx(r"como ficaria", r"ideia\w*", r"pensar\b", r"plano\b", r"planej\w*", r"brainstorm\w*",
                         r"propost\w*")
 VAGOS = {"isso", "aquilo", "tudo", "coisa", "negocio", "troco"}
+# Palavra realmente destrutiva (vale na janela inteira): com ela a rota manda perguntar o alvo e o backup.
+FORTES = _rx(r"apag\w*", r"delet\w*", r"exclu(?:i|ir|a|e|am|o)\b", r"exclusao\b", r"trunc\w*", r"drop\b", r"wipe\b",
+             r"reset\s+--hard", r"rm\s+-rf", r"migrate:(?:fresh|refresh)", r"db:wipe")
+# Depois do verbo: artigos e preposições são pulados; a primeira palavra que sobra é o objeto, e se for uma referência
+# solta ("isso", "ali", "agora") não há objeto claro.
+ARTIGOS = {"o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas",
+           "em", "pra", "para", "por", "pelo", "pela", "ao", "aos", "e", "ate", "com", "que", "se", "me"}
+SOLTAS = VAGOS | {"ja", "so", "tambem", "agora", "ai", "dai", "la", "ali", "aqui", "esse", "essa", "esses", "essas",
+                  "este", "esta", "aquele", "aquela", "mais", "pouco"}
 LOCAL_KIT = _rx(r"kit\b", r"hooks?\b", r"skills?\b", r"agentes?\b", r"claude\.md", r"settings\b")
 LOCAL_SERVIDOR = _rx(r"vps\b", r"nginx\b", r"servidor\w*", r"firewall\b", r"crontab\b", r"ssh\b")
 
@@ -144,16 +156,20 @@ def rota(texto, locais=(), urgencia=None):
     if tipo:
         rotulo = " + ".join(list(locais)[:3]) or ("kit" if LOCAL_KIT.search(t) else
                                                   "servidor" if LOCAL_SERVIDOR.search(t) else "")
-        depois = re.findall(r"[a-z0-9]+", janela[fim:])[:3]
-        vago = bool(VAGOS & set(depois))
-        pedido_curto = len(palavras) <= PEDIDO_CURTO
-        if tipo == "destrutivo":
+        depois = re.findall(r"[a-z0-9]+", janela[fim:])[:4]
+        vago = bool(VAGOS & set(depois[:3]))
+        objeto = next((w for w in depois if w not in ARTIGOS), None)
+        claro = bool(rotulo) or (objeto is not None and objeto not in SOLTAS)
+        if tipo == "destrutivo" and (FORTES.search(janela) or not claro or vago):
             linhas.append(f"[rota] {rotulo or 'local não citado'} · destrutivo"
                           + (" · alvo vago" if vago else "")
                           + " → pergunte o que exatamente será feito (alvo e lugar) e confirme o backup antes de agir;"
                             " não aja ainda")
-        elif vago or (tipo in MUTAVEIS and not rotulo and pedido_curto):
-            motivo = "alvo vago" if vago else "falta o local"
+        elif tipo == "destrutivo":
+            linhas.append(f"[rota] {rotulo or 'local não citado'} · remoção ou troca · execução → skill desenvolvimento"
+                          " (padrão de mudança); backup antes se tocar dado, arquivo ou servidor")
+        elif vago or (tipo in MUTAVEIS and not claro):
+            motivo = "alvo vago" if vago else "falta o objeto"
             linhas.append(f"[rota] dúbio ({motivo}) → pergunte o que exatamente você quer, onde e com que resultado,"
                           " antes de agir")
         else:

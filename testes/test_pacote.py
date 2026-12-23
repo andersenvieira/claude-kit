@@ -10,8 +10,8 @@ from pathlib import Path
 from testes.ajuda import HOOKS, KIT, RAIZ, casa_falsa, env_falso
 
 RAIZ_ARQUIVOS = {"README.md", "CHANGELOG.md", "LEIA-PRIMEIRO.md", "MANIFESTO.txt", "VERSAO", "settings.md",
-                 ".gitignore", "instalar.py"}
-PASTAS_FORA = {".git", "testes", "__pycache__"}
+                 ".gitignore", "instalar.py", "preparar.py", "preparar.sh", "preparar.ps1"}
+PASTAS_FORA = {".git", "testes", "__pycache__", "arquivo"}  # arquivo/: peças aposentadas, fora do pacote
 
 
 def arquivos_do_repo():
@@ -196,8 +196,11 @@ class TestSkillsEAgentes(unittest.TestCase):
             self.assertEqual(f.get("name"), p.parent.name, p)
             self.assertTrue(f.get("description"), p)
 
-    def test_kit_atualizar_e_kit_perfil_so_por_comando(self):
-        for nome in ("kit-atualizar", "kit-perfil", "kit-coletar"):
+    def test_kit_perfil_e_coletar_so_por_comando_e_atualizar_tambem_por_fala(self):
+        atualizar = (RAIZ / "skills" / "kit-atualizar" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("disable-model-invocation", atualizar)
+        self.assertEqual(atualizar.count("Pergunte (AskUserQuestion)"), 2, "baixar e aplicar pedem ok")
+        for nome in ("kit-perfil", "kit-coletar"):
             f = self.frontmatter(RAIZ / "skills" / nome / "SKILL.md")
             self.assertEqual(f.get("disable-model-invocation"), "true", nome)
 
@@ -244,32 +247,8 @@ class TestReadmeDocumenta(unittest.TestCase):
         self.assertIn("skills/kit-coletar/SKILL.md", texto("MANIFESTO.txt"))
 
 
-class TestFreio(unittest.TestCase):
-    def test_padrao_55_min_e_100000_tokens_sem_variavel_de_ambiente(self):
-        f = (HOOKS / "freio-pausa.py").read_text(encoding="utf-8")
-        self.assertRegex(f, r"PADRAO_PAUSA_MIN\b[^=\n]*=\s*55(?:\.0)?\b")
-        self.assertRegex(f, r"PADRAO_CTX_MIN\b[^=\n]*=\s*100000(?:\.0)?\b")
-        self.assertIn("55 min e 100.000 tokens", f)
-        a = (HOOKS / "aviso_contexto.py").read_text(encoding="utf-8")
-        self.assertRegex(a, r"100000(?:\.0)?")
-
-    def test_freio_sem_variavel_usa_os_padroes(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("freio_pausa", HOOKS / "freio-pausa.py")
-        m = importlib.util.module_from_spec(spec)
-        antigo = {k: os.environ.pop(k, None) for k in ("FREIO_PAUSA_MIN", "FREIO_CTX_MIN")}
-        try:
-            spec.loader.exec_module(m)
-        finally:
-            for k, v in antigo.items():
-                if v is not None:
-                    os.environ[k] = v
-        self.assertEqual(float(m.PADRAO_CTX_MIN), 100000.0)
-
-
-SCRIPTS_HOOK = ["comando-ditado", "projeto-citado", "aviso_contexto", "freio-pausa", "aviso-risco", "guarda-fluxo",
-                "guarda-producao", "guarda-docs", "situacao-em-dia", "estado_em_dia", "reinjetar_estado",
-                "kit_versao_aviso"]
+SCRIPTS_HOOK = ["comando-ditado", "projeto-citado", "aviso-risco", "guarda-fluxo", "guarda-producao", "guarda-docs", "situacao-em-dia", "estado_em_dia", "reinjetar_estado",
+                "kit_versao_aviso", "decisoes-pendentes", "botao-ok"]
 
 # Simula um Windows: sem fcntl, sem O_NOFOLLOW/O_NONBLOCK, sem fchmod/geteuid.
 SIMULA_WINDOWS = """
@@ -328,7 +307,8 @@ class TestPortabilidade(unittest.TestCase):
 
     def test_codigo_sem_shell_unix_nem_modulos_de_linux(self):
         achados = []
-        for rel in ["instalar.py"] + [f"hooks/{n}.py" for n in SCRIPTS_HOOK] + ["hooks/kit_ctx.py", "kit/perfil.py", "kit/coletar.py"]:
+        for rel in (["instalar.py", "preparar.py"] + [f"hooks/{n}.py" for n in SCRIPTS_HOOK]
+                    + ["hooks/kit_ctx.py", "kit/perfil.py", "kit/coletar.py"]):
             t = texto(rel)
             for ruim in (r"^\s*import fcntl", r"^\s*import pwd", r"^\s*import grp", r"^\s*import termios",
                          r"os\.fork\(", r"\bshell=True", r"/proc/", r"os\.system\("):
@@ -345,8 +325,9 @@ class TestSemPercentualDeUso(unittest.TestCase):
     """Regra do dono (R17): nunca mostrar percentual de uso (contexto, janela de 5 h, semana), só em palavras.
     beta.5 conferiu o pacote: nenhum hook nem texto manda mostrar percentual; estes testes seguram isso."""
 
-    HOOKS_QUE_FALAM = ("aviso_contexto.py", "freio-pausa.py", "reinjetar_estado.py", "estado_em_dia.py",
-                       "projeto-citado.py", "comando-ditado.py", "kit_versao_aviso.py")
+    HOOKS_QUE_FALAM = ("decisoes-pendentes.py", "reinjetar_estado.py", "estado_em_dia.py",
+                       "projeto-citado.py", "comando-ditado.py", "kit_versao_aviso.py",
+                   "botao-ok.py")
 
     def test_textos_dos_hooks_nao_tem_sinal_de_percentual(self):
         import ast

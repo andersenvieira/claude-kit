@@ -1,5 +1,114 @@
 # CHANGELOG
 
+## 4.0
+Versão definitiva: os hooks pedem consentimento na tela em vez de travar, e o dono não precisa do terminal.
+- `aviso-risco` com 3 respostas: o arriscado **pergunta** (botões), ler segredo é **negado com o caminho seguro** e o que
+  não tem volta (formatar, apagar sistema, zerar banco, mandar `.env` pela rede) é **negado sempre**. Antes, tudo era negado.
+  A pergunta cita todos os riscos do comando e o que se perde. Sem ninguém para responder, a pergunta vira negação.
+- Copiar `.env` para a tela ou outra máquina, ou copiar e usar a cópia no mesmo comando, é negado como leitura. `DELETE` sem
+  `WHERE` e `rsync --delete` em pasta de sistema são negados sempre (staging e pasta dentro da sua home: pergunta). `instalar.py --aplicar` passa a perguntar.
+- `guarda-fluxo` pergunta em commit e push no main (antes negava) e cita o envio primeiro. Heredoc que só grava um
+  `.md` ou `.txt` não conta mais como comando.
+- `guarda-docs` pergunta em dado pessoal (pode ser o contato público da empresa); segredo, mesmo curto junto de
+  dado pessoal, continua negado.
+- `botao-ok` registra o ok também fora de um projeto, em `~/docs/aprovacoes.md`; o `devops` aceita essa linha para
+  trabalho da máquina, com `[máquina: <pasta>]`, uma vez e no dia dela.
+- Comando novo `kit env <arquivo .env>`: mostra as chaves sem mostrar senha; valor fora do formato esperado fica oculto.
+- `kit-atualizar` atende também por fala ("atualiza o kit"), com os mesmos dois pedidos de ok, e baixa só o commit mostrado.
+- README instala pelo `main`. Limite conhecido: não testado em Windows real.
+
+## 4.0-beta.10
+Botão registra (branch `v4`, em teste): o dono aprova na tela e não digita nada no terminal.
+- Hook novo `botao-ok` (PreToolUse e PostToolUse do `AskUserQuestion`): pergunta com `header` `Ok: <ação>`, escolha
+  única, só as opções `Aprovar` (sem prévia) e `Não aprovar`, e resposta `Aprovar` grava em `docs/aprovacoes.md` a linha
+  `data | ação | [projeto] pergunta (Aprovar: descrição) | "ok <dono>" | botão`.
+- Nega a pergunta que chega com `answers` ou `annotations` preenchidos; nunca grava em subagente, texto livre, outra
+  opção, "Aprovar" com observação ou diálogo que fechou sozinho.
+- `aviso-risco` nega rodar o `botao-ok` pelo shell (citar o nome em commit, `grep`, `git diff` e teste passa). A proteção do `aprovacoes.md` contra Edit, Write e shell não muda.
+- `devops` e núcleo aceitam e explicam a linha com `botão`. Limites em `settings.md`, item 14.
+
+## 4.0-beta.9
+Rodada 9 (branch `v4`, em teste): faxina. Menos aviso repetido e menos peça.
+- Saem a linha de roteiro (`[rota]`), o contador, o aviso de contexto e o freio de pausa (com o `seguir:`). Os arquivos
+  ficam em `arquivo/` na fonte. No computador, o `--aplicar` guarda o instalado no backup e tira as linhas dos hooks do
+  `settings.json`; `--voltar --aplicar` devolve tudo. O comando antigo `/kit-enviar` também vai para o backup.
+- Passo manual (o instalador só avisa): `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` no `env` do `settings.json`, para a
+  compactação nativa agir depois de uma pausa longa (README).
+- `situacao-em-dia`: cada aviso 1 vez por sessão; ESTADO antigo sugere `kit migrar <pasta>` ou `docs/arquivo/`.
+- `decisoes-pendentes` entra no kit e mostra só o vermelho; ele e `reinjetar_estado` não agem dentro de subagente.
+- O mesmo hook mostra as revisões vencidas de `~/docs/REVISOES.md` (uma por linha: `AAAA-MM-DD | o que medir`).
+- Os 7 agentes param em 100 turnos (`maxTurns`).
+- `aviso-risco`: `grep`/`rg` que só procura o nome `.env` passa em comando único cujo resultado só vai para a tela
+  (antes, pelo cano, só `ls` ou `git ls-files`; depois, só `head`, `wc` ou `sort`; sem link nem hard link).
+- `aviso-risco` passa a bloquear caminhos que escapavam: `curl file:` (também com `%xx`, chaves ou link), redireção
+  (`cat<.env`, `dd if=.env`), curinga (`cat .e*`), link para o `.env` e `git show <ref>:.env`.
+- `cp .env.<ambiente de teste> .env` continua bloqueado (a liberação que estava em teste foi retirada: dava para desviar).
+
+## 4.0-beta.8
+Rodada 8 (branch `v4`, em teste): tela e texto sem "cara de IA" e um fluxo com menos pedido de ok à toa.
+- Skill `frontend` reescrita: plano visual de 5 linhas antes de codar (paleta de 4 a 6 cores em hexadecimal, tipografia, layout,
+  1 elemento marcante, conferência contra "cara de IA"), lista de marcas de IA a evitar, captura em 390 e 1280 px que
+  REPROVA rolagem horizontal, texto cortado com "…" e alvo de toque menor que 44 px, e quadro largo que rola dentro do
+  próprio quadro com a 1ª coluna fixa. Cita o plugin `frontend-design` (Anthropic) e as `web-design-guidelines` (Vercel) como "se instalada, leia".
+- Skill nova `texto-interface` (+ `proibidos.txt` para o `grep -niEf` do qa): rótulo é substantivo, botão é um verbo igual no
+  fluxo, termo exato, `13:00 → 14:00`, erro em 1 frase; proíbe instrução de como o sistema funciona, promessa sem medida,
+  diminutivo, exclamação e legenda pequena à toa. Lista única dos textos públicos em `docs/textos-ui.md`, validada pelo `analista`.
+- `dev` entrega plano visual, `kit shot` em 390 e 1280 e a lista de textos; `qa` ganha o item obrigatório "tela e texto"
+  (reprova se falhar); `analista` valida `docs/textos-ui.md` antes do staging.
+- Comando `kit shot <url> [largura] [saida.png]`: captura com o chromium (protocolo de depuração por pipe, sem biblioteca)
+  e mede rolagem lateral, texto cortado e alvo de toque. Sem chromium, diz como instalar (saída 3). Sem `saida.png`, grava em `~/.claude/state/shots/` (nunca na pasta do projeto). Documentado em `kit/COMANDOS.md`.
+- Fluidez: ok durável em `docs/aprovacoes.md` (`data | ação | alvo | "ok <dono>"`), regra no núcleo e no `devops` (o `devops` continua o
+  único que publica e só vale a linha completa ou o dono confirmando a ele; o ok citado pelo gerente ou por outro agente não basta).
+  O agente não grava esse arquivo (guarda-docs pede ok, mesmo com `docs/./aprovacoes.md`; shell bloqueado). Limite conhecido: o shell
+  pode contornar o guarda; por isso o `devops` só confia na linha com data, ação e alvo.
+- `aviso-risco`: `.env` só citado como endereço (em `curl`, `wget` ou `test`) ou `grep` de chave sem segredo passam; ler `.env` de verdade e gravar `.env` de
+  produção continuam bloqueados (fechado também o `curl ... @.env` e o `grep -E "A|B" .env` com `|` entre aspas); criar
+  `.env.staging` e afins só em `~/dev/<projeto>`, sem imprimir valores. Aviso de `sudo` uma vez por sessão (60 min).
+- Staging sem pergunta: `guarda-producao` libera a pasta `<proj>-staging` (ou nomes em `"staging"` do config), e
+  `systemctl restart` de unidade `-staging` não avisa (nginx continua avisando, mesmo `nginx-staging`; `reload` passa). Produção, DNS, firewall, SSH, senha, apagar e dinheiro continuam pedindo.
+- Correções da revisão do `qa`: o `grep` de chave sem segredo só passa se o `.env` for argumento de arquivo do próprio `grep`
+  (`$(`, crase, `<(` e `>(` no trecho bloqueiam), a chave casa exata (não prefixo nem comentário) e `APP_URL` só sem usuário/senha na
+  URL; `tee ... >/dev/null.txt` não vale como `/dev/null`. `guarda-producao` resolve caminho relativo e `cd` relativo contra o cwd
+  (`cd ../app && touch a` a partir de staging pergunta). `kit shot` só abre `http://localhost`, `127.0.0.1`, host de staging
+  (`<nome>-staging.<domínio>` com o domínio em `"staging_dominios"` do config, ou host exato em `"staging"`) e arquivo da pasta do projeto
+  atual que não seja `.env*`; `--no-sandbox` só como root, em contêiner ou com `KIT_SEM_SANDBOX=1`.
+- 2ª rodada do `qa`: `guarda-producao` trata quebra de linha como separador, aceita prefixos (`env`, `time`, `nohup`, `sudo -u x`,
+  `VAR=1`, caminho do binário) e reconhece `find -delete`, `find -exec rm/mv/...` e `dd of=`. `kit shot` recusa `\` e `@` no endereço
+  (`http://user:pw@localhost`, `http://x:1\\@localhost/`) e só grava `*.png` em `~/.claude/state/shots` ou na pasta do projeto atual, sem
+  sobrescrever arquivo que não seja PNG. `guarda-docs` também segue link (`docs/atalho.md` para `aprovacoes.md`) e o `aviso-risco`
+  enxerga `docs/./aprovacoes.md`, `docs//aprovacoes.md` e `docs/x/../aprovacoes.md`. O shell continua não sendo coberto por inteiro.
+- 3ª rodada do `qa`: `guarda-producao` também reconhece prefixos com argumento (`timeout 5`, `timeout -s KILL 5`, `nice -n 5`,
+  `stdbuf -o0`, `ionice -c 2`) e comando dentro de crase, `$(...)`, `sh|bash|zsh -c '...'` e `eval` (o texto de dentro é avaliado de novo,
+  com o `cd` já feito). Aspas soltas (`grep "rm" arquivo`) continuam sem perguntar.
+- `kit_rota`: pedido com verbo claro e objeto não vira "dúbio, pergunte" nem "destrutivo, não aja"; só palavra realmente
+  destrutiva (apagar, truncar, drop, reset --hard, rm -rf, migrate:fresh) ou objeto ausente.
+- `settings.md`: lista de leitura segura sugerida para `permissions.allow` (o instalador não a grava).
+- Testes novos: `test_rota.py`, `test_beta8_hooks.py`, `test_beta8_textos.py`, `test_shot.py`.
+
+## 4.0-beta.7
+Rodada 7 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real (lógica do Windows validada por simulação).
+- `preparar.py` (menu interativo estilo `massgrave.dev` + assistente SSH): em terminal interativo sem flags, abre menu com setas ↑/↓ e teclas numéricas (`curses` no Linux/macOS, `msvcrt` no Windows e fallback textual) exibindo status em tempo real de ferramentas, logins, `PATH` e atalho curto `kit-preparar`. `--simular` e `--nao-interativo` seguem sem efeitos colaterais.
+- Assistente de logins via SSH (`--logins` ou opção `[2]`): passo a passo guiado que aguarda `ENTER` (ou `p` para pular / `q` para sair) entre cada serviço (`claude`, `agy login --no-browser`, `sudo tailscale up` com confirmação `s/N`, `gh auth login` e `rclone config` com lembrete de túnel SSH), nunca capturando senhas ou tokens.
+- Correções de validação em ambiente real (VM Linux sem `pclmul` e `~/.local/bin` fora do `PATH`):
+  - Detecção de saúde (`verificar_binario_saude`) e teste pós-instalação do `agy`, diagnosticando falha de CPU sem `pclmul` (SIGILL em VMs Proxmox VE/KVM) e permitindo reinstalação direta via submenu `[3]` ou `--reinstalar`.
+  - Resolução de binários em `~/.local/bin` fora do `PATH`, com ajuste opcional (`s/N`) no `~/.bashrc` / `~/.profile` (com backup `.bak-*` e anti-symlink) e atalho curto `~/.local/bin/kit-preparar`.
+  - `preparar.sh` e módulo `prerequisitos` oferecem instalação guiada via `sudo apt-get` de pacotes essenciais ausentes (`git`, `curl`, `python3`, `zstd`) e `executar_modulo_backup` passa a imprimir o resumo/versões conferidas após instalar `rclone`/`rsync`.
+  - Limpeza da saída dos instaladores (`tailscale` sem despejo de trace `+ ...`), tratamento de `UnicodeDecodeError` no download e checagem explícita de PowerShell ausente no Windows.
+
+## 4.0-beta.6
+Rodada 6 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real (lógica do Windows validada por simulação).
+- `preparar.py`, `preparar.sh` e `preparar.ps1`: preparador guiado multiplataforma para máquina limpa, com simulação por
+  padrão (`--aplicar` exige ok em módulos externos/`sudo`; `--nao-interativo` só aplica localmente `prerequisitos`,
+  `kit`, `gemini` e `contas` salvo uso explícito de `--aceitar-externos` e `--aceitar-sudo`).
+- Módulos do preparador: checagem de pré-requisitos, instaladores oficiais de `claude` e `agy`, instalação do Kit v4
+  delegada ao `instalar.py`, espelho em `~/.gemini/config/rules/kit-v4-espelho.md` (com backup `.bak-*` e recusa de
+  links simbólicos), integração remota sem `root` no Linux (validação estrita de chave SSH, wrapper fixo em
+  `/usr/local/sbin/<usuario>-agy`, regra mínima `/etc/sudoers.d/<usuario>` conferida com `visudo -cf` antes e depois
+  com rollback imediato e registro em `CHANGELOG_INFRA.md`; no Windows apenas passo a passo orientado), Tailscale opt-in,
+  checagem/instalação opt-in de `rclone`/`rsync` e conferência somente leitura de `Contas` filtrando segredos.
+- Testes novos: `testes/test_preparar.py` e inclusão de `preparar.py`, `preparar.sh` e `preparar.ps1` em `RAIZ_ARQUIVOS`
+  e `TestPortabilidade` em `testes/test_pacote.py`.
+
 ## 4.0-beta.5
 Rodada 5 (branch `v4`, em teste). Nada deste pacote foi testado em Windows real.
 - `perfil.py` e `/kit-perfil`: o perfil local (`local/perfil.md`) ganha a linha com o comando

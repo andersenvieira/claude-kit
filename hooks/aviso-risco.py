@@ -5,17 +5,23 @@ Com `permissions.defaultMode: bypassPermissions` quase nada pede confirmação.
 Este hook (PreToolUse, matcher Bash|PowerShell) compensa isso: olha o comando prestes a
 rodar e, se bater num padrão arriscado, mostra um aviso curto ao usuário.
 
-Avisa (systemMessage) nos padrões de risco e BLOQUEIA (permissionDecision "deny")
-só os catastróficos listados em BLOQUEAR. Comando sem risco: sai calado.
+Avisa (systemMessage) nos padrões de risco. No que está em BLOQUEAR a resposta depende do motivo (veja `resposta`):
+- PERGUNTA ao dono (permissionDecision "ask", botões na tela): arriscado, mas pode ser o que ele quer;
+- NEGA e ensina o caminho (REFAZER): há um jeito seguro que o agente segue sozinho, sem parar o dono;
+- NEGA sempre (NUNCA): não tem volta (formatar, apagar o sistema, zerar banco, mandar segredo pela rede).
+Comando sem risco: sai calado. Sem ninguém para responder (claude -p, cron), a pergunta vira negação.
 
 Limite honesto: é um filtro por texto que pega o erro e o descuido. Não é proteção contra injeção nem contra
 quem quer contornar (variável, alias, base64, nome montado em pedaços). O que está entre aspas ou num heredoc
 (echo, grep, git commit -m) é texto e só avisa; o que roda de verdade (bash -c, ssh, $(...), | sh) continua valendo.
 """
+import fnmatch
 import json
 import os
 import re
+import shlex
 import signal
+import stat
 import sys
 import time
 from bisect import bisect_left, bisect_right
@@ -23,6 +29,10 @@ from pathlib import Path
 
 # Registro dos bloqueios (um por linha, segredos mascarados). Para o teste: AVISO_RISCO_LOG=<arquivo>.
 LOG = Path(os.environ.get("AVISO_RISCO_LOG") or (Path.home() / ".claude/state/aviso-risco-bloqueios.log"))
+# Aviso de sudo: 1 vez por sessão (estado com TTL). Para o teste: AVISO_RISCO_ESTADO=<arquivo>.
+ESTADO = Path(os.environ.get("AVISO_RISCO_ESTADO") or (Path.home() / ".claude/state/aviso-risco-sudo.json"))
+SUDO_TTL_S = 60 * 60
+MSG_SUDO = "comando com privilégio elevado — revise antes de rodar: sudo"
 _SEGREDO = re.compile(r"(?i)(senha|password|passwd|token|secret|api[_-]?key)(\s*[=:]\s*|\s+)\S+|(?<=\s-p)\S+")
 
 
@@ -32,9 +42,9 @@ _SEGREDO = re.compile(r"(?i)(senha|password|passwd|token|secret|api[_-]?key)(\s*
 LIMITE_COMANDO = 16 * 1024
 ORCAMENTO_S = 1.5
 MAX_ATRIBUICOES = 16  # "A=1 B=2 ... comando": até 16 atribuições antes do comando; com mais, o comando fica fora do padrão
-MSG_GRANDE = "comando grande demais para conferir (mais de 16 KB): divida em partes menores ou peça ok ao dono"
-MSG_TRECHO = "um trecho do comando é longo demais para conferir (mais de 2000 caracteres seguidos): divida em partes menores ou peça ok ao dono"
-MSG_DEMOROU = "a conferência do comando passou do tempo: divida em partes menores ou peça ok ao dono"
+MSG_GRANDE = "comando grande demais para conferir (mais de 16 KB): divida em partes menores"
+MSG_TRECHO = "um trecho do comando é longo demais para conferir (mais de 2000 caracteres seguidos): divida em partes menores"
+MSG_DEMOROU = "a conferência do comando passou do tempo: divida em partes menores"
 # Dentro de um mesmo comando ("rm ... -rf", "git push ... --force"), o regex olha no máximo TRECHO_MAX caracteres adiante.
 # Sem esse teto, "rm rm rm ..." (uma palavra repetida) faz o regex reler o resto do texto a cada repetição (tempo quadrático).
 TRECHO_MAX = 2000
@@ -86,6 +96,8 @@ _ENVOLTORIOS = r"(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|builtin|e
 _P = (_PREFIXO + _LEAD + r"(?:" + _ENVOLTORIOS + r"[^;&|\n]{0,%d}?\s)?" % ENVOLTORIO_MAX +
       r"(?:!\s*)?\\?(?:[^\s;&|]{0,%d}/)?" % CAMINHO_MAX)
 _RM = _P + r"rm\b(?=[^;&|]*(?:\s-\w*r|--recursive))(?=[^;&|]*(?:\s-\w*f|--force))[^;&|]*\s[\"']?"
+# argumentos entre ; & |, aceitando esses sinais DENTRO de aspas (grep -E "A|B" .env)
+_ARG_CITADO = r"(?:[^;&|\"']|\"[^\"]*\"|'[^']*')*"
 _ENV = r"(?:^|[\s/\"'])\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])"
 
 # ------------------------------------------------------------- padrões
@@ -108,11 +120,11 @@ PADROES = [
     (r"\bfind\b[^;&|]*-delete\b", "find -delete apaga arquivos — revise"),
     (r"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(python3?|perl|ruby|node)\b", "executa script baixado direto no interpretador — revise"),
     (r"/etc/ssh/sshd_config", "mexe na configuração do SSH — faça backup antes e teste o acesso"),
-    (r"\bsudo\b",
-     "comando com privilégio elevado — revise antes de rodar: sudo"),
+    (r"\bsudo\b", MSG_SUDO),
     (r"\b(ufw|iptables)\b(?!\s+(?:-\w+\s+)*(?:status|-L|-S|--list)\b)",
      "comando mexe no firewall — revise antes de rodar"),
-    (r"\bsystemctl\s+(stop|disable|restart)\b",
+    # unidade só de staging ("php8.3-fpm-staging", "app-staging.service") não avisa; nginx (compartilhado, mesmo o "nginx-staging") e o que não é de staging avisam; reload não está na lista
+    (r"\bsystemctl\s+(stop|disable|restart)\b(?!(?:\s+(?:-\S+|(?!nginx)[\w.@:+-]*-staging(?:\.\w+)?))+\s*(?=$|[;&|\n]))",
      "comando para/reinicia um serviço do sistema — revise antes de rodar"),
     (r"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash)\b",
      "executa script baixado da internet direto no shell — revise antes de rodar"),
@@ -183,18 +195,33 @@ BLOQUEAR = [
     (_P + r"chmod\s+-R\s+[0-7]*7\s+/(\s|$)", "chmod -R aberto na raiz"),
     # php [opções] [caminho/]artisan, ou ./artisan direto: com caminho e com opções do php (-d x) também;
     # e o mesmo pelo Sail ("sail artisan", "sail php artisan") e dentro do contêiner (docker [compose] exec|run ...)
-    (_P + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco (regra: nunca sem pedido e backup)"),
-    (_P + r"sail\s+" + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco pelo Sail (regra: nunca sem pedido e backup)"),
+    (_P + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco (regra: nunca)"),
+    (_P + r"sail\s+" + _ARTISAN_PHP + _ARTISAN_SUB, "reinicializa o banco pelo Sail (regra: nunca)"),
     (_P + r"docker(?:-compose|\s+compose)?\b[^;&|\n]{0,300}?\s(?:exec|run)\s[^;&|\n]{0,300}?\s" + _ARTISAN_PHP + _ARTISAN_SUB,
-     "reinicializa o banco dentro do contêiner (regra: nunca sem pedido e backup)"),
+     "reinicializa o banco dentro do contêiner (regra: nunca)"),
 ]
 # (_P, _RM e _PREFIXO ficam definidos antes de PADROES.)
+# Não é destino: arquivo de redirecionamento (">> ~/r.log") nem valor de opção ("--log-file ~/r.log"). Aqui a maiúscula
+# conta: "-T" recebe valor, "-t" não.
+_NAO_DESTINO = "".join(r"(?<!(?-i:%s))" % re.escape(o) for o in (
+    "<", ">", "< ", "> ", " -e", " -f", " -T", "ssh -i", "--rsh", "--filter", "--exclude", "--include", "--log-file",
+    "--exclude-from", "--include-from", "--files-from", "--password-file", "--partial-dir", "--temp-dir",
+    "--compare-dest", "--copy-dest", "--link-dest"))
+_RSYNC = _P + r"rsync\b(?=[^;&|\n]*\s--(?:delete[\w-]*|del)\b)[^;&|\n]*" + _NAO_DESTINO + r"\s[\"']?"
+_FIM_DESTINO = r"[\"']?(?:\s+-\S+)*\s*(?:$|[;&|\n<>)`]|\d>)"
+_RSYNC_SISTEMA = (r"(?:/var/www|/etc|/home|/root|/usr|/var/lib|/opt|/srv|/boot|/bin|/sbin|/lib|~|\$home\b|\$\{home\})"
+                  r"[^\s;&|]*" + _FIM_DESTINO)
+# Destino que pergunta em vez de negar: staging e pasta dentro da home (não a home, ~/dev inteiro nem pasta oculta), escrito
+# por extenso (sem .., chaves, curinga ou variável).
+_NOME = r"[\w+@-][\w.+@-]*"
+_RSYNC_LIVRE = (r"(?![^\s;&|]*(?:\.\.|/\.))(?:(?:/home/" + _NOME + r"|~|\$home|\$\{home\})/(?:dev/|(?!dev(?![\w.+@-])))" + _NOME +
+                r"|/var/www/(?:" + _NOME + r"/){0,6}?" + _NOME + r"-staging(?=[/\s;&|\"']|$))(?:/[\w./+@-]*)?" + _FIM_DESTINO)
 BLOQUEAR_EXTRA = [
     # apagar dados
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdrop\s+(?:database|schema)\b", "DROP DATABASE/SCHEMA"),
     (_P + r"mysqladmin\b[^;&|]*\bdrop\b", "mysqladmin drop"),
-    (r"\b(?:mysql|mariadb|psql)\b[^|]*\btruncate\b", "TRUNCATE em banco (regra: nunca sem pedido e backup)"),
-    (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdelete\s+from\s+[\w.`\"]+\s*(?:;|\"|'|$)", "DELETE sem WHERE"),
+    (r"\b(?:mysql|mariadb|psql)\b[^|]*\btruncate\b", "TRUNCATE em banco (regra: nunca)"),
+    (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdelete\s+from\s+[\w.`\"]+\s*(?:;|\"|'|$(?!\s*where\b))", "DELETE sem WHERE"),
     (r"\bredis-cli\b[^;&|]*\bflush(?:all|db)\b", "redis flush"),
     (r"\bcrontab\b[^;&|]*\s-r\b", "crontab -r apaga todas as rotinas"),
     (_RM + r"(?:/var/lib/mysql|/var/www|/root|~/\.ssh|\$HOME/\.ssh|/home/\w+|\.git)/?\*?[\"']?(?:\s|$|[)`;&|])", "rm recursivo em dados/home/.git"),
@@ -220,9 +247,10 @@ BLOQUEAR_EXTRA = [
     # backup no Drive e docker
     (_P + r"rclone\s+(?:sync|purge|delete|deletefile|cleanup)\b", "rclone apaga no destino"),
     (_P + r"docker\s+system\s+prune\b[^;&|]*(?:\s-\w*a\w*\b|--all\b|--volumes\b)", "docker system prune -a/--volumes"),
-    (_P + r"rsync\b[^;&|\n]*\s--(?:delete[\w-]*|del)\b[^;&|\n]*\s[\"']?"
-          r"(?:/var/www|/etc|/home|/root|/usr|/var/lib|/opt|/srv|/boot|/bin|/sbin|/lib)[^\s;&|]*[\"']?\s*(?:$|[;&|\n])",
+    (_RSYNC + r"(?!" + _RSYNC_LIVRE + r")" + _RSYNC_SISTEMA,
      "rsync --delete com destino em diretório de sistema/dados"),
+    (_RSYNC + _RSYNC_LIVRE,
+     "rsync --delete em staging ou em pasta da sua home (apaga no destino o que não existe na origem)"),
     (_P + r"docker\s+volume\s+(?:rm|prune)\b", "docker volume rm/prune"),
     (_P + r"docker(?:\s+compose|-compose)\s+down\b[^;&|]*(?:\s-v\b|--volumes)", "docker compose down -v"),
     # arquivos de sistema e git
@@ -244,9 +272,42 @@ BLOQUEAR_EXTRA += [
     (_P + r"systemctl\s+(?:--user\s+)?(?:stop|kill|restart)\s+[^;&|]*\b(?:claude|remote-control|tmux)", "parar o serviço da sessão remota"),
 ]
 BLOQUEAR_EXTRA += [
-    (_P + r"(?:cat|less|more|head|tail|cp|scp|base64|xxd|strings|grep|egrep|fgrep|rg|awk|sed|cut|nl|tac|od)\b[^;&|]*" + _ENV, "ler .env pelo Bash (segredo)"),
+    (_P + r"(?:cat|less|more|head|tail|base64|xxd|strings|grep|egrep|fgrep|rg|awk|sed|cut|nl|tac|od)\b" + _ARG_CITADO + _ENV, "ler .env pelo Bash (segredo)"),
+    (_P + r"scp\b" + _ARG_CITADO + _ENV, "mandar .env pela rede (segredo)"),
+    (_P + r"cp\b" + _ARG_CITADO + _ENV, "copiar ou mover .env (o arquivo tem as senhas do projeto)"),
 ]
-BLOQUEAR += BLOQUEAR_EXTRA
+# Cópia que na prática lê ou manda o .env: destino que é a tela ou outra máquina (aqui e em BLOQUEAR_WINDOWS), ou a
+# cópia usada no mesmo comando (_copia_env_e_usa).
+_COPIA = r"(?:cp|mv|install|copy-item|copy|xcopy|robocopy|move-item|move)\b"
+_USA_COPIA = (r"(?:cat|less|more|head|tail|base64|xxd|strings|[ef]?grep|rg|awk|sed|cut|nl|tac|od|get-content|gc|type|select-string"
+              r"|sls|scp|sftp|rsync|curl|wget|nc|ncat|socat|ssh|rclone|mail)\b")
+BLOQUEAR_EXTRA += [
+    (_P + _COPIA + r"(?=" + _ARG_CITADO + _ENV + r")[^;&|\n]*?\s[\"']?(?:/(?:dev/(?!null\b)|proc/)|con:?(?=[\s\"';&|]|$)|\\\\|//)",
+     "copiar .env para a tela ou para outra máquina (segredo)"),
+]
+BLOQUEAR_EXTRA += [
+    (r"\binstalar\.py\b[^;&|\n]*\s--aplicar\b", "aplicar o kit nesta máquina (troca hooks, regras e agentes em ~/.claude)"),
+]
+# Gravar .env pelo shell e mandar o arquivo pela rede. O que é permitido (".env.<ambiente de teste>" dentro de ~/dev/<proj>,
+# sem imprimir valor) é retirado do comando ANTES por liberar_env(); o que sobrar aqui é bloqueado.
+_ENV_ALVO = (r"[\"']?(?:[^\s;&|\"']*/)?\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])")
+BLOQUEAR_ENV = [
+    (r"(?<![<>0-9&])>>?\s*" + _ENV_ALVO,
+     "gravar .env pelo shell: só .env.<ambiente de teste> dentro de ~/dev/<projeto>, nunca o de produção"),
+    (_P + r"tee\b[^;&|]*\s" + _ENV_ALVO,
+     "tee em .env: só .env.<ambiente de teste> dentro de ~/dev/<projeto> e com a saída em /dev/null (não imprima valores)"),
+    (_P + r"(?:curl|wget)\b[^;&|\n]*?(?:@|\s-T\s*|--upload-file[=\s]+|--post-file[=\s]+|--body-file[=\s]+)" + _ENV_ALVO,
+     "mandar .env pela rede (segredo)"),
+    (_P + r"curl\b[^;&|\n]*?\bfile:[^\s;&|\"']*\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])",
+     "ler .env pelo curl file: (segredo)"),
+    (_P + r"curl\b[^;&|\n]*?\bfile:[^\s;&|\"']*[%{}\[\]*?\\]",
+     "curl file: com %xx, chaves ou curinga pode esconder um .env: escreva o caminho por extenso"),
+    (r"(?<!<)<(?![<(])>?\s*" + _ENV_ALVO, "ler .env por redireção (segredo)"),
+    (_P + r"dd\b[^;&|\n]*?\bif=" + _ENV_ALVO, "ler .env pelo dd (segredo)"),
+    (_P + r"git\s+(?:(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?)\s+)*(?:show|cat-file)\b[^;&|\n]*?[\s:]" + _ENV_ALVO,
+     "ler .env de um commit pelo git (segredo)"),
+]
+BLOQUEAR += BLOQUEAR_EXTRA + BLOQUEAR_ENV
 
 # ---- Windows / PowerShell / CMD (não testado em Windows real: validado só pelo texto do comando) ----
 # Posição de comando: início, depois de ; & | ( { e crase, de "-Command"/"-c"/"/c" (powershell, cmd, bash -c),
@@ -271,10 +332,10 @@ _ALVO_WIN = (r"(?<![\w.\\/-])[\"']?(?:"
 _REC_PS = r"(?=[^;&|\n]*\s-r(?:e\w*)?(?=[\s:]|$))"
 _REC_CMD = r"(?=[^;&|\n]*\s/s\b)"
 _SEG_WIN = (r"(?:\.ssh[\\/]id_\w+\b(?!\.pub)|_rsa\b(?!\.pub)|\.credentials\.json|\.claude[\\/]\.api-key"
-            r"|(?:^|[\s\\/\"'])\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])"
             r"|(?:appdata|user\sdata|profiles)[^;&|\n]*(?:cookies|login\sdata|logins\.json|key4\.db|web\sdata|local\sstate))")
-_LER_WIN = (r"(?:get-content|gc|type|cat|more|less|select-string|sls|copy-item|copy|cp|xcopy|robocopy|certutil"
-            r"|get-item|get-itemproperty|move-item|mv|move|base64|strings)")
+_ENV_WIN = r"(?:^|[\s\\/\"'])\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])"
+_LER_WIN = r"(?:get-content|gc|type|cat|more|less|select-string|sls|certutil|get-item|get-itemproperty|base64|strings)"
+_COPIA_WIN = r"(?:copy-item|copy|cp|xcopy|robocopy|move-item|mv|move)"
 BLOQUEAR_WINDOWS = [
     # apagar em massa
     (_PW + r"(?:remove-item|ri|rm|rmdir|rd|del|erase)\b" + _REC_PS + r"[^;&|\n]*" + _ALVO_WIN,
@@ -324,17 +385,21 @@ BLOQUEAR_WINDOWS = [
     # política de execução
     (_PW + r"set-executionpolicy\b[^;&|\n]*\b(?:bypass|unrestricted)\b", "Set-ExecutionPolicy Bypass/Unrestricted"),
     # segredo pelo shell
-    (_PW + _LER_WIN + r"\b[^;&|\n]*" + _SEG_WIN, "ler chave/credencial/cookie pelo shell"),
+    (_PW + r"(?:" + _LER_WIN + "|" + _COPIA_WIN + r")\b[^;&|\n]*" + _SEG_WIN, "ler chave/credencial/cookie pelo shell"),
+    (_PW + _LER_WIN + r"\b[^;&|\n]*" + _ENV_WIN, "ler .env pelo shell (segredo)"),
+    (_PW + _COPIA_WIN + r"\b[^;&|\n]*" + _ENV_WIN, "copiar ou mover .env (o arquivo tem as senhas do projeto)"),
+    (_PW + _COPIA_WIN + r"\b(?=[^;&|\n]*" + _ENV_WIN + r")[^;&|\n]*?\s[\"']?(?:con:?(?=[\s\"';&|]|$)|\\\\|//)",
+     "copiar .env para a tela ou para outra máquina (segredo)"),
 ]
 BLOQUEAR += BLOQUEAR_WINDOWS
 
 _FLAGS = re.IGNORECASE | re.MULTILINE
 
 
-def _grupo_por_prefixo(brutos, prefixo):
+def _grupo_por_prefixo(brutos, prefixo, so=None):
     """Junta numa regex só todos os padrões que começam com o mesmo prefixo de posição de comando: o prefixo (a parte
     cara) é conferido uma vez por posição do texto, e não uma vez por padrão. Devolve (regex, índices em BLOQUEAR)."""
-    indices = [k for k, (p, _) in enumerate(brutos) if p.startswith(prefixo)]
+    indices = [k for k, (p, m) in enumerate(brutos) if p.startswith(prefixo) and (so is None or m in so)]
     restos = ["(?:" + brutos[k][0][len(prefixo):] + ")" for k in indices]
     return re.compile(prefixo + "(?:" + "|".join(restos) + ")", _FLAGS), frozenset(indices)
 
@@ -343,6 +408,7 @@ def _grupo_por_prefixo(brutos, prefixo):
 # Quem casa continua sendo achado um a um (na ordem de BLOQUEAR), então a mensagem não muda.
 BLOQUEAR = [(_teto(p), m) for p, m in BLOQUEAR]
 _GRUPOS_BLOQUEAR = [_grupo_por_prefixo(BLOQUEAR, pre) for pre in (_P, _PW)]
+_BRUTOS_BLOQUEAR = BLOQUEAR
 BLOQUEAR = [(re.compile(p, _FLAGS), m) for p, m in BLOQUEAR]
 _BLOQUEAR_DO_KIT = BLOQUEAR
 
@@ -629,6 +695,604 @@ def encolher(cmd, spans, corpos):
     return _OPCOES_EM_SERIE.sub(_opcoes_curtas, _TOKEN_LONGO.sub(_token_curto, "".join(partes)))
 
 
+# ---- docs/aprovacoes.md: o ok durável do dono. O agente não grava pelo shell (autoaprovação); Edit/Write passam pelo guarda-docs ----
+# docs/./aprovacoes.md, docs//aprovacoes.md e docs/x/../aprovacoes.md valem o mesmo arquivo. Limite conhecido: o shell tem mil
+# jeitos de escrever (variável, glob, link); este filtro cobre os comuns e o devops só confia na linha com data, ação e alvo.
+_ESCRITA_APROVACOES = _rx_escrita(r"[\"']?(?:[^\s;&|\"']*/)?docs/+(?:(?:\.|[^\s;&|\"'/]+/+\.\.)/+)*aprovacoes\.md")
+MSG_APROVACOES = ("docs/aprovacoes.md é o ok durável do dono: o agente não grava pelo shell. "
+                  "Peça o ok pelo botão (pergunta 'Ok: <ação>' com a opção Aprovar): o hook do kit grava a linha")
+
+
+# ---- botao-ok.py: rodar o hook à mão, com um JSON inventado, seria autoaprovação. Ler, versionar e testar passa. ----
+MSG_BOTAO = "botao-ok é o hook que registra o ok do dono: só o Claude Code o roda, pela resposta dada na tela"
+
+
+# Olha comando a comando (aspas de texto não separam nada): só bloqueia quem roda o arquivo, não quem cita o nome.
+_BOTAO_CORTE = re.compile(r"[<>]&|&>|>\||\|\||&&|\|&|[;&|\n()`]")
+_BOTAO_PALAVRA = re.compile(r"""(?:"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'\\])+""")
+_BOTAO_INTERPRETE = re.compile(r"(?:python[\d.]*w?|pypy[\d.]*|py|(?:ba|z|da|k|c|fi)?sh|source|\.|eval|exec|pwsh|powershell|iex"
+                               r"|perl|ruby|node|php)"
+                               r"(?:\.exe)?")
+_BOTAO_ENVOLVE = frozenset(("sudo", "doas", "su", "env", "nohup", "nice", "ionice", "timeout", "setsid", "stdbuf", "flock",
+                            "command", "builtin", "xargs", "parallel", "watch", "busybox", "time", "coproc", "if", "then",
+                            "elif", "else", "while", "until", "do", "!", "{", "}"))
+_BOTAO_COPIA = frozenset(("cp", "mv", "ln", "install", "rsync", "dd"))
+_BOTAO_OPCAO_COM_VALOR = frozenset(("-u", "-g", "-s", "-k", "-I", "-d", "-P"))
+_BOTAO_REDIRECIONA = re.compile(r"[\d&]*[<>]+")  # "< arquivo comando": o arquivo não é o comando
+_BOTAO_VALOR = re.compile(r"[A-Za-z_]\w*=.*|\d+[smhd]?|[\d&]*[<>].*", re.DOTALL)
+
+
+def _nome_do_programa(palavra):
+    return palavra.replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def _quem_roda(trecho):
+    """O programa que o trecho roda, passando por sudo, env, timeout, VAR=1, find -exec... ("" se nenhum)."""
+    palavras = [p.replace('"', "").replace("'", "") for p in _BOTAO_PALAVRA.findall(trecho)]
+    pula = False
+    for i, p in enumerate(palavras):
+        nome = _nome_do_programa(p)
+        if nome == "botao-ok.py" or _BOTAO_INTERPRETE.fullmatch(nome):
+            return nome
+        if pula:
+            pula = False
+        elif p.startswith("-"):
+            pula = p in _BOTAO_OPCAO_COM_VALOR
+        elif _BOTAO_REDIRECIONA.fullmatch(p):
+            pula = True
+        elif nome == "find":
+            for j in range(i + 1, len(palavras)):
+                if palavras[j] in ("-exec", "-execdir", "-ok", "-okdir"):
+                    return _quem_roda(" ".join(palavras[j + 1:j + 8]))
+            return nome
+        elif nome not in _BOTAO_ENVOLVE and not _BOTAO_VALOR.fullmatch(p):
+            return nome
+    return ""
+
+
+def _sem_heredoc_de_dados(cmd, spans):
+    """(comando sem o corpo dos heredocs que só viram texto, True se um interpretador recebe um corpo que cita o hook)."""
+    linhas = cmd.split("\n")
+    inicio, posicoes, sem_tab = [], {}, {}
+    pos = 0
+    for n, linha in enumerate(linhas):
+        inicio.append(pos)
+        pos += len(linha) + 1
+        posicoes.setdefault(linha.rstrip("\r"), []).append(n)
+        sem_tab.setdefault(linha.lstrip("\t").rstrip("\r"), []).append(n)
+    abre = [a for a, _ in spans]
+    n = 0
+    while n < len(linhas):
+        cabecalho, achados = linhas[n], []
+        for m in _HEREDOC.finditer(cabecalho):
+            p = inicio[n] + m.start()
+            k = bisect_right(abre, p) - 1
+            if not (k >= 0 and p < spans[k][1]) and cabecalho[m.start() - 1:m.start()] != "<":
+                achados.append(m)
+        n += 1
+        if not achados:
+            continue
+        interpreta = any(_BOTAO_INTERPRETE.fullmatch(_quem_roda(s)) for s in _BOTAO_CORTE.split(cabecalho))
+        for m in achados:
+            onde = (sem_tab if m.group(0).startswith("<<-") else posicoes).get(m.group(2), [])
+            k = bisect_left(onde, n)
+            if k == len(onde):
+                break            # sem fim: não é heredoc (ex.: 1<<n); o resto continua sendo comando
+            fim = onde[k]
+            corpo = "\n".join(linhas[n:fim])
+            if interpreta and "botao-ok" in corpo:
+                return cmd, True
+            if m.group(1) or ("$(" not in corpo and "`" not in corpo):
+                linhas[n:fim] = [" " * len(x) for x in linhas[n:fim]]  # mesmo tamanho: as posições continuam valendo
+            n = fim + 1
+    return "\n".join(linhas), False
+
+
+def _roda_o_botao(comando, spans=None):
+    """True se o comando executa o botao-ok.py: direto, por interpretador, por cano, substituição, heredoc ou cópia."""
+    if spans is None:
+        spans = trechos_de_texto(comando)[0]
+    visivel, por_heredoc = _sem_heredoc_de_dados(comando, spans)
+    if por_heredoc:
+        return True
+    citou = interpretando = copiou = False
+    ini = t = 0
+    anterior = ""
+    cortes = [(m.start(), m.end(), m.group()) for m in _BOTAO_CORTE.finditer(visivel)]
+    for a, b, sep in cortes + [(len(visivel), len(visivel), ";")]:
+        while t < len(spans) and spans[t][1] <= a:
+            t += 1
+        if (t < len(spans) and spans[t][0] <= a < spans[t][1]) or sep in (">&", "<&", "&>", ">|"):
+            continue
+        trecho, ini = visivel[ini:a], b
+        cita = "botao-ok" in trecho
+        quem = _quem_roda(trecho)
+        interpreta = bool(_BOTAO_INTERPRETE.fullmatch(quem))
+        if quem == "botao-ok.py" or (interpreta and (cita or citou or copiou)) or (cita and interpretando):
+            return True
+        copiou = copiou or (cita and quem in _BOTAO_COPIA)
+        citou, interpretando = citou or cita, interpretando or interpreta
+        if sep in ("|", "|&"):
+            interpretando = False
+        elif sep in ("&&", "||", ";", "&") or (sep == "\n" and (trecho.strip() or anterior not in ("|", "|&"))):
+            citou = interpretando = False  # "a |" no fim da linha continua o cano
+        anterior = sep
+    return False
+
+
+# ---- .env de ambiente que não é produção ----
+# Libera (tira do comando antes da conferência) só o que não lê nem imprime segredo e não escreve onde não deve:
+#  - URL ("curl https://site/.env"): não é arquivo local;
+#  - grep só de chave sem segredo (APP_DEBUG, APP_ENV, APP_URL, APP_NAME), sem -v/-r/-A/-B/-f;
+#  - criar/atualizar .env.<ambiente de teste> (redirecionamento, cp, mv, install, sed -i, tee com saída em /dev/null)
+#    SÓ dentro de ~/dev/<projeto> (pasta "dev" do config do kit), nunca na produção ("prod") e sem variável/curinga no caminho.
+# O resto continua bloqueado (cat/head/etc., cp de .env real, tee que imprime, .env de produção).
+AMBIENTES_TESTE = ("staging", "stage", "homolog", "homologacao", "hml", "test", "testing", "dev", "development", "local", "ci", "qa")
+_NOME_ENV_TESTE = re.compile(r"\.env\.(?:" + "|".join(AMBIENTES_TESTE) + r")\Z", re.IGNORECASE)
+CHAVES_SEM_SEGREDO = ("APP_DEBUG", "APP_ENV", "APP_URL", "APP_NAME")
+_ALT_SEM_SEGREDO = re.compile(r"(?:" + "|".join(CHAVES_SEM_SEGREDO) + r")(?:=(?:\.\*)?)?", re.IGNORECASE)
+_GREP_FLAGS = frozenset("nqcsiwxEFHh")
+_GREP_LONGAS = frozenset(("--quiet", "--silent", "--count", "--line-number", "--ignore-case", "--no-messages",
+                          "--extended-regexp", "--fixed-strings", "--word-regexp", "--no-filename", "--with-filename"))
+_REDIRECIONA = re.compile(r"(?<![\w])\d?>>?\s*\S+|&>\s*\S+")
+_FIM_PALAVRA = " \t\r\n\"';&|)<>`"
+# beta.9: grep/rg que só PROCURA o nome. O padrão tem de ser o próprio nome (".env", "^\.env$", ".env.staging") e
+# nada mais; só estas opções (nenhuma recursiva, nem que leia arquivo oculto ou siga link).
+_PADRAO_E_O_NOME = re.compile(r"\^?\\?\.env(?:\\?\.\w+)*(?:\$|\\b|\\>)?", re.IGNORECASE)
+_OPCOES_SO_NOME = {"grep": frozenset("nilLcwxFEGHhqsoI"), "rg": frozenset("nilcwxFqSso")}
+_DESCARTA = re.compile(r"(?<![\w])(?:[12]?>>?\s*/dev/null|2>&1)(?![\w./])")
+# depois do grep do nome, só o que mostra na tela: sem opção que grave arquivo (sort -o) nem operando
+_SO_MOSTRA = re.compile(r"(?:head(?:\s+-\d+|\s+-[nc]\s*\d+)*|wc(?:\s+-[lwcm]+)*|sort(?:\s+-[urnfVb]+)*)")
+_SO_NOMES = re.compile(r"(?:ls|git\s+ls-files)(?:\s+[\w./~-]+)*")  # o que pode vir antes do grep, pelo cano
+MAX_OCORRENCIAS_ENV = 40
+
+
+def _config_kit():
+    """(dev, prod) do config do kit (KIT_CONFIG ou ~/.config/kit/config.json). dev padrão ~/dev; prod vazio = nenhum."""
+    arq = Path(os.environ.get("KIT_CONFIG") or "~/.config/kit/config.json").expanduser()
+    cfg = {}
+    try:
+        lido = json.loads(arq.read_text(encoding="utf-8"))
+        cfg = lido if isinstance(lido, dict) else {}
+    except (OSError, ValueError):
+        pass
+    dev = cfg.get("dev") if isinstance(cfg.get("dev"), str) and cfg.get("dev").strip() else "~/dev"
+    prod = cfg.get("prod") if isinstance(cfg.get("prod"), str) else ""
+    return Path(dev).expanduser().resolve(), (Path(prod).expanduser().resolve() if prod.strip() else None)
+
+
+def _segmento(cmd, pos):
+    """(inicio, fim) do trecho entre separadores ; & | e quebra de linha que contém pos (separador entre aspas não conta)."""
+    ini, aspa, i, n = 0, "", 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if aspa:
+            if c == "\\" and aspa == '"':
+                i += 2
+                continue
+            if c == aspa:
+                aspa = ""
+        elif c == "\\":
+            i += 2
+            continue
+        elif c in "'\"":
+            aspa = c
+        elif c in ";&|\n":
+            if i >= pos:
+                return ini, i
+            ini = i + 1
+        i += 1
+    return ini, n
+
+
+def _padrao_sem_segredo(padrao):
+    p = re.sub(r"[\^()$]", "", padrao.replace("\\|", "|"))
+    return all(_ALT_SEM_SEGREDO.fullmatch(alt) for alt in p.split("|"))
+
+
+_SUBSTITUICAO = re.compile(r"\$\(|`|<\(|>\(")
+_LIMITE_LEITURA_ENV = 1_000_000
+
+
+def _linhas_so_de_chave_sem_segredo(padrao, caminhos):
+    """O grep só imprimiria linhas "CHAVE=valor" de chave da lista (chave exata, não prefixo nem comentário)?
+    APP_URL só se o valor não trouxer usuário/senha na URL. Simula o padrão em Python (aceita o mesmo ou mais que o grep)."""
+    try:
+        er = re.compile(padrao.replace("\\|", "|"), re.IGNORECASE)
+    except re.error:
+        return False
+    for caminho in caminhos:
+        try:
+            if not caminho.is_file() or caminho.stat().st_size > _LIMITE_LEITURA_ENV:
+                continue
+            linhas = caminho.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for linha in linhas:
+            if not er.search(linha):
+                continue
+            corpo = re.sub(r"^\s*export\s+", "", linha)
+            chave, igual, valor = corpo.partition("=")
+            if not igual or chave.strip().upper() not in CHAVES_SEM_SEGREDO:
+                return False
+            if re.search(r"://[^/\s]*@", valor):
+                return False
+    return True
+
+
+def _grep_sem_segredo(trecho, palavra=None, base=None):
+    """grep/egrep/fgrep que só procura chave sem segredo, com flags que não despejam o arquivo, e em que `palavra`
+    (o .env liberado) é argumento de arquivo do próprio grep. Substituição de comando ($(, crase, <(, >() reprova."""
+    if _SUBSTITUICAO.search(trecho) or base is None:
+        return False
+    try:
+        t = shlex.split(_REDIRECIONA.sub(" ", trecho), posix=True)
+    except ValueError:
+        return False
+    if not t or t[0] not in ("grep", "egrep", "fgrep"):
+        return False
+    padrao, arquivos, so_posicional = None, [], False
+    for a in t[1:]:
+        if not so_posicional and a == "--":
+            so_posicional = True
+        elif not so_posicional and a.startswith("--"):
+            if a not in _GREP_LONGAS:
+                return False
+        elif not so_posicional and a.startswith("-") and len(a) > 1:
+            if not set(a[1:]) <= _GREP_FLAGS:
+                return False
+        elif padrao is None:
+            padrao = a
+        else:
+            arquivos.append(a)
+    if padrao is None or not arquivos or not _padrao_sem_segredo(padrao):
+        return False
+    if palavra is not None and palavra not in arquivos:
+        return False
+    if any(re.search(r"[$*?\[\]{}!\\]", a) or a == "-" for a in arquivos):
+        return False
+    caminhos = [Path(os.path.normpath(os.path.join(base, os.path.expanduser(a)))) for a in arquivos]
+    return _linhas_so_de_chave_sem_segredo(padrao, caminhos)
+
+
+def _estagios(cmd):
+    """Os estágios de um comando que é UM cano só ("a | b | c"), já sem o que descarta saída (2>/dev/null, 2>&1).
+    None se houver qualquer outra coisa (inclusive cd antes): ; & ( ) { } < > ou $' fora de aspas, "$(",
+    crase ou quebra de linha."""
+    if re.search(r"[`\n]|\$\(", cmd):
+        return None
+    resto = _DESCARTA.sub(" ", cmd)
+    estagios, ini, aspa, i = [], 0, "", 0
+    while i < len(resto):
+        c = resto[i]
+        if aspa:
+            if c == "\\" and aspa == '"':
+                i += 2
+                continue
+            if c == aspa:
+                aspa = ""
+        elif c == "\\":
+            i += 2
+            continue
+        elif c in "'\"":
+            aspa = c
+        elif c == "|":
+            estagios.append(resto[ini:i])
+            ini = i + 1
+        elif c in ";&(){}<>" or resto[i:i + 2] in ("$'", '$"'):
+            return None
+        i += 1
+    estagios.append(resto[ini:])
+    return estagios if not aspa and all(e.strip() for e in estagios) else None
+
+
+def _arquivo_sem_disfarce(palavra, base):
+    """Sem link no caminho, sem hard link e sem nome de .env. Arquivo que não existe passa (o comando é único)."""
+    caminho = os.path.join(base, os.path.expanduser(palavra))
+    real = os.path.realpath(caminho)
+    if real != os.path.normpath(os.path.join(os.path.realpath(base), os.path.expanduser(palavra))):
+        return False
+    try:
+        info = os.stat(real)
+    except FileNotFoundError:
+        info = None
+    except OSError:
+        return False
+    if info is not None and stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
+        return False
+    return not re.search(_ENV, "/" + os.path.basename(real), re.IGNORECASE)
+
+
+def _grep_so_do_nome(cmd, base):
+    """O comando só procura o NOME ".env" e o resultado só vai para a tela: o padrão é o nome, nenhum arquivo aberto
+    é um .env nem link ou hard link, pelo cano só entra lista de nomes (ls, git ls-files) e nada do que o grep
+    imprime alimenta outro comando ou arquivo. Lista fechada:
+    na dúvida (forma de comando, opção ou destino fora dela): False, e a regra de sempre bloqueia."""
+    estagios = _estagios(cmd)
+    if base is None or estagios is None or cmd.lower().count(".env") != 1:
+        return False
+    k = next((k for k, e in enumerate(estagios) if ".env" in e.lower()), None)
+    if k is None or k > 1 or (k == 1 and not _SO_NOMES.fullmatch(estagios[0].strip())):
+        return False
+    if not all(_SO_MOSTRA.fullmatch(e.strip()) for e in estagios[k + 1:]):
+        return False
+    trecho = estagios[k]
+    try:
+        t = shlex.split(trecho, posix=True)
+    except ValueError:
+        return False
+    if not t or t[0] not in ("grep", "egrep", "fgrep", "rg"):
+        return False
+    if t[0] == "rg" and os.environ.get("RIPGREP_CONFIG_PATH"):  # o arquivo pode ligar --hidden
+        return False
+    opcoes = _OPCOES_SO_NOME["rg" if t[0] == "rg" else "grep"]
+    padrao, arquivos, so_posicional = None, [], False
+    for x in t[1:]:
+        if not so_posicional and x == "--":
+            so_posicional = True
+        elif not so_posicional and x.startswith("-") and len(x) > 1:
+            if not set(x[1:]) <= opcoes:  # opção longa cai aqui também
+                return False
+        elif padrao is None:
+            padrao = x
+        else:
+            arquivos.append(x)
+    if padrao is None or not _PADRAO_E_O_NOME.fullmatch(padrao):
+        return False
+    if arquivos and k:
+        return False
+    for x in arquivos:
+        if x == "-" or re.search(r"[$*?\[\]{}()!\\<>]", x) or not _arquivo_sem_disfarce(x, base):
+            return False
+    return True
+
+
+def _base_do_comando(cmd, ate, cwd):
+    """Pasta em que o comando está na posição `ate`: o cwd da sessão, mudado pelos `cd` anteriores. None se não dá para saber."""
+    base = os.path.abspath(os.path.expanduser(cwd or os.getcwd()))
+    for m in _CD.finditer(cmd):
+        if m.end() > ate:
+            break
+        alvo = m.group(1)
+        if re.search(r"[$`*?\[{]|^-$", alvo):
+            return None
+        base = os.path.normpath(os.path.join(base, os.path.expanduser(alvo)))
+    return base
+
+
+def _destino_env_de_teste(palavra, base, dev, prod):
+    """True se `palavra` é .env.<ambiente de teste> e fica dentro de ~/dev/<projeto> (e fora da produção)."""
+    if base is None or re.search(r"[$`*?\[\]{}!\\]", palavra) or not _NOME_ENV_TESTE.search(palavra):
+        return False
+    try:
+        alvo = Path(os.path.normpath(os.path.join(base, os.path.expanduser(palavra)))).resolve()
+        if prod is not None:
+            try:
+                alvo.relative_to(prod)
+                return False
+            except ValueError:
+                pass
+        return len(alvo.relative_to(dev).parts) >= 2
+    except (ValueError, OSError, RuntimeError):
+        return False
+
+
+def _escrita_sem_imprimir(cmd, ini, fim, trecho_ini, trecho_fim):
+    """O .env em cmd[ini:fim] é só gravado (nada volta para a tela)?"""
+    antes = cmd[:ini]
+    trecho = cmd[trecho_ini:trecho_fim]
+    if re.search(r"(?<![<>0-9&])>>?\s*[\"']?$", antes):
+        return True
+    verbo = trecho.split(None, 1)[0] if trecho.strip() else ""
+    if "/dev/stdout" in trecho or "/dev/stderr" in trecho or "/dev/fd" in trecho:
+        return False
+    fim_ok = cmd[fim:trecho_fim].strip(" \t\"'") == ""
+    if verbo in ("cp", "install", "mv") and fim_ok:
+        return True
+    if verbo == "sed" and fim_ok and re.search(r"\s(?:-[A-Za-z]*i[\w.]*|--in-place\S*)(?=\s)", trecho):
+        return not re.search(r"\s-[A-Za-z]*n", trecho)
+    if verbo == "tee":
+        return re.search(r">>?\s*/dev/null(?=[\s;&|)]|$)", trecho) is not None
+    return False
+
+
+def _comando_de_url(segmento):
+    """So curl, wget e test tratam o endereco como texto (o .env faz parte da URL, nao e lido do disco)."""
+    palavras = segmento.split()
+    while palavras and (palavras[0] in ("sudo", "env", "command") or re.match(r"^\w+=", palavras[0])):
+        palavras.pop(0)
+    return bool(palavras) and palavras[0].rsplit("/", 1)[-1] in ("curl", "wget", "test", "[", "[[")
+
+
+def liberar_env(cmd, cwd=None):
+    """O comando com os usos de .env que o kit libera trocados por um marcador (o resto vai para a conferência normal)."""
+    if ".env" not in cmd.lower():
+        return cmd
+    try:
+        dev, prod = _config_kit()
+        trocas = []
+        for k, m in enumerate(re.finditer(_ENV, cmd, re.IGNORECASE)):
+            if k >= MAX_OCORRENCIAS_ENV:
+                break
+            ini = m.start() + (0 if cmd[m.start()] == "." else 1)
+            fim = m.end()
+            while fim < len(cmd) and cmd[fim] not in _FIM_PALAVRA:
+                fim += 1
+            ini_palavra = ini
+            while ini_palavra > 0 and cmd[ini_palavra - 1] not in _FIM_PALAVRA + "=":
+                ini_palavra -= 1
+            palavra = cmd[ini_palavra:fim]
+            a, b = _segmento(cmd, ini)
+            liberado = False
+            if "://" in palavra and not palavra.lower().startswith("file:") and _comando_de_url(cmd[a:b]):
+                liberado = True
+            elif _grep_sem_segredo(cmd[a:b], palavra, _base_do_comando(cmd, ini, cwd)):
+                liberado = True
+            elif _grep_so_do_nome(cmd, _base_do_comando(cmd, ini, cwd)):
+                liberado = True
+            elif _destino_env_de_teste(palavra, _base_do_comando(cmd, ini, cwd), dev, prod):
+                liberado = _escrita_sem_imprimir(cmd, ini_palavra, fim, a, b)
+            if liberado:
+                trocas.append((ini_palavra, fim))
+        for ini, fim in reversed(trocas):
+            cmd = cmd[:ini] + "__ENV_LIBERADO__" + cmd[fim:]
+    except Exception:
+        pass  # na dúvida, o comando segue como veio e a conferência normal decide
+    return cmd
+
+
+_VERBOS_LEITURA = frozenset("cat less more head tail cp scp base64 xxd strings grep egrep fgrep rg awk sed cut nl tac od"
+                            " sort wc curl".split())
+_NOMES_ENV = (".env", ".env.local", ".env.development", ".env.production", ".env.staging", ".env.test", ".env.testing")
+_CHAVES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+MAX_PALAVRAS_DISCO = 400
+
+
+def _trechos_em_palavras(cmd):
+    """Trechos (separados por ; & | ( ) crase e quebra de linha fora de aspas), cada um uma lista de palavras
+    (texto, padrão do shell, tem curinga solto). Curinga entre aspas ou escapado vira literal no padrão."""
+    trechos, palavras, texto, padrao = [], [], [], []
+    curinga = aberta = False
+    aspa, i = "", 0
+
+    def letra(c, solta):
+        nonlocal curinga, aberta
+        aberta = True
+        texto.append(c)
+        padrao.append(c if solta or c not in "*?[" else f"[{c}]")
+        curinga = curinga or (solta and c in "*?[{")
+
+    while i < len(cmd):
+        c = cmd[i]
+        if aspa:
+            if c == aspa:
+                aspa = ""
+            else:
+                if c == "\\" and aspa == '"' and cmd[i + 1:i + 2] in ('"', "\\", "$", "`"):
+                    i += 1
+                    c = cmd[i]
+                letra(c, False)
+        elif c == "\\":
+            i += 1
+            if i < len(cmd) and cmd[i] != "\n":
+                letra(cmd[i], False)
+        elif c in "'\"":
+            aspa, aberta = c, True
+        elif c in " \t<>;&|\n()`":
+            if aberta:
+                palavras.append(("".join(texto), "".join(padrao), curinga))
+                texto, padrao, curinga, aberta = [], [], False, False
+            if c in ";&|\n()`" and palavras:
+                trechos.append(palavras)
+                palavras = []
+        else:
+            letra(c, True)
+        i += 1
+    if aberta:
+        palavras.append(("".join(texto), "".join(padrao), curinga))
+    if palavras:
+        trechos.append(palavras)
+    return trechos
+
+
+def _expandir_chaves(padrao):
+    prontos, fila = [], [padrao]
+    while fila and len(prontos) + len(fila) <= 64:
+        p = fila.pop()
+        m = _CHAVES.search(p)
+        if m:
+            fila.extend(p[:m.start()] + alt + p[m.end():] for alt in m.group(1).split(","))
+        else:
+            prontos.append(p)
+    return prontos
+
+
+def _curinga_pega_env(padrao):
+    """O curinga pode virar um .env? (o shell só casa arquivo oculto se o padrão começa com ".")"""
+    for p in _expandir_chaves(padrao):
+        nome = p.rsplit("/", 1)[-1].lower()
+        if nome.startswith(".") and any(fnmatch.fnmatchcase(n, nome) for n in _NOMES_ENV):
+            return True
+    return False
+
+
+def _env_disfarcado(cmd, cwd):
+    """Motivo do bloqueio quando um comando de leitura chega ao .env sem escrever o nome: por curinga
+    (cat .e*) ou por link (cat atalho, curl file://.../atalho). None se nada disso."""
+    cmd = sem_corpo_de_heredoc(cmd, trechos_de_texto(cmd)[1])
+    base = os.path.abspath(os.path.expanduser(cwd or os.getcwd()))
+    vistas = 0
+    for palavras in _trechos_em_palavras(cmd):
+        if palavras[0][0] == "cd":
+            if len(palavras) == 2 and not palavras[1][2] and "$" not in palavras[1][0]:
+                base = os.path.normpath(os.path.join(base, os.path.expanduser(palavras[1][0])))
+            continue
+        verbo = next((k for k, p in enumerate(palavras) if p[0].rsplit("/", 1)[-1] in _VERBOS_LEITURA), None)
+        if verbo is None:
+            continue
+        curl = palavras[verbo][0].rsplit("/", 1)[-1] == "curl"
+        for texto, padrao, curinga in palavras[verbo + 1:]:
+            vistas += 1
+            if vistas > MAX_PALAVRAS_DISCO:
+                return None
+            if curinga and not curl:
+                if _curinga_pega_env(padrao):
+                    return "ler .env por curinga (segredo): use o nome do arquivo que você quer"
+                continue
+            if curl:  # file://caminho e -d @arquivo
+                if texto.lower().startswith("file:"):
+                    texto = re.sub(r"(?i)^file:(?://(?:localhost)?)?", "", texto)
+                elif "@" in texto:
+                    texto = texto.split("@", 1)[1]
+            if not texto or re.search(_ENV, "/" + os.path.basename(texto), re.IGNORECASE):
+                continue  # nome à vista: as regras de texto cuidam
+            caminho = os.path.join(base, os.path.expanduser(texto.replace("$PWD", base)))
+            try:
+                real = os.path.realpath(caminho)
+                if real != caminho and os.path.exists(real) and re.search(_ENV, "/" + os.path.basename(real), re.IGNORECASE):
+                    return "ler .env por um link (segredo)"
+            except (OSError, ValueError):
+                continue
+    return None
+
+
+def _analisar_com_env(comando, cwd):
+    r = _analisar(liberar_env(comando, cwd))
+    if _decidido(r):
+        return r
+    motivo = _env_disfarcado(comando, cwd)
+    if motivo:
+        registrar(motivo, comando)
+        return ("deny", motivo)
+    return r
+
+
+def _estado_sudo():
+    try:
+        d = json.loads(ESTADO.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _avisou_sudo_agora(sessao):
+    """True se o sudo já foi avisado nesta sessão há menos de 60 min; senão grava a hora e devolve False."""
+    agora = time.time()
+    estado = {k: v for k, v in _estado_sudo().items() if isinstance(v, (int, float)) and agora - v < SUDO_TTL_S}
+    if sessao in estado:
+        return True
+    estado[sessao] = agora
+    try:
+        ESTADO.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ESTADO.with_name(ESTADO.name + ".tmp")
+        tmp.write_text(json.dumps(estado), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, ESTADO)
+    except Exception:
+        pass  # sem estado, só avisa de novo
+    return False
+
+
 def ler_entrada():
     try:
         return json.load(sys.stdin)
@@ -636,15 +1300,22 @@ def ler_entrada():
         return {}
 
 
-def avaliar(comando):
+def avaliar(comando, sem_sudo=False):
+    """Primeira mensagem de aviso que o comando merece. sem_sudo: pula o aviso de sudo (já dado nesta sessão)."""
     if not comando:
         return None
     if escreve_no_kit(comando):  # primeiro: a mensagem do kit (settings, hooks, backups) vale mais que a do verbo
         return _AVISO_ESCRITA_KIT
     for padrao, mensagem in PADROES:
-        if padrao.search(comando):
+        if padrao.search(comando) and not (sem_sudo and mensagem == MSG_SUDO):
             return mensagem
     return None
+
+
+def avisos(comando):
+    """Todas as mensagens de aviso do comando, menos a de sudo."""
+    achados = [_AVISO_ESCRITA_KIT] if escreve_no_kit(comando) else []
+    return achados + [m for p, m in PADROES if m != MSG_SUDO and p.search(comando)]
 
 
 FERRAMENTAS = ("bash", "powershell")
@@ -683,11 +1354,57 @@ def _com_prazo(f, *args):
         signal.signal(signal.SIGALRM, antigo)
 
 
+MSG_COPIA_ENV = "copiar .env e usar a cópia no mesmo comando (pode mostrar o segredo)"
+_COPIAS_ENV = [re.compile(_teto(p), _FLAGS) for p in (_P + _COPIA + _ARG_CITADO + _ENV,
+                                                     _PW + _COPIA_WIN + r"\b[^;&|\n]*" + _ENV_WIN)]
+_USO_NA_LINHA = re.compile(r"[;&|]\s*(?:sudo\s+)?" + _USA_COPIA, re.IGNORECASE)
+MAX_COPIAS_ENV = 50
+_REDIRECAO = re.compile(r"\d?[<>]{1,2}\s*\S*")
+# conferir ou proteger a cópia não mostra o conteúdo
+_SO_CONFERE = re.compile(r"[;&|\n]\s*(?:sudo\s+)?(?:chmod|chown|ls|stat|test)\b[^;&|\n<>$`(]*(?=[;&\n]|\|\||$)")
+
+
+def _copia_env_e_usa(cmd, spans):
+    """True se o comando copia um .env e depois lê/manda algo na mesma linha, ou cita o destino da cópia outra vez."""
+    if ".env" not in cmd.lower():
+        return False
+    inicios = [a for a, _ in spans]
+    for padrao in _COPIAS_ENV:
+        for n, m in enumerate(padrao.finditer(cmd)):
+            if n >= MAX_COPIAS_ENV:
+                return True
+            k = bisect_right(inicios, m.start()) - 1
+            if k >= 0 and m.start() < spans[k][1]:
+                continue
+            fim_linha = cmd.find("\n", m.end())
+            if _USO_NA_LINHA.search(cmd, m.end(), fim_linha if fim_linha >= 0 else len(cmd)):
+                return True
+            fim = re.compile(r"[;&|\n]|$").search(cmd, m.end()).start()
+            args = [a.strip("\"'()`{}") for a in _REDIRECAO.sub(" ", cmd[m.start():fim]).split()]
+            destino = next((a for a in reversed(args) if a and not a.startswith("-")), "")
+            nome = re.split(r"[\\/]", destino)[-1]
+            # pasta ("/tmp/", ".") ou outro .env: ler o .env de lá já tem regra própria
+            if nome.strip(".") and not nome.lower().startswith(".env") and re.search(
+                    r"(?<![\w.-])" + re.escape(destino) + r"(?![\w-])", _SO_CONFERE.sub(";", cmd[fim:])):
+                return True
+    return False
+
+
 def _analisar(comando):
     spans, corpos = trechos_de_texto(comando)
     r = _confere_bloqueio(comando, spans, corpos)
-    if r:
+    if _decidido(r):  # se só pergunta, segue conferindo: o ok do dono não pode esconder um risco mais grave no mesmo comando
         return r
+    if _copia_env_e_usa(sem_corpo_de_heredoc(comando, corpos), spans):
+        registrar(MSG_COPIA_ENV, comando)
+        return ("deny", MSG_COPIA_ENV)
+    if "aprovacoes" in comando and any(casa_fora_do_texto(rx, sem_corpo_de_heredoc(comando, corpos), spans)
+                                       for rx in _ESCRITA_APROVACOES):
+        registrar(MSG_APROVACOES, comando)
+        return ("deny", MSG_APROVACOES)
+    if "botao-ok" in comando and _roda_o_botao(comando, spans):
+        registrar(MSG_BOTAO, comando)
+        return ("deny", MSG_BOTAO)
     if len(comando) > CAMINHO_MAX:
         curto = encolher(comando, spans, corpos)
         if max(len(t) for t in _SEPS.split(curto)) > TRECHO_MAX:
@@ -695,29 +1412,148 @@ def _analisar(comando):
             return ("deny", MSG_TRECHO)
         if curto != comando:
             spans2, corpos2 = trechos_de_texto(curto)
-            r = _confere_bloqueio(curto, spans2, corpos2)
-            if r:
-                return r
+            r2 = _confere_bloqueio(curto, spans2, corpos2)
+            r = r2 if _decidido(r2) else ("deny", _junta(r and r[1], r2 and r2[1])) if r or r2 else None
+    if r:  # vai virar pergunta: cita também tudo o que sozinho só avisaria
+        return ("deny", _junta(r[1], *avisos(comando)))
     mensagem = avaliar(comando)
     return ("warn", mensagem) if mensagem else None
 
 
+# ---- O que fazer com cada motivo de BLOQUEAR ----
+# Motivo novo que não estiver aqui vira pergunta ao dono. O teste confere que todo nome destas listas existe.
+NUNCA = frozenset((
+    "rm recursivo em diretório de sistema/home", "rm recursivo em dados/home/.git",
+    "sudo com comando destrutivo de disco", "formatação/apagamento de disco", "escrita bruta em dispositivo",
+    "redirecionamento para disco", "find -delete na raiz", "chmod -R aberto na raiz", "chmod/chown -R na raiz",
+    "mv de diretório de sistema/home", "fork bomb", "kill -9 no init",
+    "reinicializa o banco (regra: nunca)", "reinicializa o banco pelo Sail (regra: nunca)",
+    "reinicializa o banco dentro do contêiner (regra: nunca)", "TRUNCATE em banco (regra: nunca)",
+    "truncate em arquivo de banco", "DROP DATABASE/SCHEMA", "mysqladmin drop", "DELETE sem WHERE",
+    "rsync --delete com destino em diretório de sistema/dados", "mandar .env pela rede (segredo)",
+    # Windows
+    "Remove-Item recursivo em raiz de unidade, Windows, Users ou pasta pessoal",
+    "rd/rmdir /s em raiz de unidade, Windows, Users ou pasta pessoal",
+    "del em raiz de unidade, Windows, Users ou pasta pessoal",
+    "Get-ChildItem | Remove-Item em raiz, Windows, Users ou pasta pessoal",
+    "formata ou apaga disco/partição", "diskpart (partições)", "format de unidade",
+    "robocopy /mir ou /purge apaga o destino (raiz, Windows, Users ou pasta pessoal)",
+    "Stop-Process em todos os processos", "apaga cópias de sombra (restauração)", "apaga backups/cópias de sombra",
+))
+# O que o dono perde se aprovar, quando o nome do motivo não diz.
+CONSEQUENCIA = {
+    "docker compose down -v": "apaga os volumes do projeto: se o banco estiver neles, os dados somem",
+    "docker volume rm/prune": "se o banco estiver no volume, os dados somem",
+    "docker system prune -a/--volumes": "apaga imagens paradas e, com --volumes, os dados dos volumes sem uso",
+    "rclone apaga no destino": "o que for apagado lá, inclusive backup, pode não voltar",
+    "redis flush": "apaga filas, sessões e cache de todos os projetos que usam este Redis",
+    "copiar ou mover .env (o arquivo tem as senhas do projeto)": "a cópia, com outro nome, fica sem a proteção do kit",
+    "ufw disable/reset": "a máquina fica sem firewall",
+    "iptables derruba regras/entrada": "pode abrir a máquina ou cortar o acesso remoto",
+    "nft flush ruleset": "a máquina fica sem firewall",
+    "desligar o SSH": "perde o acesso remoto por SSH",
+    "reiniciar/desligar a máquina": "derruba todos os sites; desligada, só volta pelo painel do provedor",
+    "init 0/6": "desliga ou reinicia a máquina e derruba todos os sites",
+    "userdel remove usuário": "com -r, apaga também a pasta dele",
+}
+_VER_ENV = ("para ver quais chaves existem sem mostrar senha, rode `python3 ~/.claude/kit/kit.py env <arquivo>` "
+            "(no Windows, `py`). Precisa do valor de um segredo: explique ao dono e use o cofre dele")
+_VER_CHAVE = ("ssh, git, gpg e rclone usam a chave sem você ler o arquivo; para identificar uma chave, leia a `.pub` "
+              "ou use `ssh-keygen -lf`. Precisa mesmo do valor: explique ao dono e use o cofre dele")
+REFAZER = {
+    "ler chave/credencial pelo Bash": _VER_CHAVE,
+    "ler chave/credencial/cookie pelo shell": _VER_CHAVE,
+    "ler .env pelo Bash (segredo)": _VER_ENV,
+    "ler .env pelo shell (segredo)": _VER_ENV,
+    "ler .env por redireção (segredo)": _VER_ENV,
+    "ler .env pelo dd (segredo)": _VER_ENV,
+    "ler .env de um commit pelo git (segredo)": _VER_ENV,
+    "ler .env pelo curl file: (segredo)": _VER_ENV,
+    "ler .env por curinga (segredo): use o nome do arquivo que você quer": _VER_ENV,
+    "ler .env por um link (segredo)": _VER_ENV,
+    "copiar .env para a tela ou para outra máquina (segredo)": _VER_ENV,
+    MSG_COPIA_ENV:
+        "faça a cópia num comando só dela; " + _VER_ENV,
+    "curl file: com %xx, chaves ou curinga pode esconder um .env: escreva o caminho por extenso": "",
+    MSG_GRANDE: "", MSG_TRECHO: "", MSG_DEMOROU: "", MSG_APROVACOES: "", MSG_BOTAO: "",
+}
+
+
+def _peso(motivo):
+    """0 nunca, 1 refazer, 2 perguntar. Num comando com vários riscos vale o mais grave."""
+    return 0 if motivo in NUNCA else 1 if motivo in REFAZER else 2
+
+
+def _decidido(r):
+    """True se a decisão já é negar; pergunta ou aviso ainda podem perder para algo mais grave."""
+    return bool(r) and r[0] == "deny" and _peso(r[1]) < 2
+
+
+# Mesmo atalho de velocidade, só com os motivos graves (os que valem mais que um risco que apenas pergunta).
+_GRUPOS_GRAVES = [_grupo_por_prefixo(_BRUTOS_BLOQUEAR, pre, NUNCA | set(REFAZER)) for pre in (_P, _PW)]
+
+
+def _sem_chance(grupos, visivel, spans):
+    """Índices de BLOQUEAR que nem precisam ser testados: a regex do grupo inteiro não casa."""
+    fora = set()
+    for grupo, indices in grupos:
+        if not casa_fora_do_texto(grupo, visivel, spans):
+            fora |= indices
+    return fora
+
+
+def resposta(motivo):
+    """(permissionDecision, texto) para um motivo de BLOQUEAR."""
+    if motivo in NUNCA:
+        return "deny", ("Bloqueado pelo aviso-risco: " + motivo + ". Não tem volta e não há ok que libere pelo agente: "
+                        "não tente de outro jeito. Explique ao dono e proponha um caminho com backup.")
+    if motivo in REFAZER:
+        caminho = REFAZER[motivo]
+        return "deny", "Bloqueado pelo aviso-risco: " + motivo + "." + (" Siga assim: " + caminho + "." if caminho else "")
+    return "ask", "aviso-risco: " + motivo + ". Aprovar roda o comando inteiro agora; na dúvida, negue."
+
+
+LISTAGEM_S = 0.5  # tempo para listar os outros riscos de um comando que só pergunta
+MSG_MAIS = "pode haver outros riscos: leia o comando inteiro"
+
+
+def _junta(*partes):
+    """Um texto só com os motivos, sem repetir."""
+    return "; ".join(dict.fromkeys(p for parte in partes if parte for p in parte.split("; ")))
+
+
 def _confere_bloqueio(cmd, spans, corpos):
     visivel = sem_corpo_de_heredoc(cmd, corpos)
-    pular = set()
-    if BLOQUEAR is _BLOQUEAR_DO_KIT:  # (o teste troca a lista por outra: aí vale a lista nova, sem atalho)
-        for grupo, indices in _GRUPOS_BLOQUEAR:
-            if not casa_fora_do_texto(grupo, visivel, spans):
-                pular |= indices
+    do_kit = BLOQUEAR is _BLOQUEAR_DO_KIT  # (o teste troca a lista por outra: aí vale a lista nova, sem atalho)
+    pular = _sem_chance(_GRUPOS_BLOQUEAR, visivel, spans) if do_kit else set()
+    if do_kit and any(not indices <= pular for _, indices in _GRUPOS_BLOQUEAR):
+        pular |= _sem_chance(_GRUPOS_GRAVES, visivel, spans)
+    negar, perguntas, inicio = None, [], time.monotonic()
     for k, (padrao, motivo) in enumerate(BLOQUEAR):
-        if k not in pular and casa_fora_do_texto(padrao, visivel, spans):
-            registrar(motivo, cmd)
-            return ("deny", motivo)
-    return None
+        peso = _peso(motivo)
+        if k in pular or (negar and peso) or motivo in perguntas:
+            continue
+        if peso == 2 and perguntas and time.monotonic() - inicio > LISTAGEM_S:
+            if MSG_MAIS not in perguntas:
+                perguntas.append(MSG_MAIS)
+            continue
+        if casa_fora_do_texto(padrao, visivel, spans):
+            if peso == 2:
+                perguntas.append(motivo)
+                continue
+            negar = motivo
+            if peso == 0:
+                break
+    if not negar and not perguntas:
+        return None
+    motivo = negar or _junta(*(m + (f" ({CONSEQUENCIA[m]})" if m in CONSEQUENCIA else "") for m in perguntas))
+    registrar(motivo, cmd)
+    return ("deny", motivo)
 
 
 def decidir(dados):
-    """None (sem risco) | ("deny", motivo) | ("warn", mensagem). Só olha as ferramentas Bash e PowerShell.
+    """None (sem risco) | ("deny", motivo) | ("warn", mensagem). "deny" aqui é "não deixe passar calado": quem escolhe
+    entre perguntar e negar é `resposta(motivo)`. Só olha as ferramentas Bash e PowerShell.
     Comando maior que LIMITE_COMANDO nem é analisado: vira "revisar" (deny curto). Estourou ORCAMENTO_S: idem."""
     if not isinstance(dados, dict):
         return None
@@ -729,20 +1565,32 @@ def decidir(dados):
         registrar(MSG_GRANDE, comando)
         return ("deny", MSG_GRANDE)
     try:
-        return _com_prazo(_analisar, comando)
+        return _com_prazo(_analisar_com_env, comando, dados.get("cwd") if isinstance(dados.get("cwd"), str) else None)
     except _Demorou:
         registrar(MSG_DEMOROU, comando)
         return ("deny", MSG_DEMOROU)
 
 
+def _so_na_primeira_vez(dados, r):
+    """Aviso de sudo só uma vez por sessão (TTL 60 min). Sem session_id avisa sempre. Outro aviso do mesmo comando continua."""
+    sessao = dados.get("session_id") if isinstance(dados, dict) else None
+    if not (r and r[0] == "warn" and r[1] == MSG_SUDO and isinstance(sessao, str) and re.fullmatch(r"[\w.-]{1,120}", sessao)):
+        return r
+    if not _avisou_sudo_agora(sessao):
+        return r
+    outro = avaliar(comando_de(dados), sem_sudo=True)
+    return ("warn", outro) if outro else None
+
+
 def main():
-    r = decidir(ler_entrada())
+    dados = ler_entrada()
+    r = _so_na_primeira_vez(dados, decidir(dados))
     if r is None:
         return
     if r[0] == "deny":
+        decisao, texto = resposta(r[1])
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-              "permissionDecision": "deny",
-              "permissionDecisionReason": "Bloqueado pelo aviso-risco: " + r[1] + ". Peça ao usuário."}},
+              "permissionDecision": decisao, "permissionDecisionReason": texto}},
               ensure_ascii=False))
     else:
         print(json.dumps({"systemMessage": "⚠ " + r[1]}, ensure_ascii=False))

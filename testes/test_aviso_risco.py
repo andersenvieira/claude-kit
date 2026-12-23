@@ -696,13 +696,13 @@ class TestEntrada(unittest.TestCase):
         return rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(dados),
                      AVISO_RISCO_LOG=str(Path(home) / "log.txt"))
 
-    def test_processo_bloqueia_powershell(self):
+    def test_processo_pergunta_no_powershell(self):
         with casa_falsa() as (home, _):
             r = self.run_hook({"tool_name": "PowerShell", "tool_input": {"command": "Stop-Computer -Force"}}, home)
             self.assertEqual(r.returncode, 0, r.stderr)
             saida = json.loads(r.stdout)["hookSpecificOutput"]
-            self.assertEqual(saida["permissionDecision"], "deny")
-            self.assertIn("Bloqueado pelo aviso-risco", saida["permissionDecisionReason"])
+            self.assertEqual(saida["permissionDecision"], "ask")
+            self.assertIn("aviso-risco:", saida["permissionDecisionReason"])
             self.assertTrue((Path(home) / "log.txt").exists())
 
     def test_processo_avisa_powershell_e_passa_calado(self):

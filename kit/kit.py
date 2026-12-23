@@ -10,13 +10,24 @@ Lista de comandos com exemplos: COMANDOS.md na raiz do kit.
   kit frente <nome>      cria docs/frentes/<nome>.md e põe no índice
   kit concluir <nome>    arquiva a frente e grava uma linha em docs/historico.md
   kit migrar [--aplicar] converte os ESTADO_*.md antigos em frentes (sem --aplicar só mostra)
+  kit shot <url> [largura] [saida.png]
+                         captura a tela com o chromium (padrão 390 px) e reprova rolagem lateral, texto cortado
+                         com "…" e alvo de toque menor que 44 px (saída 0 ok, 1 reprovou, 2 uso, 3 sem chromium)
+  kit env <arquivo .env> lista as chaves sem mostrar senha: só configuração comum (APP_ENV, DB_HOST...) aparece
 """
+import base64
+import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 from datetime import date
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kit_projetos import chave, citados, config, curto, linha, projetos  # noqa: E402
@@ -90,6 +101,24 @@ def raiz_projeto(pasta=None):
     return p
 
 
+def _frente_do_estado(est):
+    return _nome_frente(re.sub(r"^ESTADO_?", "", est.stem, flags=re.I) or "geral")
+
+
+def _conserto_do_estado(base, rel):
+    """ESTADO antigo: migrar só esta pasta; se a frente já existe (migrar pula), resta arquivar."""
+    p = Path(rel)
+    if p.parent.as_posix() != "docs":
+        return "formato antigo: mova para docs/arquivo/"
+    frente = f"docs/frentes/{_frente_do_estado(p)}.md"
+    if (base / frente).is_file():
+        return f"ESTADO antigo e a frente {frente} já existe: mova para docs/arquivo/"
+    pasta = curto(base)
+    if os.name == "nt" or " " in pasta:
+        pasta = f'"{base}"'
+    return f"formato antigo: rode `kit migrar {pasta} --aplicar` e depois mova para docs/arquivo/"
+
+
 def problemas_do_projeto(base):
     """Tudo que está fora do padrão num projeto: [(arquivo relativo, problema)]."""
     out = []
@@ -128,7 +157,7 @@ def problemas_do_projeto(base):
         if rel in fixos or rel.startswith("docs/frentes/") or "/arquivo/" in rel or rel.startswith("docs/cerebro/"):
             continue
         if re.match(r"docs/ESTADO", rel):
-            out.append((rel, "formato antigo: rode `kit migrar`"))
+            out.append((rel, _conserto_do_estado(base, rel)))
         elif rel not in docs_listados:
             out.append((rel, f"documento novo fora de ## Documentos do índice (acrescente {FORMATO_DOC.split('   ')[0]})"))
     return out
@@ -355,7 +384,7 @@ def cmd_migrar(args):
         for est in _estados_antigos(base):
             info = ler(est)
             c = info["campos"]
-            nome = _nome_frente(re.sub(r"^ESTADO_?", "", est.stem, flags=re.I) or "geral")
+            nome = _frente_do_estado(est)
             destino = base / "docs/frentes" / f"{nome}.md"
             acao = "já existe, pulei" if destino.exists() else ("criada" if aplicar else "seria criada")
             print(f"{curto(est)} -> docs/frentes/{nome}.md ({acao}; {info['linhas']} linhas)")
@@ -385,8 +414,458 @@ def cmd_migrar(args):
     return 0
 
 
+# ---- kit shot: captura de tela e medida (celular primeiro) ----
+LARGURA_PADRAO = 390
+ALVO_MINIMO_PX = 44
+LARGURA_CELULAR_MAX = 768  # a regra do alvo de toque vale de celular/tablet para baixo
+TEMPO_CHROMIUM_S = 90
+CHROMIUM_FIXOS = ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome")
+ORIENTACAO_CHROMIUM = ("Sem chromium nesta máquina. Instale (Debian/Ubuntu: sudo apt install chromium) ou aponte o "
+                       "executável em KIT_CHROMIUM=/caminho/do/chromium. Sem ele, confira a tela no navegador, "
+                       "em 390 e em 1280 px.")
+
+# A medida é uma função JS que o chromium executa dentro da página (protocolo de depuração pelo pipe, sem rede e sem
+# biblioteca). Sem esse pipe (Windows, chromium diferente), cai na captura simples e avisa "MEDIDA: indisponível".
+JS_MEDIR = r"""
+function medir(d, w, celular, minimo) {
+  function texto(el) { return (el.innerText || el.value || el.getAttribute('aria-label') || el.title || '').trim().replace(/\s+/g, ' ').slice(0, 40); }
+  var raiz = d.documentElement;
+  var m = {largura: w.innerWidth, conteudo: Math.max(raiz.scrollWidth, d.body ? d.body.scrollWidth : 0),
+           altura: Math.max(raiz.scrollHeight, d.body ? d.body.scrollHeight : 0), cortados: [], pequenos: []};
+  var todos = d.body ? d.body.querySelectorAll('*') : [];
+  for (var i = 0; i < todos.length && i < 4000; i++) {
+    var el = todos[i], c = w.getComputedStyle(el), r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0) || c.display === 'none' || c.visibility === 'hidden') continue;
+    var corta = (c.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1 && c.textOverflow === 'ellipsis')
+             || (c.overflow === 'hidden' && c.webkitLineClamp && c.webkitLineClamp !== 'none' && el.scrollHeight > el.clientHeight + 1);
+    if (corta && m.cortados.length < 8) m.cortados.push({tag: el.tagName.toLowerCase(), texto: texto(el)});
+    if (celular && el.matches('a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab],[role=menuitem]')) {
+      var emTexto = el.tagName === 'A' && c.display === 'inline' && el.parentElement &&
+                    (el.parentElement.textContent || '').length > (el.textContent || '').length + 12;
+      var tipo = (el.getAttribute('type') || '').toLowerCase();
+      var comRotulo = (tipo === 'checkbox' || tipo === 'radio') && el.labels && el.labels.length;
+      if ((r.width < minimo - 0.5 || r.height < minimo - 0.5) && !emTexto && !comRotulo && m.pequenos.length < 8)
+        m.pequenos.push({tag: el.tagName.toLowerCase(), texto: texto(el), w: Math.round(r.width), h: Math.round(r.height)});
+    }
+  }
+  return m;
+}
+"""
+
+
+def achar_chromium():
+    """Executável do chromium: KIT_CHROMIUM (se definido, vale só ele), depois PATH, depois os caminhos comuns."""
+    pedido = os.environ.get("KIT_CHROMIUM")
+    if pedido is not None:
+        return pedido if pedido and os.access(pedido, os.X_OK) and Path(pedido).is_file() else None
+    for nome in ("chromium", "chromium-browser", "google-chrome"):
+        achado = shutil.which(nome)
+        if achado:
+            return achado
+    return next((c for c in CHROMIUM_FIXOS if os.access(c, os.X_OK)), None)
+
+
+HOSTS_LOCAIS = ("localhost", "127.0.0.1")
+ORIENTACAO_DESTINO = ("Só abro páginas de teste: http://localhost, http://127.0.0.1, um domínio de staging "
+                      "(`<nome>-staging.<domínio>` com o domínio em \"staging_dominios\" do config, ou o endereço exato em "
+                      "\"staging\") ou um arquivo dentro da pasta do projeto atual (nunca .env).")
+
+
+def _hosts_de_staging():
+    """(dominios, hosts) do config do kit: "staging_dominios" (base de `<nome>-staging.<dominio>`) e entradas com ponto de "staging"."""
+    try:
+        cfg = config()
+    except Exception:
+        return (), ()
+    doms = cfg.get("staging_dominios")
+    lista = cfg.get("staging")
+    doms = tuple(d.strip().lower().strip(".") for d in doms if isinstance(d, str) and d.strip()) if isinstance(doms, list) else ()
+    hosts = tuple(h.strip().lower() for h in lista if isinstance(h, str) and "." in h and "/" not in h) if isinstance(lista, list) else ()
+    return doms, hosts
+
+
+def _host_permitido(host):
+    host = (host or "").lower().rstrip(".")
+    if host in HOSTS_LOCAIS:
+        return True
+    doms, hosts = _hosts_de_staging()
+    return host in hosts or any(host.endswith("-staging." + d) for d in doms)
+
+
+def _arquivo_permitido(caminho):
+    """Arquivo existente dentro da pasta do projeto atual (links resolvidos) e que não é .env*."""
+    try:
+        real = Path(caminho).expanduser().resolve()
+        base = Path.cwd().resolve()
+        rel = real.relative_to(base)
+    except (ValueError, OSError, RuntimeError):
+        return None
+    if not real.is_file() or any(parte.lower().startswith(".env") for parte in rel.parts):
+        return None
+    return real
+
+
+def _url_da_pagina(entrada):
+    """(url, motivo): só http(s) de máquina local ou de staging e arquivo do projeto atual; o resto vem com o motivo."""
+    if re.match(r"(?i)https?://", entrada):
+        try:
+            host = urlparse(entrada).hostname
+        except ValueError:
+            host = None
+        autoridade = re.split(r"[/?#]", entrada.split("://", 1)[1], maxsplit=1)[0]
+        # barra invertida e "@" na parte do host (usuário:senha@host) enganam o leitor da URL: recusa
+        if "\\" in entrada or "@" in autoridade or re.search(r"\s", entrada):
+            return None, f"Endereço não aceito (barra invertida ou @ no endereço): {entrada}. " + ORIENTACAO_DESTINO
+        if host and _host_permitido(host):
+            return entrada, None
+        return None, f"Endereço fora da lista de teste: {entrada}. " + ORIENTACAO_DESTINO
+    if re.match(r"(?i)file:", entrada):
+        partes = urlparse(entrada)
+        caminho = unquote(partes.path) if partes.netloc in ("", "localhost") else ""
+    elif re.match(r"(?i)[a-z][a-z0-9+.-]*:", entrada) and not Path(entrada).exists():
+        return None, f"Endereço não aceito: {entrada}. " + ORIENTACAO_DESTINO
+    else:
+        caminho = entrada
+    real = _arquivo_permitido(caminho) if caminho else None
+    if real is None:
+        return None, f"Arquivo não aceito: {entrada}. " + ORIENTACAO_DESTINO
+    return real.as_uri(), None
+
+
+def _sem_sandbox():
+    """--no-sandbox só como root, em contêiner ou se KIT_SEM_SANDBOX=1 (kernel sem user namespace). Fora disso, com sandbox."""
+    if os.environ.get("KIT_SEM_SANDBOX") == "1":
+        return True
+    try:
+        return os.geteuid() == 0 or os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
+    except AttributeError:  # Windows
+        return False
+
+
+def _args_base():
+    return ["--headless", *(["--no-sandbox"] if _sem_sandbox() else []), "--disable-gpu", "--hide-scrollbars",
+            "--disable-dev-shm-usage"]
+
+
+def _chromium(exe, *args, perfil):
+    return subprocess.run([exe, *_args_base(), f"--user-data-dir={perfil}", *args],
+                          capture_output=True, text=True, timeout=TEMPO_CHROMIUM_S, encoding="utf-8", errors="replace")
+
+
+class _Cdp:
+    """Protocolo de depuração do chromium por pipe (--remote-debugging-pipe): JSON separado por byte nulo, fd 3 entra e fd 4 sai."""
+
+    def __init__(self, exe, perfil):
+        c_r, c_w = os.pipe()
+        r_r, r_w = os.pipe()
+        try:
+            self.proc = subprocess.Popen(
+                ["/bin/sh", "-c", f'exec "$0" "$@" 3<&{c_r} 4>&{r_w}', exe, *_args_base(),
+                 "--remote-debugging-pipe", f"--user-data-dir={perfil}",
+                 "about:blank"],
+                pass_fds=(c_r, r_w), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+        finally:
+            os.close(c_r)
+            os.close(r_w)
+        self.escrita, self.leitura = c_w, r_r
+        self.buffer, self.eventos, self.proximo = b"", [], 0
+
+    def _ler(self, limite):
+        """Mensagens já recebidas e, se não houver, as da próxima leitura (espera até `limite`)."""
+        import select
+        while True:
+            if b"\0" in self.buffer:
+                bruto, self.buffer = self.buffer.split(b"\0", 1)
+                if bruto.strip():
+                    yield json.loads(bruto.decode("utf-8", "replace"))
+                continue
+            pronto, _, _ = select.select([self.leitura], [], [], max(limite - time.monotonic(), 0))
+            if not pronto:
+                raise TimeoutError("o chromium não respondeu a tempo")
+            dado = os.read(self.leitura, 1 << 20)
+            if not dado:
+                raise EOFError("o chromium fechou o pipe")
+            self.buffer += dado
+
+    def chamar(self, metodo, params=None, sessao=None, segundos=30):
+        self.proximo += 1
+        pedido = {"id": self.proximo, "method": metodo, "params": params or {}}
+        if sessao:
+            pedido["sessionId"] = sessao
+        os.write(self.escrita, json.dumps(pedido).encode("utf-8") + b"\0")
+        limite = time.monotonic() + segundos
+        while True:
+            for msg in self._ler(limite):
+                if msg.get("id") == self.proximo:
+                    if "error" in msg:
+                        raise RuntimeError(str(msg["error"].get("message", msg["error"]))[:120])
+                    return msg.get("result") or {}
+                if "method" in msg:
+                    self.eventos.append(msg["method"])
+
+    def esperar_evento(self, nome, segundos=60):
+        limite = time.monotonic() + segundos
+        while nome not in self.eventos:
+            for msg in self._ler(limite):
+                if "method" in msg:
+                    self.eventos.append(msg["method"])
+                    break
+        self.eventos.remove(nome)
+
+    def fechar(self):
+        for fd in (self.escrita, self.leitura):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        for sinal in (signal.SIGTERM, signal.SIGKILL):  # o chromium deixa processos filhos: derruba o grupo todo
+            try:
+                os.killpg(self.proc.pid, sinal)
+                self.proc.wait(timeout=5)
+                break
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+
+
+def _capturar_com_medida(exe, url, largura, saida, perfil):
+    """Abre a página na largura pedida, mede e grava o PNG da página inteira. (medida|None, altura) ou None se o pipe falhar."""
+    if os.name != "posix":
+        return None
+    cdp = None
+    try:
+        cdp = _Cdp(exe, perfil)
+        alvo = next(t for t in cdp.chamar("Target.getTargets").get("targetInfos", []) if t.get("type") == "page")
+        sessao = cdp.chamar("Target.attachToTarget", {"targetId": alvo["targetId"], "flatten": True})["sessionId"]
+        for dominio in ("Page", "Runtime"):
+            cdp.chamar(f"{dominio}.enable", sessao=sessao)
+        cdp.chamar("Emulation.setDeviceMetricsOverride", {"width": largura, "height": 900, "deviceScaleFactor": 1,
+                                                         "mobile": False}, sessao=sessao)
+        cdp.chamar("Page.navigate", {"url": url}, sessao=sessao)
+        cdp.esperar_evento("Page.loadEventFired", TEMPO_CHROMIUM_S)
+        cdp.chamar("Runtime.evaluate", {"expression": "new Promise(r => setTimeout(r, 500))", "awaitPromise": True},
+                   sessao=sessao)
+        medida = None
+        res = cdp.chamar("Runtime.evaluate", {
+            "expression": JS_MEDIR + f"JSON.stringify(medir(document, window, {str(largura <= LARGURA_CELULAR_MAX).lower()}, {ALVO_MINIMO_PX}))",
+            "returnByValue": True}, sessao=sessao)
+        try:
+            valor = json.loads((res.get("result") or {}).get("value") or "")
+            medida = valor if isinstance(valor, dict) else None
+        except ValueError:
+            medida = None
+        altura = min(max(int((medida or {}).get("altura") or 0), 900), 8000)
+        foto = cdp.chamar("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": True,
+                                                    "clip": {"x": 0, "y": 0, "width": largura, "height": altura, "scale": 1}},
+                          sessao=sessao)
+        saida.parent.mkdir(parents=True, exist_ok=True)
+        saida.write_bytes(base64.b64decode(foto["data"]))
+        return medida, altura
+    except Exception:
+        return None
+    finally:
+        if cdp:
+            cdp.fechar()
+
+
+def _limpo(texto):
+    """Texto vindo da página, seguro para imprimir (sem caractere de controle)."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(texto))[:60]
+
+
+def _falhas(m, largura):
+    falhas = []
+    tela, conteudo = int(m.get("largura") or largura), int(m.get("conteudo") or 0)
+    if conteudo > tela + 1:
+        falhas.append(f"rolagem lateral na página: o conteúdo tem {conteudo} px e a tela {tela} px "
+                      "(quadro largo rola dentro do próprio quadro, com a 1ª coluna fixa)")
+    for c in m.get("cortados") or []:
+        falhas.append(f'texto cortado com "…": <{_limpo(c.get("tag"))}> "{_limpo(c.get("texto"))}"')
+    if largura <= LARGURA_CELULAR_MAX:
+        for a in m.get("pequenos") or []:
+            falhas.append(f'alvo de toque menor que {ALVO_MINIMO_PX} px: <{_limpo(a.get("tag"))}> "{_limpo(a.get("texto"))}" ({_limpo(a.get("w"))}x{_limpo(a.get("h"))} px)')
+    return falhas
+
+
+def _saida_recusada(saida, pasta_padrao):
+    """Motivo para recusar o destino da imagem, ou None. Só *.png em ~/.claude/state/shots ou na pasta do projeto atual,
+    e nunca por cima de um arquivo existente que não seja PNG (o comando apaga o destino antes de capturar)."""
+    if saida.suffix.lower() != ".png":
+        return f"A imagem tem de terminar em .png (recebi {saida.name}). Use por exemplo shot-390.png."
+    dentro = False
+    for base in (pasta_padrao.resolve(), Path.cwd().resolve()):
+        try:
+            saida.relative_to(base)
+            dentro = True
+        except ValueError:
+            pass
+    if not dentro:
+        return (f"Não gravo a imagem em {saida}: só dentro de {pasta_padrao} ou da pasta do projeto atual. "
+                "Sem o último argumento, ela vai para a primeira.")
+    if saida.is_dir():
+        return f"{saida} é uma pasta; informe um arquivo .png."
+    if saida.exists():
+        try:
+            with saida.open("rb") as f:
+                eh_png = f.read(8) == b"\x89PNG\r\n\x1a\n"
+        except OSError:
+            eh_png = False
+        if not eh_png:
+            return f"{saida} já existe e não é uma imagem PNG; não vou sobrescrever. Escolha outro nome."
+    return None
+
+
+def cmd_shot(args):
+    if not args or len(args) > 3 or args[0].startswith("-"):
+        print("Uso: kit shot <url> [largura] [saida.png]   (largura padrão 390; compare também em 1280)", file=sys.stderr)
+        return 2
+    url, motivo = _url_da_pagina(args[0])
+    if not url:
+        print(motivo, file=sys.stderr)
+        return 2
+    try:
+        largura = int(args[1]) if len(args) > 1 else LARGURA_PADRAO
+    except ValueError:
+        largura = 0
+    if not 200 <= largura <= 4000:
+        print("Largura deve ser um número de pixels entre 200 e 4000 (390 celular, 1280 computador).", file=sys.stderr)
+        return 2
+    pasta_padrao = Path.home() / ".claude" / "state" / "shots"
+    if len(args) > 2:
+        saida = Path(args[2]).expanduser().resolve()
+        erro = _saida_recusada(saida, pasta_padrao)
+        if erro:
+            print(erro, file=sys.stderr)
+            return 2
+    else:  # sem destino: pasta de estado do kit, nunca a pasta do projeto do cliente
+        pasta_padrao.mkdir(parents=True, exist_ok=True)
+        saida = (pasta_padrao / f"shot-{largura}.png").resolve()
+    exe = achar_chromium()
+    if not exe:
+        print(ORIENTACAO_CHROMIUM, file=sys.stderr)
+        return 3
+    medida, altura, r = None, 2000, None
+    pasta = tempfile.mkdtemp(prefix="kit-shot-")
+    try:
+        if saida.exists():
+            saida.unlink()
+        feito = _capturar_com_medida(exe, url, largura, saida, str(Path(pasta) / "perfil"))
+        if feito and saida.is_file():
+            medida, altura = feito
+        else:  # sem o pipe de depuração: captura simples da janela, sem medida
+            try:
+                saida.parent.mkdir(parents=True, exist_ok=True)
+                r = _chromium(exe, f"--window-size={largura},{altura}", "--virtual-time-budget=15000",
+                              f"--screenshot={saida}", url, perfil=str(Path(pasta) / "perfil-captura"))
+            except (OSError, subprocess.TimeoutExpired) as e:
+                print(f"O chromium não terminou a captura ({type(e).__name__}).", file=sys.stderr)
+                return 3
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+    if not saida.is_file() or saida.stat().st_size == 0:
+        print("O chromium não gerou a imagem. Confira se o endereço abre no navegador."
+              + (f" Detalhe: {r.stderr.strip().splitlines()[-1][:160]}" if r is not None and r.stderr.strip() else ""),
+              file=sys.stderr)
+        return 3
+    print(f"Captura: {saida} ({largura}x{altura} px)")
+    if medida is None:
+        print(f"MEDIDA: indisponível (confira à mão em {largura} px: rolagem lateral, texto cortado e alvos de toque).")
+        return 0
+    falhas = _falhas(medida, largura)
+    if falhas:
+        print(f"FALHOU em {largura} px:")
+        for f in falhas:
+            print(f"  - {f}")
+        return 1
+    print(f"Medida em {largura} px: ok (sem rolagem lateral, sem texto cortado"
+          + (f", alvos de toque de {ALVO_MINIMO_PX} px ou mais)." if largura <= LARGURA_CELULAR_MAX else "; alvo de toque só se mede no celular)."))
+    return 0
+
+
+# ---- kit env: ver um .env sem expor segredo ----
+# Só mostra o valor que tem exatamente a cara esperada para a chave; qualquer outro sai "(preenchida)".
+def _um_de(*nomes):
+    return re.compile("|".join(map(re.escape, nomes)))
+
+
+_HOST = r"(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|[a-z][a-z0-9-]{0,40}(?:\.[a-z0-9-]{1,40}){0,5})"
+_CACHE = _um_de("array", "database", "dynamodb", "failover", "file", "memcached", "null", "octane", "redis")
+ENV_VISIVEIS = {
+    "APP_ENV": _um_de("production", "staging", "local", "testing", "development", "homolog"),
+    "APP_DEBUG": _um_de("true", "false"),
+    "APP_URL": re.compile(r"https?://" + _HOST + r"(?::\d{1,5})?/?"),
+    "APP_LOCALE": re.compile(r"[a-z]{2}(?:[_-][A-Z]{2})?"),
+    "APP_TIMEZONE": re.compile(r"UTC|[A-Z][a-z]{2,10}/[A-Z][A-Za-z_]{2,20}"),
+    "DB_CONNECTION": _um_de("mysql", "mariadb", "pgsql", "sqlite", "sqlsrv"),
+    "DB_HOST": re.compile(_HOST),
+    "DB_PORT": re.compile(r"\d{2,5}"),
+    "CACHE_STORE": _CACHE,
+    "CACHE_DRIVER": _CACHE,
+    "QUEUE_CONNECTION": _um_de("sync", "database", "redis", "sqs", "beanstalkd", "null"),
+    "SESSION_DRIVER": _um_de("file", "cookie", "database", "memcached", "redis", "dynamodb", "array"),
+    "FILESYSTEM_DISK": _um_de("local", "public", "s3"),
+    "BROADCAST_CONNECTION": _um_de("reverb", "pusher", "ably", "redis", "log", "null"),
+    "MAIL_MAILER": _um_de("smtp", "sendmail", "ses", "mailgun", "postmark", "resend", "log", "array", "failover"),
+    "LOG_CHANNEL": _um_de("stack", "single", "daily", "syslog", "stderr", "errorlog", "null"),
+    "LOG_LEVEL": _um_de("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"),
+}
+_ENV_LINHA = re.compile(r"\s*(?:export\s+)?([A-Za-z_]\w{0,63})\s*=[ \t]*(.*)")
+_ENV_VALOR = re.compile(r"""(?:"([^"\\`]*)"|'([^'\\`]*)'|([^\s"'\\`#]*))\s*(?:(?:^|(?<=\s)|(?<=["']))#.*)?""")
+_ENV_CORTE = "(parei aqui: valor com várias linhas ou formato incomum; o resto do arquivo fica oculto)"
+
+
+def linhas_do_env(texto):
+    """["CHAVE=valor" ou "CHAVE=(preenchida|vazia)"]. Na primeira linha que não dá para entender com certeza, para:
+    o que vem depois pode ser a continuação de um segredo."""
+    saida = []
+    for linha in re.split(r"\r\n|\n|\r", texto):
+        if not linha.strip() or linha.lstrip().startswith("#"):
+            continue
+        m = _ENV_LINHA.fullmatch(linha)
+        if not m:
+            return saida + [_ENV_CORTE]
+        chave, bruto = m.group(1), m.group(2).strip()
+        if chave != chave.upper():
+            chave = "(chave em minúsculas)"
+        v = _ENV_VALOR.fullmatch(bruto)
+        if not v:
+            simples = re.fullmatch(r"[^\"'`\\]+", bruto) and "-----BEGIN" not in bruto  # ex.: senha com espaço ou #
+            saida.append(f"{chave}=(preenchida)")
+            if simples:
+                continue
+            return saida + [_ENV_CORTE]
+        valor = next((g for g in v.groups() if g is not None), "")
+        if "-----BEGIN" in valor:
+            return saida + [f"{chave}=(preenchida)", _ENV_CORTE]
+        if not valor:
+            saida.append(f"{chave}=(vazia)")
+        elif chave in ENV_VISIVEIS and ENV_VISIVEIS[chave].fullmatch(valor):
+            saida.append(f"{chave}={valor}")
+        else:
+            saida.append(f"{chave}=(preenchida)")
+    return saida
+
+
+def cmd_env(args):
+    if len(args) != 1:
+        print("uso: kit env <arquivo .env>", file=sys.stderr)
+        return 2
+    arq = Path(args[0]).expanduser()
+    if not re.fullmatch(r"\.env(\.[\w-]+)*", arq.name):
+        print("kit env só abre arquivo .env (ou .env.<ambiente>).", file=sys.stderr)
+        return 2
+    try:
+        texto = arq.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        print(f"não consegui abrir {arq}: {e.strerror}", file=sys.stderr)
+        return 1
+    print("\n".join(linhas_do_env(texto)) or "(sem chaves)")
+    return 0
+
+
 COMANDOS = {"onde": cmd_onde, "projetos": cmd_projetos, "pendencias": cmd_pendencias, "conferir": cmd_conferir,
-            "iniciar": cmd_iniciar, "frente": cmd_frente, "concluir": cmd_concluir, "migrar": cmd_migrar}
+            "iniciar": cmd_iniciar, "frente": cmd_frente, "concluir": cmd_concluir, "migrar": cmd_migrar, "shot": cmd_shot,
+            "env": cmd_env}
 
 
 def main(argv):
