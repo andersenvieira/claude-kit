@@ -201,14 +201,20 @@ BLOQUEAR = [
      "reinicializa o banco dentro do contêiner (regra: nunca)"),
 ]
 # (_P, _RM e _PREFIXO ficam definidos antes de PADROES.)
-_RSYNC = _P + r"rsync\b(?=[^;&|\n]*\s--(?:delete[\w-]*|del)\b)[^;&|\n]*\s[\"']?"
-_FIM_DESTINO = r"[\"']?(?:\s+-\S+)*\s*(?:$|[;&|\n<>]|\d>)"
+# Não é destino: arquivo de redirecionamento (">> ~/r.log") nem valor de opção ("--log-file ~/r.log").
+_NAO_DESTINO = "".join(r"(?<!%s)" % re.escape(o) for o in (
+    "<", ">", "< ", "> ", " -e", " -f", " -T", "ssh -i", "--rsh", "--filter", "--exclude", "--include", "--log-file",
+    "--exclude-from", "--include-from", "--files-from", "--password-file", "--partial-dir", "--temp-dir",
+    "--compare-dest", "--copy-dest", "--link-dest"))
+_RSYNC = _P + r"rsync\b(?=[^;&|\n]*\s--(?:delete[\w-]*|del)\b)[^;&|\n]*" + _NAO_DESTINO + r"\s[\"']?"
+_FIM_DESTINO = r"[\"']?(?:\s+-\S+)*\s*(?:$|[;&|\n<>)`]|\d>)"
 _RSYNC_SISTEMA = (r"(?:/var/www|/etc|/home|/root|/usr|/var/lib|/opt|/srv|/boot|/bin|/sbin|/lib|~|\$home\b|\$\{home\})"
                   r"[^\s;&|]*" + _FIM_DESTINO)
-# Destino que pergunta em vez de negar: staging e ~/dev/<projeto>, escrito por extenso (sem .., chaves, curinga ou variável).
+# Destino que pergunta em vez de negar: staging e pasta dentro da home (não a home, ~/dev inteiro nem pasta oculta), escrito
+# por extenso (sem .., chaves, curinga ou variável).
 _NOME = r"[\w+@-][\w.+@-]*"
-_RSYNC_LIVRE = (r"(?![^\s;&|]*\.\.)(?:(?:/home/" + _NOME + r"|~|\$home|\$\{home\})/dev/" + _NOME +
-                r"|/var/www/(?:" + _NOME + r"/)*?" + _NOME + r"-staging(?=[/\s;&|\"']|$))(?:/[\w./+@-]*)?" + _FIM_DESTINO)
+_RSYNC_LIVRE = (r"(?![^\s;&|]*\.\.)(?:(?:/home/" + _NOME + r"|~|\$home|\$\{home\})/(?:dev/|(?!dev(?![\w.+@-])))" + _NOME +
+                r"|/var/www/(?:" + _NOME + r"/){0,6}?" + _NOME + r"-staging(?=[/\s;&|\"']|$))(?:/[\w./+@-]*)?" + _FIM_DESTINO)
 BLOQUEAR_EXTRA = [
     # apagar dados
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdrop\s+(?:database|schema)\b", "DROP DATABASE/SCHEMA"),
@@ -243,7 +249,7 @@ BLOQUEAR_EXTRA = [
     (_RSYNC + r"(?!" + _RSYNC_LIVRE + r")" + _RSYNC_SISTEMA,
      "rsync --delete com destino em diretório de sistema/dados"),
     (_RSYNC + _RSYNC_LIVRE,
-     "rsync --delete em staging ou em ~/dev (apaga no destino o que não existe na origem)"),
+     "rsync --delete em staging ou em pasta da sua home (apaga no destino o que não existe na origem)"),
     (_P + r"docker\s+volume\s+(?:rm|prune)\b", "docker volume rm/prune"),
     (_P + r"docker(?:\s+compose|-compose)\s+down\b[^;&|]*(?:\s-v\b|--volumes)", "docker compose down -v"),
     # arquivos de sistema e git
@@ -1354,7 +1360,7 @@ _USO_NA_LINHA = re.compile(r"[;&|]\s*(?:sudo\s+)?" + _USA_COPIA, re.IGNORECASE)
 MAX_COPIAS_ENV = 50
 _REDIRECAO = re.compile(r"\d?[<>]{1,2}\s*\S*")
 # conferir ou proteger a cópia não mostra o conteúdo
-_SO_CONFERE = re.compile(r"[;&|\n]\s*(?:sudo\s+)?(?:chmod|chown|ls|stat|test)\b[^;&|\n<>$`(]*(?=[;&|\n]|$)")
+_SO_CONFERE = re.compile(r"[;&|\n]\s*(?:sudo\s+)?(?:chmod|chown|ls|stat|test)\b[^;&|\n<>$`(]*(?=[;&\n]|\|\||$)")
 
 
 def _copia_env_e_usa(cmd, spans):
