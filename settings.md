@@ -27,6 +27,7 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    - PreToolUse `Bash`: guarda-fluxo, guarda-producao (5)
    - PreToolUse `Edit|Write|MultiEdit`: guarda-docs (5)
    - PreToolUse `Edit|Write|MultiEdit|NotebookEdit`: guarda-producao (5)
+   - PreToolUse e PostToolUse `AskUserQuestion`: botao-ok (5), o "botão registra" (item 14)
    - Stop: situacao-em-dia, estado_em_dia (10)
    - SessionStart `compact|clear`: reinjetar_estado (5)
    - SessionStart `startup`: kit_versao_aviso (5)
@@ -94,3 +95,13 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
     terminal interativo, painel do VS Code e aba Code do app de mesa. Acesso remoto (`remote-control`) não é citado:
     confira na sua máquina. Fonte: code.claude.com/docs/en/env-vars.
 13. Nunca escreva segredo neste arquivo nem em exemplo dele.
+14. Botão registra (beta.10). Pergunta com `header` `Ok: <ação>`, escolha única e opção `Aprovar`: se o dono clicar
+    nela, o `botao-ok` acrescenta em `docs/aprovacoes.md` do projeto `data | ação | pergunta | "ok <dono>" | botão`
+    (`<dono>` é a chave `"dono"` do `~/.config/kit/config.json`; sem ela, fica `dono`).
+    - Não grava: outra opção, texto digitado, "Aprovar" com observação, pergunta que fechou sozinha, múltipla escolha,
+      subagente ou `--agent`, pasta atual sem `.git` nem `docs/`, home, produção, arquivo que é link.
+    - Pergunta que chega com a resposta preenchida pelo agente é negada. O `aviso-risco` nega rodar o `botao-ok` pelo
+      shell; Edit/Write e gravação pelo shell no `aprovacoes.md` continuam como no item 9.
+    - Não garante: outro hook ou programa (Agent SDK, `--permission-prompt-tool`, `claude -p` aberto pelo agente) que
+      responda no lugar da tela, nem agente que disfarce o comando no shell (curinga, variável, cópia com outro nome).
+      É proteção contra engano, não contra quem controla a máquina.

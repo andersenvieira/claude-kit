@@ -47,6 +47,8 @@ HOOKS = [
     ("PreToolUse", "Bash", "guarda-producao", 5),
     ("PreToolUse", "Edit|Write|MultiEdit", "guarda-docs", 5),
     ("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit", "guarda-producao", 5),
+    ("PreToolUse", "AskUserQuestion", "botao-ok", 5),
+    ("PostToolUse", "AskUserQuestion", "botao-ok", 5),
     ("Stop", None, "situacao-em-dia", 10),
     ("Stop", None, "estado_em_dia", 10),
     ("SessionStart", "compact|clear", "reinjetar_estado", 5),

@@ -245,7 +245,7 @@ class TestReadmeDocumenta(unittest.TestCase):
 
 
 SCRIPTS_HOOK = ["comando-ditado", "projeto-citado", "aviso-risco", "guarda-fluxo", "guarda-producao", "guarda-docs", "situacao-em-dia", "estado_em_dia", "reinjetar_estado",
-                "kit_versao_aviso", "decisoes-pendentes"]
+                "kit_versao_aviso", "decisoes-pendentes", "botao-ok"]
 
 # Simula um Windows: sem fcntl, sem O_NOFOLLOW/O_NONBLOCK, sem fchmod/geteuid.
 SIMULA_WINDOWS = """
@@ -323,7 +323,8 @@ class TestSemPercentualDeUso(unittest.TestCase):
     beta.5 conferiu o pacote: nenhum hook nem texto manda mostrar percentual; estes testes seguram isso."""
 
     HOOKS_QUE_FALAM = ("decisoes-pendentes.py", "reinjetar_estado.py", "estado_em_dia.py",
-                       "projeto-citado.py", "comando-ditado.py", "kit_versao_aviso.py")
+                       "projeto-citado.py", "comando-ditado.py", "kit_versao_aviso.py",
+                   "botao-ok.py")
 
     def test_textos_dos_hooks_nao_tem_sinal_de_percentual(self):
         import ast

@@ -51,6 +51,8 @@ Apelidos (`apelidos:` no cabeçalho) são outros jeitos de chamar: "fila card", 
 `extras`: outras pastas de projeto. O site (domínio) é lido do nginx sozinho.
 
 ## Automático (hooks)
+- `botao-ok`: o Claude pergunta `Ok: <ação>` e você clica em `Aprovar`; o ok fica registrado em
+  `docs/aprovacoes.md` do projeto, sem digitar nada. O nome na linha é a chave `"dono"` do `config.json`.
 - `guarda-producao`: comando ou edição que grava na pasta de produção pergunta ao dono antes. Ler e
   publicar pelo `deploy.sh` passam. O kit também não grava `docs/` na produção (`migrar`, `iniciar`, `frente`).
 - `projeto-citado`: você citou um projeto, ele acrescenta uma linha com pastas, situação e onde está o Falta.

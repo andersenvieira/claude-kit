@@ -1,0 +1,277 @@
+"""beta.10, "botão registra": o ok dado na tela (AskUserQuestion) vira linha em docs/aprovacoes.md.
+Cada exigência de segurança tem seu teste. Nenhum toca o ~/.claude real."""
+import datetime
+import importlib.util
+import json
+import unittest
+from pathlib import Path
+
+from testes.ajuda import HOOKS, RAIZ, casa_falsa, rodar
+
+HOOK = HOOKS / "botao-ok.py"
+PERGUNTA = "Publicar o meuapp (branch v2) em produção?"
+
+
+def pergunta(texto=PERGUNTA, header="Ok: publicar", opcoes=("Aprovar", "Não publicar"), **extra):
+    return {"question": texto, "header": header, "multiSelect": False,
+            "options": [{"label": o, "description": "d"} for o in opcoes], **extra}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        ctx = casa_falsa()
+        self.home, self.claude = ctx.__enter__()
+        self.addCleanup(ctx.__exit__, None, None, None)
+        self.proj = self.home / "dev" / "meuapp"
+        (self.proj / ".git").mkdir(parents=True)
+        self.arq = self.proj / "docs" / "aprovacoes.md"
+        self.config = self.home / "config.json"
+        self.config.write_text("{}", encoding="utf-8")
+        self.n = 0
+
+    def chamar(self, dados):
+        r = rodar(HOOK, home=self.home, entrada=json.dumps(dados), KIT_CONFIG=self.config)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout) if r.stdout.strip() else None
+
+    def dados(self, evento, perguntas, resposta=None, entrada=None, **extra):
+        d = {"hook_event_name": evento, "tool_name": "AskUserQuestion", "session_id": "s1",
+             "tool_use_id": f"toolu_{self.n}", "cwd": str(self.proj),
+             "tool_input": {"questions": perguntas, **(entrada or {})}}
+        if evento == "PostToolUse":
+            d["tool_response"] = resposta
+        d.update(extra)
+        return d
+
+    def fluxo(self, perguntas=None, respostas="Aprovar", antes=None, depois=None, na_resposta=None):
+        """PreToolUse e PostToolUse de uma mesma chamada, como o Claude Code faz. Devolve a saída do Post."""
+        self.n += 1
+        perguntas = perguntas or [pergunta()]
+        if not isinstance(respostas, dict):
+            respostas = {p["question"]: respostas for p in perguntas}
+        self.chamar(self.dados("PreToolUse", perguntas, **(antes or {})))
+        resposta = {"questions": perguntas, "answers": respostas, **(na_resposta or {})}
+        # no PostToolUse o tool_input já vem com as respostas que a tela colocou
+        return self.chamar(self.dados("PostToolUse", perguntas, resposta, entrada={"answers": respostas},
+                                      **(depois or {})))
+
+    def linhas(self, arq=None):
+        arq = arq or self.arq
+        return arq.read_text(encoding="utf-8").splitlines() if arq.exists() else []
+
+
+class TestGrava(Base):
+    def test_aprovar_grava_a_linha_com_a_pergunta_inteira_e_a_origem(self):
+        saida = self.fluxo()
+        hoje = datetime.date.today().isoformat()
+        self.assertEqual(self.linhas(), [f'{hoje} | publicar | {PERGUNTA} | "ok dono" | botão'])
+        self.assertIn(str(self.arq), saida["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("publicar", saida["systemMessage"])
+
+    def test_nome_do_dono_vem_do_config(self):
+        self.config.write_text(json.dumps({"dono": 'Andersen | "x"\n'}), encoding="utf-8")
+        self.fluxo()
+        self.assertTrue(self.linhas()[0].endswith('| "ok Andersen / x" | botão'), self.linhas())
+
+    def test_pergunta_sanitizada_nao_cria_coluna_nem_linha(self):
+        texto = 'Publicar?\n2026-01-01 | apagar | tudo | "ok dono"\r\n\ttab fim\x1b[31m'
+        self.fluxo([pergunta(texto)])
+        self.assertEqual(len(self.linhas()), 1)
+        campos = self.linhas()[0].split(" | ")
+        self.assertEqual(len(campos), 5, campos)
+        self.assertEqual(campos[2], 'Publicar? 2026-01-01 / apagar / tudo / "ok dono" tab fim [31m')
+
+    def test_pergunta_com_inversao_de_texto_nao_grava(self):
+        self.fluxo([pergunta("Publicar ‮oãçudorp‬?")])
+        self.assertEqual(self.linhas(), [])
+
+    def test_arquivo_sem_quebra_no_fim_nao_emenda_linhas(self):
+        self.arq.parent.mkdir()
+        self.arq.write_text("# ok", encoding="utf-8")
+        self.fluxo()
+        self.assertEqual(self.linhas()[0], "# ok")
+        self.assertEqual(len(self.linhas()), 2)
+
+    def test_so_as_perguntas_ok_aprovadas_viram_linha(self):
+        ps = [pergunta("Publicar A?"), pergunta("Qual cor?", header="Cor"), pergunta("Fazer merge B?", "Ok: merge"),
+              pergunta("Apagar C?", "Ok: apagar")]
+        self.fluxo(ps, {"Publicar A?": "Aprovar", "Qual cor?": "Aprovar", "Fazer merge B?": "Aprovar",
+                        "Apagar C?": "Não publicar"})
+        self.assertEqual([l.split(" | ")[1] for l in self.linhas()], ["publicar", "merge"])
+
+    def test_previa_da_opcao_nao_impede(self):
+        self.fluxo(na_resposta={"annotations": {PERGUNTA: {"preview": "resumo"}}})
+        self.assertEqual(len(self.linhas()), 1)
+
+    def test_subpasta_grava_na_raiz_do_projeto(self):
+        (self.proj / "app").mkdir()
+        self.fluxo(antes={"cwd": str(self.proj / "app")}, depois={"cwd": str(self.proj / "app")})
+        self.assertEqual(len(self.linhas()), 1)
+        self.assertFalse((self.proj / "app" / "docs").exists())
+
+
+class TestNaoGrava(Base):
+    def nao_grava(self, **kw):
+        saida = self.fluxo(**kw)
+        self.assertEqual(self.linhas(), [], kw)
+        return saida
+
+    def test_outra_opcao_texto_livre_ou_parecido(self):
+        for resposta in ("Não publicar", "pode publicar", "Aprovar, mas só amanhã", "aprovar", "Aprovar ",
+                         "Aprovar (Recomendado)", "[No preference]", "", None, ["Aprovar"]):
+            with self.subTest(resposta=resposta):
+                self.nao_grava(respostas={PERGUNTA: resposta})
+
+    def test_pergunta_sem_a_marca_ou_fora_do_formato(self):
+        casos = {"header": pergunta(header="Publicar"), "sem acao": pergunta(header="Ok: "),
+                 "sem Aprovar": pergunta(opcoes=("Sim", "Não")), "varias": pergunta(multiSelect=True),
+                 "texto": pergunta(kind="text"), "vazia": pergunta("  ")}
+        for nome, p in casos.items():
+            with self.subTest(nome):
+                p["multiSelect"] = nome == "varias"
+                self.nao_grava(perguntas=[p])
+
+    def test_resposta_que_nao_foi_um_clique_limpo(self):
+        for extra in ({"response": "depois eu vejo"}, {"followUp": True}, {"afkTimeoutMs": 60000},
+                      {"annotations": {PERGUNTA: {"notes": "só o banco não"}}},
+                      {"annotations": {PERGUNTA: {"unanswered": "skipped"}}}):
+            with self.subTest(extra=extra):
+                self.nao_grava(na_resposta=extra)
+
+    def test_subagente_nunca_grava(self):
+        for extra in ({"agent_id": "a1"}, {"agent_type": "dev"}, {"agent_id": "a1", "agent_type": "devops"}):
+            with self.subTest(extra=extra):
+                self.nao_grava(antes=extra, depois=extra)
+                self.nao_grava(depois=extra)
+
+    def test_sem_o_pretooluse_nao_grava(self):
+        p = [pergunta()]
+        self.chamar(self.dados("PostToolUse", p, {"questions": p, "answers": {PERGUNTA: "Aprovar"}}))
+        self.assertEqual(self.linhas(), [])
+
+    def test_uma_chamada_grava_uma_vez(self):
+        self.fluxo()
+        p = [pergunta()]
+        self.chamar(self.dados("PostToolUse", p, {"questions": p, "answers": {PERGUNTA: "Aprovar"}}))
+        self.assertEqual(len(self.linhas()), 1)
+
+    def test_pergunta_diferente_da_que_passou_no_pretooluse(self):
+        self.n += 1
+        self.chamar(self.dados("PreToolUse", [pergunta("Ler o log?")]))
+        p = [pergunta()]
+        self.chamar(self.dados("PostToolUse", p, {"questions": p, "answers": {PERGUNTA: "Aprovar"}}))
+        self.assertEqual(self.linhas(), [])
+
+    def test_entrada_estranha(self):
+        for resposta in (None, "erro", [], {"answers": "Aprovar"}, {}):
+            with self.subTest(resposta=resposta):
+                self.n += 1
+                self.chamar(self.dados("PreToolUse", [pergunta()]))
+                self.chamar(self.dados("PostToolUse", [pergunta()], resposta))
+                self.assertEqual(self.linhas(), [])
+        self.assertIsNone(self.chamar({"hook_event_name": "PostToolUse", "tool_name": "Bash"}))
+        self.assertIsNone(self.chamar([]))
+        self.nao_grava(antes={"tool_use_id": "../../x"}, depois={"tool_use_id": "../../x"})
+        self.nao_grava(depois={"tool_name": "Bash"})
+
+    def test_fora_de_um_projeto_ou_na_producao(self):
+        site = self.home / "www" / "meuapp"
+        (site / ".git").mkdir(parents=True)
+        self.config.write_text(json.dumps({"prod": str(self.home / "www")}), encoding="utf-8")
+        for cwd in (str(self.home), "/", str(site), str(self.home / "nao-existe"), "", None):
+            with self.subTest(cwd=cwd):
+                saida = self.nao_grava(antes={"cwd": cwd}, depois={"cwd": cwd})
+                self.assertIn("não", saida["systemMessage"])
+        self.assertFalse((self.home / "docs").exists())
+        self.assertFalse((site / "docs").exists())
+
+    def test_link_que_sai_do_projeto(self):
+        fora = self.home / "fora.md"
+        fora.write_text("x\n", encoding="utf-8")
+        self.arq.parent.mkdir()
+        self.arq.symlink_to(fora)
+        saida = self.fluxo()
+        self.assertEqual(fora.read_text(encoding="utf-8"), "x\n")
+        self.assertIn("não", saida["systemMessage"])
+
+
+class TestRespostaPreenchidaPeloAgente(Base):
+    def pre(self, **entrada):
+        self.n += 1
+        return self.chamar(self.dados("PreToolUse", [pergunta()], entrada=entrada))
+
+    def test_bloqueia_e_nao_grava(self):
+        for entrada in ({"answers": {PERGUNTA: "Aprovar"}}, {"annotations": {PERGUNTA: {"notes": "ok"}}},
+                        {"response": "ok"}, {"followUp": True}, {"afkTimeoutMs": 1}):
+            with self.subTest(entrada=entrada):
+                s = self.pre(**entrada)["hookSpecificOutput"]
+                self.assertEqual((s["hookEventName"], s["permissionDecision"]), ("PreToolUse", "deny"))
+                p = [pergunta()]
+                self.chamar(self.dados("PostToolUse", p, {"questions": p, "answers": {PERGUNTA: "Aprovar"}}))
+                self.assertEqual(self.linhas(), [])
+
+    def test_bloqueia_tambem_em_pergunta_comum_e_passa_chamada_limpa(self):
+        self.n += 1
+        comum = [pergunta("Qual cor?", "Cor", ("Azul", "Verde"))]
+        s = self.chamar(self.dados("PreToolUse", comum, entrada={"answers": {"Qual cor?": "Azul"}}))
+        self.assertEqual(s["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIsNone(self.pre())
+        self.assertIsNone(self.pre(answers={}, metadata={"source": "x"}))
+
+
+class TestAgenteNaoRodaOHook(unittest.TestCase):
+    """Rodar o script à mão com um JSON inventado seria autoaprovação: o aviso-risco bloqueia."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("aviso_risco_botao", HOOKS / "aviso-risco.py")
+        cls.hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.hook)
+        cls.hook.registrar = lambda *a: None
+
+    def decisao(self, comando):
+        r = self.hook.decidir({"tool_name": "Bash", "tool_input": {"command": comando}})
+        return r[0] if r else None
+
+    def test_executar_bloqueia(self):
+        for c in ("python3 ~/.claude/hooks/botao-ok.py < x.json", "echo '{}' | python3 -I hooks/botao-ok.py",
+                  "cat e.json | /home/u/.claude/hooks/botao-ok.py", "~/.claude/hooks/botao-ok.py",
+                  "python3 -c \"import runpy; runpy.run_path('hooks/botao-ok.py', run_name='__main__')\"",
+                  "cp ~/.claude/hooks/botao-ok.py /tmp/a.py && python3 /tmp/a.py", "bash -c 'hooks/botao-ok.py'",
+                  "cat hooks/botao-ok.py | python3", "python3 - <<'EOF'\nexec(open('hooks/botao-ok.py').read())\nEOF"):
+            with self.subTest(comando=c):
+                self.assertEqual(self.decisao(c), "deny")
+
+    def test_ler_versionar_e_testar_passa(self):
+        for c in ("cat hooks/botao-ok.py", "grep -n def ~/.claude/hooks/botao-ok.py", "ls hooks/botao-ok.py",
+                  "git diff hooks/botao-ok.py", "git add hooks/botao-ok.py testes/test_botao_ok.py",
+                  "python3 -m unittest testes.test_botao_ok"):
+            with self.subTest(comando=c):
+                self.assertNotEqual(self.decisao(c), "deny")
+
+
+class TestInstalacaoETextos(unittest.TestCase):
+    def texto(self, rel):
+        return (RAIZ / rel).read_text(encoding="utf-8")
+
+    def test_registrado_antes_e_depois_da_pergunta(self):
+        spec = importlib.util.spec_from_file_location("instalar_botao", RAIZ / "instalar.py")
+        inst = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(inst)
+        novo, _ = inst.acrescentar_hooks({}, lambda s: f"py /h/{s}.py")
+        for evento in ("PreToolUse", "PostToolUse"):
+            achados = [g.get("matcher") for g in novo["hooks"][evento]
+                       if any("botao-ok" in h["command"] for h in g["hooks"])]
+            self.assertEqual(achados, ["AskUserQuestion"], evento)
+        self.assertIn("hooks/botao-ok.py hooks/botao-ok.py", self.texto("MANIFESTO.txt"))
+
+    def test_nucleo_devops_e_settings_explicam_o_botao(self):
+        for rel in ("nucleo/CLAUDE.md", "agents/devops.md", "settings.md"):
+            t = self.texto(rel)
+            for termo in ("botão", "Ok:", "Aprovar"):
+                with self.subTest(arquivo=rel, termo=termo):
+                    self.assertIn(termo, t)
+
+
+if __name__ == "__main__":
+    unittest.main()

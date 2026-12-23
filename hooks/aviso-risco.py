@@ -662,7 +662,14 @@ def encolher(cmd, spans, corpos):
 # jeitos de escrever (variável, glob, link); este filtro cobre os comuns e o devops só confia na linha com data, ação e alvo.
 _ESCRITA_APROVACOES = _rx_escrita(r"[\"']?(?:[^\s;&|\"']*/)?docs/+(?:(?:\.|[^\s;&|\"'/]+/+\.\.)/+)*aprovacoes\.md")
 MSG_APROVACOES = ("docs/aprovacoes.md é o ok durável do dono: o agente não grava pelo shell. "
-                  "Quem registra é o gerente, com Edit/Write (que pede o ok do dono), depois de o dono dizer ok na conversa")
+                  "Peça o ok pelo botão (pergunta 'Ok: <ação>' com a opção Aprovar): o hook do kit grava a linha")
+
+
+# ---- botao-ok.py: rodar o hook à mão, com um JSON inventado, seria autoaprovação. Ler, versionar e testar passa. ----
+_BOTAO_EXECUTA = re.compile(r"(?:^|[\s;&|(\"'=/`])(?:python[\d.]*w?|pypy[\d.]*|py|bash|sh|zsh|source|runpy|importlib|exec|eval)"
+                            r"(?:\.exe)?(?=$|[\s;&|<>(\"'.,`])")
+_BOTAO_DIRETO = re.compile(r"(?:^|[;&|(\n\"'`])\s*(?:[^\s;&|\"'`]*[\\/])?botao-ok\.py")
+MSG_BOTAO = "botao-ok é o hook que registra o ok do dono: só o Claude Code o roda, pela resposta dada na tela"
 
 
 # ---- .env de ambiente que não é produção ----
@@ -1202,6 +1209,9 @@ def _analisar(comando):
                                        for rx in _ESCRITA_APROVACOES):
         registrar(MSG_APROVACOES, comando)
         return ("deny", MSG_APROVACOES)
+    if "botao-ok" in comando and (_BOTAO_EXECUTA.search(comando) or _BOTAO_DIRETO.search(comando)):
+        registrar(MSG_BOTAO, comando)
+        return ("deny", MSG_BOTAO)
     if len(comando) > CAMINHO_MAX:
         curto = encolher(comando, spans, corpos)
         if max(len(t) for t in _SEPS.split(curto)) > TRECHO_MAX:

@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Botão registra: o ok dado na tela (AskUserQuestion) vira uma linha em docs/aprovacoes.md do projeto.
+
+PreToolUse: NEGA a pergunta que já chega com resposta preenchida pelo agente; na chamada limpa do agente principal,
+anota as perguntas. PostToolUse: grava só se a chamada foi anotada, se não é de subagente e se a pergunta tem o
+cabeçalho "Ok: <ação>", escolha única e a resposta é exatamente a opção "Aprovar".
+Linha: `data | ação | pergunta | "ok <dono>" | botão` (<dono>: chave "dono" do config do kit).
+Qualquer dúvida = não grava. Não é barreira contra quem controla o shell ou o programa que mostra a pergunta."""
+import datetime
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+from pathlib import Path
+
+APROVAR = "Aprovar"
+MARCA = "Ok:"
+DA_TELA = ("answers", "annotations", "response", "followUp", "afkTimeoutMs")  # quem preenche é a tela, nunca o agente
+_BIDI = re.compile("[‪-‮⁦-⁩]")  # mostra na tela um texto diferente do que é gravado
+_ID = re.compile(r"[\w-]{1,120}")
+VALIDADE_S = 86400
+
+
+def limpar(texto):
+    """Uma linha, sem caractere de controle e sem "|" (não cria linha nem coluna)."""
+    texto = "".join(" " if unicodedata.category(c).startswith("C") else c for c in texto)
+    return " ".join(texto.replace("|", "/").split())
+
+
+def perguntas(dados):
+    ti = dados.get("tool_input")
+    ps = ti.get("questions") if isinstance(ti, dict) else None
+    return [p for p in ps if isinstance(p, dict)] if isinstance(ps, list) else []
+
+
+def marcada(p):
+    return isinstance(p.get("header"), str) and p["header"].startswith(MARCA)
+
+
+def rotulos(p):
+    opcoes = p.get("options")
+    return [o.get("label") for o in opcoes if isinstance(o, dict)] if isinstance(opcoes, list) else []
+
+
+def resumo(ps):
+    base = [[p.get("question"), p.get("header"), rotulos(p)] for p in ps]
+    return hashlib.sha256(json.dumps(base).encode("ascii")).hexdigest()
+
+
+def arquivo_da_anotacao(dados):
+    sessao, uso = dados.get("session_id"), dados.get("tool_use_id")
+    if not all(isinstance(x, str) and _ID.fullmatch(x) for x in (sessao, uso)):
+        return None
+    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+    return claude / "state" / "botao" / f"{sessao}-{uso}"
+
+
+def anotar(dados):
+    arq = arquivo_da_anotacao(dados)
+    if not arq:
+        return
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    for velho in arq.parent.iterdir():
+        if time.time() - velho.stat().st_mtime > VALIDADE_S:
+            velho.unlink()
+    arq.write_text(resumo(perguntas(dados)), encoding="ascii")
+
+
+def conferir_anotacao(dados):
+    """True só na primeira vez e para as mesmas perguntas que passaram pelo PreToolUse."""
+    arq = arquivo_da_anotacao(dados)
+    if not arq:
+        return False
+    try:
+        anotado = arq.read_text(encoding="ascii")
+        arq.unlink()
+    except OSError:
+        return False
+    return anotado == resumo(perguntas(dados))
+
+
+def aprovada(p, resposta):
+    texto, respostas, notas = p.get("question"), resposta.get("answers"), resposta.get("annotations") or {}
+    if not (marcada(p) and limpar(p["header"][len(MARCA):]) and isinstance(texto, str) and limpar(texto)):
+        return False
+    if _BIDI.search(texto + p["header"]) or p.get("multiSelect") or p.get("kind", "choice") != "choice":
+        return False
+    if rotulos(p).count(APROVAR) != 1 or not isinstance(respostas, dict) or respostas.get(texto) != APROVAR:
+        return False
+    nota = notas.get(texto) if isinstance(notas, dict) else notas
+    if not nota:
+        return True
+    # "Aprovar" com observação ("mas só amanhã") não é um ok; só a prévia da própria opção passa
+    return isinstance(nota, dict) and not any(v for k, v in nota.items() if k != "preview")
+
+
+def config_do_kit():
+    try:
+        arq = Path(os.environ.get("KIT_CONFIG") or "~/.config/kit/config.json").expanduser()
+        lido = json.loads(arq.read_text(encoding="utf-8"))
+        return lido if isinstance(lido, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def raiz_do_projeto(cwd, prod):
+    """A pasta com .git ou docs/ mais próxima da atual. Nunca a home, a raiz do disco nem a produção."""
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+        return None
+    atual = Path(os.path.realpath(cwd))
+    if isinstance(prod, str) and prod:
+        producao = Path(os.path.realpath(os.path.expanduser(prod)))
+        if atual == producao or producao in atual.parents:
+            return None
+    home = Path(os.path.realpath(os.path.expanduser("~")))
+    for pasta in (atual, *atual.parents):
+        if pasta == home or pasta == pasta.parent:
+            return None
+        if (pasta / ".git").exists() or (pasta / "docs").is_dir():
+            return pasta
+    return None
+
+
+def gravar(raiz, linhas):
+    """Acrescenta no fim. Recusa (OSError) se docs/ ou o arquivo forem link para outro lugar."""
+    arq = raiz / "docs" / "aprovacoes.md"
+    if os.path.realpath(str(arq)) != str(arq):
+        raise OSError("docs/aprovacoes.md é um link")
+    arq.parent.mkdir(exist_ok=True)
+    texto = "".join(linha + "\n" for linha in linhas)
+    if arq.is_file() and arq.stat().st_size:
+        with arq.open("rb") as f:
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                texto = "\n" + texto
+    fd = os.open(str(arq), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "ab") as f:
+        f.write(texto.encode("utf-8"))
+    return arq
+
+
+def antes(dados):
+    ti = dados.get("tool_input")
+    if isinstance(ti, dict) and any(ti.get(c) not in (None, "", {}, False) for c in DA_TELA):
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": "Bloqueado pelo botao-ok: a pergunta chegou com a resposta preenchida. "
+                "Quem responde é o dono, na tela: pergunte só com `questions`."}}
+    if not (dados.get("agent_id") or dados.get("agent_type")) and any(map(marcada, perguntas(dados))):
+        anotar(dados)
+    return None
+
+
+def aviso(contexto, tela=None):
+    saida = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": contexto}}
+    if tela:
+        saida["systemMessage"] = tela
+    return saida
+
+
+def depois(dados):
+    if dados.get("agent_id") or dados.get("agent_type"):
+        return None
+    ps = perguntas(dados)
+    if not any(map(marcada, ps)):
+        return None
+    conferida, resposta = conferir_anotacao(dados), dados.get("tool_response")
+    ok = []
+    if (conferida and isinstance(resposta, dict)
+            and not any(resposta.get(c) for c in ("response", "followUp", "afkTimeoutMs"))):
+        ok = [p for p in ps if aprovada(p, resposta)]
+    if not ok:
+        return aviso("botão: nenhuma linha gravada em docs/aprovacoes.md (sem um 'Aprovar' limpo a uma pergunta "
+                     "'Ok:' desta chamada). Isso não é um ok.")
+    cfg = config_do_kit()
+    raiz = raiz_do_projeto(dados.get("cwd"), cfg.get("prod"))
+    if not raiz:
+        msg = "botão: ok não registrado, a pasta atual não é de um projeto (com .git ou docs/) fora da produção."
+        return aviso(msg + " Entre na pasta do projeto e pergunte de novo.", msg)
+    dono = limpar(str(cfg.get("dono") or "").replace('"', "")) or "dono"
+    hoje = datetime.date.today().isoformat()
+    acoes = [limpar(p["header"][len(MARCA):]) for p in ok]
+    try:
+        arq = gravar(raiz, [f'{hoje} | {acao} | {limpar(p["question"])} | "ok {dono}" | botão'
+                            for acao, p in zip(acoes, ok)])
+    except OSError as e:
+        msg = f"botão: ok não registrado ({limpar(str(e))})."
+        return aviso(msg, msg)
+    msg = f"botão: ok registrado ({', '.join(acoes)}) em {arq}"
+    return aviso(msg, msg)
+
+
+def main():
+    try:
+        dados = json.load(sys.stdin)
+    except Exception:
+        return
+    if not isinstance(dados, dict) or dados.get("tool_name") != "AskUserQuestion":
+        return
+    tratar = {"PreToolUse": antes, "PostToolUse": depois}.get(dados.get("hook_event_name"))
+    saida = tratar(dados) if tratar else None
+    if saida:
+        print(json.dumps(saida, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        pass  # erro aqui nunca trava a sessão; sem anotação ou sem gravação, não existe ok
