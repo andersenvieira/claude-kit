@@ -144,7 +144,7 @@ class TestEnvComoNomeProcurado(Ambiente):
             "ls -a | grep .env", "ls -a | grep -c '.env' | head -1", "git ls-files | grep .env",
             "git grep -n '.env' -- app",
             "grep -n '.env' .gitignore", "grep -n \".env\" deploy.sh src/app.py", "grep -c '.env' README.md 2>/dev/null",
-            "grep -ni '^.env$' .gitignore", "grep -n '.env.staging' deploy.sh", "cd src && grep -n '.env' app.py",
+            "grep -ni '^.env$' .gitignore", "grep -n '.env.staging' deploy.sh",
             "rg -n '.env' src", "rg '.env'",
         )], self.proj)
 
@@ -183,7 +183,7 @@ class TestEnvComoNomeProcurado(Ambiente):
 
 
 class TestPromoverEnvDeTesteParaEnv(Ambiente):
-    """cp .env.<teste> .env, só no mesmo projeto em ~/dev, sem imprimir nada (pedido do dono em 20/12/2026)."""
+    """cp .env.<teste> .env voltou a bloquear (beta.9): a revisão de segurança mostrou desvio por comando composto e link."""
 
     def setUp(self):
         super().setUp()
@@ -195,12 +195,13 @@ class TestPromoverEnvDeTesteParaEnv(Ambiente):
         (self.prod / "app").mkdir(parents=True, exist_ok=True)
         (self.prod / "app" / ".env.staging").write_text("A=1\n", encoding="utf-8")
 
-    def test_promover_no_mesmo_projeto_passa(self):
+    def test_promover_no_mesmo_projeto_fica_barrado(self):
         p = str(self.proj)
-        self.conferir([
-            ("cp .env.staging .env", PASSA), ("cp -p .env.staging .env", PASSA),
-            (f"cp {p}/.env.staging {p}/.env", PASSA), ("cp .env.staging .env && echo ok", PASSA),
-        ], self.proj)
+        self.conferir([(c, BLOQUEIA) for c in (
+            "cp .env.staging .env", "cp -p .env.staging .env", "cp -n .env.staging .env",
+            f"cp {p}/.env.staging {p}/.env", "cp .env.staging .env && echo ok", f"cd {p} && cp .env.staging .env",
+            f"builtin cd {self.prod}/app && cp .env.staging .env", f"command cd {self.prod}/app; cp .env.staging .env",
+        )], self.proj)
 
     def test_o_resto_continua_bloqueado(self):
         p, o = str(self.proj), str(self.outro)

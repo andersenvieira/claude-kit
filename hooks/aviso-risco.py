@@ -12,11 +12,13 @@ Limite honesto: é um filtro por texto que pega o erro e o descuido. Não é pro
 quem quer contornar (variável, alias, base64, nome montado em pedaços). O que está entre aspas ou num heredoc
 (echo, grep, git commit -m) é texto e só avisa; o que roda de verdade (bash -c, ssh, $(...), | sh) continua valendo.
 """
+import fnmatch
 import json
 import os
 import re
 import shlex
 import signal
+import stat
 import sys
 import time
 from bisect import bisect_left, bisect_right
@@ -265,6 +267,12 @@ BLOQUEAR_ENV = [
      "mandar .env pela rede (segredo)"),
     (_P + r"curl\b[^;&|\n]*?\bfile:[^\s;&|\"']*\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])",
      "ler .env pelo curl file: (segredo)"),
+    (_P + r"curl\b[^;&|\n]*?\bfile:[^\s;&|\"']*[%{}\[\]*?\\]",
+     "curl file: com %xx, chaves ou curinga pode esconder um .env: escreva o caminho por extenso"),
+    (r"(?<!<)<(?![<(])>?\s*" + _ENV_ALVO, "ler .env por redireção (segredo)"),
+    (_P + r"dd\b[^;&|\n]*?\bif=" + _ENV_ALVO, "ler .env pelo dd (segredo)"),
+    (_P + r"git\s+(?:(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?)\s+)*(?:show|cat-file)\b[^;&|\n]*?[\s:]" + _ENV_ALVO,
+     "ler .env de um commit pelo git (segredo)"),
 ]
 BLOQUEAR += BLOQUEAR_EXTRA + BLOQUEAR_ENV
 
@@ -680,7 +688,7 @@ _OPCOES_SO_NOME = {"grep": frozenset("nilLcwxFEGHhqsoI"), "rg": frozenset("nilcw
 _DESCARTA = re.compile(r"(?<![\w])(?:[12]?>>?\s*/dev/null|2>&1)(?![\w./])")
 # depois do grep do nome, só o que mostra na tela: sem opção que grave arquivo (sort -o) nem operando
 _SO_MOSTRA = re.compile(r"(?:head(?:\s+-\d+|\s+-[nc]\s*\d+)*|wc(?:\s+-[lwcm]+)*|sort(?:\s+-[urnfVb]+)*)")
-_CD_ANTES = re.compile(r"^\s*cd\s+[\w./~-]+\s*&&")
+_SO_NOMES = re.compile(r"(?:ls|git\s+ls-files)(?:\s+[\w./~-]+)*")  # o que pode vir antes do grep, pelo cano
 MAX_OCORRENCIAS_ENV = 40
 
 
@@ -793,12 +801,12 @@ def _grep_sem_segredo(trecho, palavra=None, base=None):
 
 
 def _estagios(cmd):
-    """Os estágios de um comando que é UM cano só ("a | b | c", com "cd x &&" antes ou não), já sem o que descarta
-    saída (2>/dev/null, 2>&1). None se houver qualquer outra coisa: ; & ( ) { } < > ou $' fora de aspas, "$(",
+    """Os estágios de um comando que é UM cano só ("a | b | c"), já sem o que descarta saída (2>/dev/null, 2>&1).
+    None se houver qualquer outra coisa (inclusive cd antes): ; & ( ) { } < > ou $' fora de aspas, "$(",
     crase ou quebra de linha."""
     if re.search(r"[`\n]|\$\(", cmd):
         return None
-    resto = _CD_ANTES.sub("", _DESCARTA.sub(" ", cmd), count=1)
+    resto = _DESCARTA.sub(" ", cmd)
     estagios, ini, aspa, i = [], 0, "", 0
     while i < len(resto):
         c = resto[i]
@@ -823,15 +831,35 @@ def _estagios(cmd):
     return estagios if not aspa and all(e.strip() for e in estagios) else None
 
 
+def _arquivo_sem_disfarce(palavra, base):
+    """Sem link no caminho, sem hard link e sem nome de .env. Arquivo que não existe passa (o comando é único)."""
+    caminho = os.path.join(base, os.path.expanduser(palavra))
+    real = os.path.realpath(caminho)
+    if real != os.path.normpath(os.path.join(os.path.realpath(base), os.path.expanduser(palavra))):
+        return False
+    try:
+        info = os.stat(real)
+    except FileNotFoundError:
+        info = None
+    except OSError:
+        return False
+    if info is not None and stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
+        return False
+    return not re.search(_ENV, "/" + os.path.basename(real), re.IGNORECASE)
+
+
 def _grep_so_do_nome(cmd, base):
     """O comando só procura o NOME ".env" e o resultado só vai para a tela: o padrão é o nome, nenhum arquivo aberto
-    é um .env (nem link para um) e nada do que o grep imprime alimenta outro comando ou arquivo. Lista fechada:
+    é um .env nem link ou hard link, pelo cano só entra lista de nomes (ls, git ls-files) e nada do que o grep
+    imprime alimenta outro comando ou arquivo. Lista fechada:
     na dúvida (forma de comando, opção ou destino fora dela): False, e a regra de sempre bloqueia."""
     estagios = _estagios(cmd)
     if base is None or estagios is None or cmd.lower().count(".env") != 1:
         return False
     k = next((k for k, e in enumerate(estagios) if ".env" in e.lower()), None)
-    if k is None or not all(_SO_MOSTRA.fullmatch(e.strip()) for e in estagios[k + 1:]):
+    if k is None or k > 1 or (k == 1 and not _SO_NOMES.fullmatch(estagios[0].strip())):
+        return False
+    if not all(_SO_MOSTRA.fullmatch(e.strip()) for e in estagios[k + 1:]):
         return False
     trecho = estagios[k]
     try:
@@ -856,11 +884,10 @@ def _grep_so_do_nome(cmd, base):
             arquivos.append(x)
     if padrao is None or not _PADRAO_E_O_NOME.fullmatch(padrao):
         return False
+    if arquivos and k:
+        return False
     for x in arquivos:
-        if x == "-" or re.search(r"[$*?\[\]{}()!\\<>]", x):
-            return False
-        real = Path(os.path.join(base, os.path.expanduser(x))).resolve()
-        if re.search(_ENV, "/" + real.name, re.IGNORECASE):
+        if x == "-" or re.search(r"[$*?\[\]{}()!\\<>]", x) or not _arquivo_sem_disfarce(x, base):
             return False
     return True
 
@@ -922,41 +949,6 @@ def _comando_de_url(segmento):
     return bool(palavras) and palavras[0].rsplit("/", 1)[-1] in ("curl", "wget", "test", "[", "[[")
 
 
-def _copia_env_de_teste_para_env(trecho, palavra, base, dev, prod):
-    """`cp [-p|-v|-n] <proj>/.env.<ambiente de teste> <proj>/.env`: promove o .env de teste do MESMO projeto em ~/dev a .env.
-    Nada volta para a tela. Só estes dois caminhos, literais, sem variável/curinga/substituição, nunca na produção,
-    e o .env de destino não pode ser link simbólico. `palavra` é o .env em análise (origem ou destino)."""
-    if base is None or _SUBSTITUICAO.search(trecho) or re.search(r"[$*?\[\]{}!\\]", trecho):
-        return False
-    try:
-        t = shlex.split(_REDIRECIONA.sub(" ", trecho), posix=True)
-    except ValueError:
-        return False
-    args = [a for a in t[1:] if a not in ("-p", "-v", "-n")]
-    if not t or t[0] != "cp" or len(args) != 2 or any(a.startswith("-") for a in args):
-        return False
-    if re.search(r"(?<![<>0-9&])>>?|\btee\b", trecho):
-        return False
-    if palavra not in args:
-        return False
-    try:
-        orig, dest = (Path(os.path.normpath(os.path.join(base, os.path.expanduser(a)))) for a in args)
-        if not _NOME_ENV_TESTE.search(orig.name) or dest.name != ".env" or orig.parent != dest.parent:
-            return False
-        if dest.is_symlink() or orig.is_symlink() or not orig.is_file():
-            return False
-        proj = dest.parent.resolve()
-        if prod is not None:
-            try:
-                proj.relative_to(prod)
-                return False
-            except ValueError:
-                pass
-        return len(proj.relative_to(dev).parts) == 1
-    except (ValueError, OSError, RuntimeError):
-        return False
-
-
 def liberar_env(cmd, cwd=None):
     """O comando com os usos de .env que o kit libera trocados por um marcador (o resto vai para a conferência normal)."""
     if ".env" not in cmd.lower():
@@ -985,8 +977,6 @@ def liberar_env(cmd, cwd=None):
                 liberado = True
             elif _destino_env_de_teste(palavra, _base_do_comando(cmd, ini, cwd), dev, prod):
                 liberado = _escrita_sem_imprimir(cmd, ini_palavra, fim, a, b)
-            if not liberado and _copia_env_de_teste_para_env(cmd[a:b], palavra, _base_do_comando(cmd, ini, cwd), dev, prod):
-                liberado = True
             if liberado:
                 trocas.append((ini_palavra, fim))
         for ini, fim in reversed(trocas):
@@ -994,6 +984,132 @@ def liberar_env(cmd, cwd=None):
     except Exception:
         pass  # na dúvida, o comando segue como veio e a conferência normal decide
     return cmd
+
+
+_VERBOS_LEITURA = frozenset("cat less more head tail cp scp base64 xxd strings grep egrep fgrep rg awk sed cut nl tac od"
+                            " sort wc curl".split())
+_NOMES_ENV = (".env", ".env.local", ".env.development", ".env.production", ".env.staging", ".env.test", ".env.testing")
+_CHAVES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+MAX_PALAVRAS_DISCO = 400
+
+
+def _trechos_em_palavras(cmd):
+    """Trechos (separados por ; & | ( ) crase e quebra de linha fora de aspas), cada um uma lista de palavras
+    (texto, padrão do shell, tem curinga solto). Curinga entre aspas ou escapado vira literal no padrão."""
+    trechos, palavras, texto, padrao = [], [], [], []
+    curinga = aberta = False
+    aspa, i = "", 0
+
+    def letra(c, solta):
+        nonlocal curinga, aberta
+        aberta = True
+        texto.append(c)
+        padrao.append(c if solta or c not in "*?[" else f"[{c}]")
+        curinga = curinga or (solta and c in "*?[{")
+
+    while i < len(cmd):
+        c = cmd[i]
+        if aspa:
+            if c == aspa:
+                aspa = ""
+            else:
+                if c == "\\" and aspa == '"' and cmd[i + 1:i + 2] in ('"', "\\", "$", "`"):
+                    i += 1
+                    c = cmd[i]
+                letra(c, False)
+        elif c == "\\":
+            i += 1
+            if i < len(cmd) and cmd[i] != "\n":
+                letra(cmd[i], False)
+        elif c in "'\"":
+            aspa, aberta = c, True
+        elif c in " \t<>;&|\n()`":
+            if aberta:
+                palavras.append(("".join(texto), "".join(padrao), curinga))
+                texto, padrao, curinga, aberta = [], [], False, False
+            if c in ";&|\n()`" and palavras:
+                trechos.append(palavras)
+                palavras = []
+        else:
+            letra(c, True)
+        i += 1
+    if aberta:
+        palavras.append(("".join(texto), "".join(padrao), curinga))
+    if palavras:
+        trechos.append(palavras)
+    return trechos
+
+
+def _expandir_chaves(padrao):
+    prontos, fila = [], [padrao]
+    while fila and len(prontos) + len(fila) <= 64:
+        p = fila.pop()
+        m = _CHAVES.search(p)
+        if m:
+            fila.extend(p[:m.start()] + alt + p[m.end():] for alt in m.group(1).split(","))
+        else:
+            prontos.append(p)
+    return prontos
+
+
+def _curinga_pega_env(padrao):
+    """O curinga pode virar um .env? (o shell só casa arquivo oculto se o padrão começa com ".")"""
+    for p in _expandir_chaves(padrao):
+        nome = p.rsplit("/", 1)[-1].lower()
+        if nome.startswith(".") and any(fnmatch.fnmatchcase(n, nome) for n in _NOMES_ENV):
+            return True
+    return False
+
+
+def _env_disfarcado(cmd, cwd):
+    """Motivo do bloqueio quando um comando de leitura chega ao .env sem escrever o nome: por curinga
+    (cat .e*) ou por link (cat atalho, curl file://.../atalho). None se nada disso."""
+    cmd = sem_corpo_de_heredoc(cmd, trechos_de_texto(cmd)[1])
+    base = os.path.abspath(os.path.expanduser(cwd or os.getcwd()))
+    vistas = 0
+    for palavras in _trechos_em_palavras(cmd):
+        if palavras[0][0] == "cd":
+            if len(palavras) == 2 and not palavras[1][2] and "$" not in palavras[1][0]:
+                base = os.path.normpath(os.path.join(base, os.path.expanduser(palavras[1][0])))
+            continue
+        verbo = next((k for k, p in enumerate(palavras) if p[0].rsplit("/", 1)[-1] in _VERBOS_LEITURA), None)
+        if verbo is None:
+            continue
+        curl = palavras[verbo][0].rsplit("/", 1)[-1] == "curl"
+        for texto, padrao, curinga in palavras[verbo + 1:]:
+            vistas += 1
+            if vistas > MAX_PALAVRAS_DISCO:
+                return None
+            if curinga and not curl:
+                if _curinga_pega_env(padrao):
+                    return "ler .env por curinga (segredo): use o nome do arquivo que você quer"
+                continue
+            if curl:  # file://caminho e -d @arquivo
+                if texto.lower().startswith("file:"):
+                    texto = re.sub(r"(?i)^file:(?://(?:localhost)?)?", "", texto)
+                elif "@" in texto:
+                    texto = texto.split("@", 1)[1]
+            if not texto or re.search(_ENV, "/" + os.path.basename(texto), re.IGNORECASE):
+                continue  # nome à vista: as regras de texto cuidam
+            caminho = os.path.join(base, os.path.expanduser(texto.replace("$PWD", base)))
+            try:
+                real = os.path.realpath(caminho)
+                if real != caminho and os.path.exists(real) and re.search(_ENV, "/" + os.path.basename(real), re.IGNORECASE):
+                    return "ler .env por um link (segredo)"
+            except (OSError, ValueError):
+                continue
+    return None
+
+
+def _analisar_com_env(comando, cwd):
+    r = _analisar(liberar_env(comando, cwd))
+    if r and r[0] == "deny":
+        return r
+    motivo = _env_disfarcado(comando, cwd)
+    if motivo:
+        registrar(motivo, comando)
+        return ("deny", motivo)
+    return r
 
 
 def _estado_sudo():
@@ -1127,7 +1243,7 @@ def decidir(dados):
         registrar(MSG_GRANDE, comando)
         return ("deny", MSG_GRANDE)
     try:
-        return _com_prazo(_analisar, liberar_env(comando, dados.get("cwd") if isinstance(dados.get("cwd"), str) else None))
+        return _com_prazo(_analisar_com_env, comando, dados.get("cwd") if isinstance(dados.get("cwd"), str) else None)
     except _Demorou:
         registrar(MSG_DEMOROU, comando)
         return ("deny", MSG_DEMOROU)

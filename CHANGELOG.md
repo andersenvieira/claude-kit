@@ -11,9 +11,11 @@ Rodada 9 (branch `v4`, em teste): faxina. Menos aviso repetido e menos peça.
 - `decisoes-pendentes` entra no kit e mostra só o vermelho; ele e `reinjetar_estado` não agem dentro de subagente.
 - O mesmo hook mostra as revisões vencidas de `~/docs/REVISOES.md` (uma por linha: `AAAA-MM-DD | o que medir`).
 - Os 7 agentes param em 100 turnos (`maxTurns`).
-- `aviso-risco`: `grep`/`rg` que só procura o nome `.env` passa quando o resultado só vai para a tela (um cano só, com
-  no máximo `head`, `wc` ou `sort` depois); alimentar outro comando (`xargs`, `while read`, `$(...)`) ou gravar em arquivo
-  continua bloqueado, assim como ler, copiar ou imprimir o conteúdo. `curl file:///.../.env` passa a bloquear. Também passa `cp .env.<ambiente de teste> .env` no mesmo projeto em `~/dev`.
+- `aviso-risco`: `grep`/`rg` que só procura o nome `.env` passa em comando único cujo resultado só vai para a tela
+  (antes, pelo cano, só `ls` ou `git ls-files`; depois, só `head`, `wc` ou `sort`; sem link nem hard link).
+- `aviso-risco` passa a bloquear caminhos que escapavam: `curl file:` (também com `%xx`, chaves ou link), redireção
+  (`cat<.env`, `dd if=.env`), curinga (`cat .e*`), link para o `.env` e `git show <ref>:.env`.
+- `cp .env.<ambiente de teste> .env` continua bloqueado (a liberação que estava em teste foi retirada: dava para desviar).
 
 ## 4.0-beta.8
 Rodada 8 (branch `v4`, em teste): tela e texto sem "cara de IA" e um fluxo com menos pedido de ok à toa.
