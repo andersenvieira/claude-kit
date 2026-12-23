@@ -201,8 +201,14 @@ BLOQUEAR = [
      "reinicializa o banco dentro do contêiner (regra: nunca)"),
 ]
 # (_P, _RM e _PREFIXO ficam definidos antes de PADROES.)
-_RSYNC_SISTEMA = (r"(?:/var/www|/etc|/home|/root|/usr|/var/lib|/opt|/srv|/boot|/bin|/sbin|/lib)[^\s;&|]*[\"']?"
-                  r"\s*(?:$|[;&|\n])")
+_RSYNC = _P + r"rsync\b(?=[^;&|\n]*\s--(?:delete[\w-]*|del)\b)[^;&|\n]*\s[\"']?"
+_FIM_DESTINO = r"[\"']?(?:\s+-\S+)*\s*(?:$|[;&|\n<>]|\d>)"
+_RSYNC_SISTEMA = (r"(?:/var/www|/etc|/home|/root|/usr|/var/lib|/opt|/srv|/boot|/bin|/sbin|/lib|~|\$home\b|\$\{home\})"
+                  r"[^\s;&|]*" + _FIM_DESTINO)
+# Destino que pergunta em vez de negar: staging e ~/dev/<projeto>, escrito por extenso (sem .., chaves, curinga ou variável).
+_NOME = r"[\w+@-][\w.+@-]*"
+_RSYNC_LIVRE = (r"(?![^\s;&|]*\.\.)(?:(?:/home/" + _NOME + r"|~|\$home|\$\{home\})/dev/" + _NOME +
+                r"|/var/www/(?:" + _NOME + r"/)*?" + _NOME + r"-staging(?=[/\s;&|\"']|$))(?:/[\w./+@-]*)?" + _FIM_DESTINO)
 BLOQUEAR_EXTRA = [
     # apagar dados
     (r"\b(?:mysql|mariadb|psql)\b[^|]*\bdrop\s+(?:database|schema)\b", "DROP DATABASE/SCHEMA"),
@@ -234,11 +240,9 @@ BLOQUEAR_EXTRA = [
     # backup no Drive e docker
     (_P + r"rclone\s+(?:sync|purge|delete|deletefile|cleanup)\b", "rclone apaga no destino"),
     (_P + r"docker\s+system\s+prune\b[^;&|]*(?:\s-\w*a\w*\b|--all\b|--volumes\b)", "docker system prune -a/--volumes"),
-    (_P + r"rsync\b[^;&|\n]*\s--(?:delete[\w-]*|del)\b[^;&|\n]*\s[\"']?"
-          r"(?!(?:/home/[^/\s;&|\"']+/dev/|/var/www/(?:[^/\s;&|\"']+/)*?[^/\s;&|\"']+-staging(?=[/\s;&|\"']|$))(?![^\s;&|]*\.\.)"
-          r"(?:(?<=/dev/)[\w-]|(?<!/dev/)))" + _RSYNC_SISTEMA,
+    (_RSYNC + r"(?!" + _RSYNC_LIVRE + r")" + _RSYNC_SISTEMA,
      "rsync --delete com destino em diretório de sistema/dados"),
-    (_P + r"rsync\b[^;&|\n]*\s--(?:delete[\w-]*|del)\b[^;&|\n]*\s[\"']?" + _RSYNC_SISTEMA,
+    (_RSYNC + _RSYNC_LIVRE,
      "rsync --delete em staging ou em ~/dev (apaga no destino o que não existe na origem)"),
     (_P + r"docker\s+volume\s+(?:rm|prune)\b", "docker volume rm/prune"),
     (_P + r"docker(?:\s+compose|-compose)\s+down\b[^;&|]*(?:\s-v\b|--volumes)", "docker compose down -v"),
@@ -1348,6 +1352,9 @@ _COPIAS_ENV = [re.compile(_teto(p), _FLAGS) for p in (_P + _COPIA + _ARG_CITADO 
                                                      _PW + _COPIA_WIN + r"\b[^;&|\n]*" + _ENV_WIN)]
 _USO_NA_LINHA = re.compile(r"[;&|]\s*(?:sudo\s+)?" + _USA_COPIA, re.IGNORECASE)
 MAX_COPIAS_ENV = 50
+_REDIRECAO = re.compile(r"\d?[<>]{1,2}\s*\S*")
+# conferir ou proteger a cópia não mostra o conteúdo
+_SO_CONFERE = re.compile(r"[;&|\n]\s*(?:sudo\s+)?(?:chmod|chown|ls|stat|test)\b[^;&|\n<>$`(]*(?=[;&|\n]|$)")
 
 
 def _copia_env_e_usa(cmd, spans):
@@ -1366,12 +1373,12 @@ def _copia_env_e_usa(cmd, spans):
             if _USO_NA_LINHA.search(cmd, m.end(), fim_linha if fim_linha >= 0 else len(cmd)):
                 return True
             fim = re.compile(r"[;&|\n]|$").search(cmd, m.end()).start()
-            args = [a.strip("\"'()`{}") for a in cmd[m.start():fim].split()]
+            args = [a.strip("\"'()`{}") for a in _REDIRECAO.sub(" ", cmd[m.start():fim]).split()]
             destino = next((a for a in reversed(args) if a and not a.startswith("-")), "")
             nome = re.split(r"[\\/]", destino)[-1]
             # pasta ("/tmp/", ".") ou outro .env: ler o .env de lá já tem regra própria
             if nome.strip(".") and not nome.lower().startswith(".env") and re.search(
-                    r"(?<![\w.-])" + re.escape(destino) + r"(?![\w-])", cmd[fim:]):
+                    r"(?<![\w.-])" + re.escape(destino) + r"(?![\w-])", _SO_CONFERE.sub(";", cmd[fim:])):
                 return True
     return False
 
@@ -1381,7 +1388,7 @@ def _analisar(comando):
     r = _confere_bloqueio(comando, spans, corpos)
     if _decidido(r):  # se só pergunta, segue conferindo: o ok do dono não pode esconder um risco mais grave no mesmo comando
         return r
-    if r and _copia_env_e_usa(sem_corpo_de_heredoc(comando, corpos), spans):
+    if _copia_env_e_usa(sem_corpo_de_heredoc(comando, corpos), spans):
         registrar(MSG_COPIA_ENV, comando)
         return ("deny", MSG_COPIA_ENV)
     if "aprovacoes" in comando and any(casa_fora_do_texto(rx, sem_corpo_de_heredoc(comando, corpos), spans)
