@@ -45,7 +45,9 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    - **Nega e ensina o caminho**: ler `.env` (use `kit env <arquivo>`), ler chave privada (use a `.pub` ou `ssh-keygen -lf`),
      comando grande demais (divida). O agente segue sozinho, sem parar o dono.
    - **Nega sempre**: formatar disco, apagar sistema ou home, zerar banco (`migrate:fresh`, `db:wipe`, `DROP DATABASE`, `TRUNCATE`),
-     mandar `.env` pela rede. Não há botão que libere.
+     `DELETE` sem `WHERE`, `rsync --delete` em pasta de sistema, mandar `.env` pela rede. Não há botão que libere.
+   - A pergunta lista todos os riscos do comando e, quando o nome não diz, o que se perde. Aprovar roda o comando inteiro.
+   - Copiar `.env` para a tela ou outra máquina, ou copiar e ler no mesmo comando, é negado como leitura.
    - A pergunta aparece mesmo em `bypassPermissions` e no modo automático (testado com `claude -p` no 2.1.337). Sem ninguém
      para responder (`claude -p`, cron), ela vira negação.
    - `guarda-fluxo` pergunta em commit e push no main; `guarda-producao` pergunta ao gravar na produção; `guarda-docs` pergunta
@@ -115,7 +117,7 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
     - Não grava: "Não aprovar", outros rótulos ou uma terceira opção, prévia no `Aprovar`, caractere que inverte o texto
       em qualquer campo, texto digitado, "Aprovar" com observação, pergunta que fechou sozinha, múltipla escolha,
       subagente ou `--agent`, produção, arquivo que é link. Fora de um projeto (sem `.git` nem `docs/`), a linha
-      vai para `~/docs/aprovacoes.md` com `[máquina]`; sem `~/docs`, não grava.
+      vai para `~/docs/aprovacoes.md` com `[máquina: <pasta>]`; sem `~/docs`, ou em pasta de `~/dev` sem `.git`, não grava.
     - Pergunta que chega com a resposta preenchida pelo agente é negada. O `aviso-risco` nega rodar o `botao-ok` pelo
       shell; Edit/Write e gravação pelo shell no `aprovacoes.md` continuam como no item 9.
     - Não garante: outro hook ou programa (Agent SDK, `--permission-prompt-tool`, `claude -p` aberto pelo agente) que

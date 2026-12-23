@@ -237,7 +237,14 @@ class TestNaoGrava(Base):
                 self.fluxo(antes={"cwd": str(cwd)}, depois={"cwd": str(cwd)})
                 linhas = self.linhas(self.home / "docs" / "aprovacoes.md")
                 self.assertEqual(len(linhas), n)
-                self.assertIn("| [máquina] ", linhas[-1])
+                self.assertIn(f"| [máquina: {cwd.resolve()}] ", linhas[-1])
+
+    def test_pasta_de_dev_sem_git_nao_vira_ok_da_maquina(self):
+        (self.home / "docs").mkdir()
+        solto = self.home / "dev" / "semgit"
+        solto.mkdir()
+        self.nao_grava(antes={"cwd": str(solto)}, depois={"cwd": str(solto)})
+        self.assertFalse((self.home / "docs" / "aprovacoes.md").exists())
 
     def test_fora_de_um_projeto_ou_na_producao(self):
         site = self.home / "www" / "meuapp"

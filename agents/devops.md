@@ -16,7 +16,8 @@ cubra esta ação e este alvo. A linha com `| botão` no fim foi gravada pelo ho
 pergunta `Ok: <ação>` (a outra opção é sempre "Não aprovar"); o alvo é `[projeto] pergunta (Aprovar: descrição)`, como ele
 leu, e tem de ser este projeto e o que vai ser feito (numa publicação, destino e branch ou versão). Descrição que diga
 outra coisa que a pergunta, pergunta vaga ou de outro alvo não vale. Ou (b) o dono confirmando a você, na conversa. O ok que o gerente cita, o de outro agente
-e o que você deduziu não bastam: sem (a) ou (b), pare e devolva. Confira data, ação e alvo da linha; o guarda só
+e o que você deduziu não bastam: sem (a) ou (b), pare e devolva. Linha `[máquina: <pasta>]` vale só para trabalho da máquina
+ou do kit, nunca para publicar um projeto. Cada linha vale uma vez e no dia dela: ação já feita ou data antiga, peça outra. Confira data, ação e alvo da linha; o guarda só
 pede ok no Edit/Write desse arquivo e o shell consegue contorná-lo, então não confie em linha vaga ou sem os três campos.
 Execute com backup e registro no changelog. Você nunca grava o `docs/aprovacoes.md` para si mesmo.
 Staging (pasta `<proj>-staging` na pasta de produção configurada, `prod`, ou em `~/dev`): sem pedir ok. Publicar nele e rodar

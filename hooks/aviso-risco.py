@@ -260,6 +260,19 @@ BLOQUEAR_EXTRA += [
     (_P + r"scp\b" + _ARG_CITADO + _ENV, "mandar .env pela rede (segredo)"),
     (_P + r"cp\b" + _ARG_CITADO + _ENV, "copiar ou mover .env (o arquivo tem as senhas do projeto)"),
 ]
+# Cópia que na prática lê ou manda o .env: destino que é a tela ou outra máquina, ou a cópia usada no mesmo comando.
+_COPIA = r"(?:cp|mv|install|copy-item|copy|xcopy|robocopy|move-item|move)\b"
+_USA_COPIA = (r"(?:cat|less|more|head|tail|base64|xxd|strings|[ef]?grep|rg|awk|sed|cut|nl|tac|od|get-content|gc|type|select-string"
+              r"|sls|scp|sftp|rsync|curl|wget|nc|ncat|socat|ssh|rclone|mail)\b")
+BLOQUEAR_EXTRA += [
+    (_P + _COPIA + r"(?=" + _ARG_CITADO + _ENV + r")[^;&|\n]*?\s[\"']?(?:/(?:dev/(?!null\b)|proc/)|con:?(?=[\s\"';&|]|$)|\\\\|//)",
+     "copiar .env para a tela ou para outra máquina (segredo)"),
+    (_P + _COPIA + _ARG_CITADO + _ENV + r"[^\n]{0,2000}?[;&|\n]\s*(?:sudo\s+)?" + _USA_COPIA,
+     "copiar .env e ler ou mandar arquivo no mesmo comando (pode mostrar o segredo)"),
+]
+BLOQUEAR_EXTRA += [
+    (r"\binstalar\.py\b[^;&|\n]*\s--aplicar\b", "aplicar o kit nesta máquina (troca hooks, regras e agentes em ~/.claude)"),
+]
 # Gravar .env pelo shell e mandar o arquivo pela rede. O que é permitido (".env.<ambiente de teste>" dentro de ~/dev/<proj>,
 # sem imprimir valor) é retirado do comando ANTES por liberar_env(); o que sobrar aqui é bloqueado.
 _ENV_ALVO = (r"[\"']?(?:[^\s;&|\"']*/)?\.env(?:\.(?!(?:example|sample|template|dist|defaults?)\b)\w+)*(?![\w.])")
@@ -1338,10 +1351,10 @@ def _analisar(comando):
         if curto != comando:
             spans2, corpos2 = trechos_de_texto(curto)
             r2 = _confere_bloqueio(curto, spans2, corpos2)
-            r = r2 if _decidido(r2) else (r or r2)
+            r = r2 if _decidido(r2) else ("deny", _junta(r and r[1], r2 and r2[1])) if r or r2 else None
+    mensagem = avaliar(comando, sem_sudo=bool(r))
     if r:
-        return r
-    mensagem = avaliar(comando)
+        return ("deny", _junta(r[1], mensagem))
     return ("warn", mensagem) if mensagem else None
 
 
@@ -1354,7 +1367,8 @@ NUNCA = frozenset((
     "mv de diretório de sistema/home", "fork bomb", "kill -9 no init",
     "reinicializa o banco (regra: nunca)", "reinicializa o banco pelo Sail (regra: nunca)",
     "reinicializa o banco dentro do contêiner (regra: nunca)", "TRUNCATE em banco (regra: nunca)",
-    "truncate em arquivo de banco", "DROP DATABASE/SCHEMA", "mysqladmin drop", "mandar .env pela rede (segredo)",
+    "truncate em arquivo de banco", "DROP DATABASE/SCHEMA", "mysqladmin drop", "DELETE sem WHERE",
+    "rsync --delete com destino em diretório de sistema/dados", "mandar .env pela rede (segredo)",
     # Windows
     "Remove-Item recursivo em raiz de unidade, Windows, Users ou pasta pessoal",
     "rd/rmdir /s em raiz de unidade, Windows, Users ou pasta pessoal",
@@ -1362,8 +1376,24 @@ NUNCA = frozenset((
     "Get-ChildItem | Remove-Item em raiz, Windows, Users ou pasta pessoal",
     "formata ou apaga disco/partição", "diskpart (partições)", "format de unidade",
     "robocopy /mir ou /purge apaga o destino (raiz, Windows, Users ou pasta pessoal)",
-    "Stop-Process em todos os processos",
+    "Stop-Process em todos os processos", "apaga cópias de sombra (restauração)", "apaga backups/cópias de sombra",
 ))
+# O que o dono perde se aprovar, quando o nome do motivo não diz.
+CONSEQUENCIA = {
+    "docker compose down -v": "apaga os volumes do projeto: se o banco estiver neles, os dados somem",
+    "docker volume rm/prune": "se o banco estiver no volume, os dados somem",
+    "docker system prune -a/--volumes": "apaga imagens paradas e, com --volumes, os dados dos volumes sem uso",
+    "rclone apaga no destino": "o que for apagado lá, inclusive backup, pode não voltar",
+    "redis flush": "apaga filas, sessões e cache de todos os projetos que usam este Redis",
+    "copiar ou mover .env (o arquivo tem as senhas do projeto)": "a cópia, com outro nome, fica sem a proteção do kit",
+    "ufw disable/reset": "a máquina fica sem firewall",
+    "iptables derruba regras/entrada": "pode abrir a máquina ou cortar o acesso remoto",
+    "nft flush ruleset": "a máquina fica sem firewall",
+    "desligar o SSH": "perde o acesso remoto por SSH",
+    "reiniciar/desligar a máquina": "derruba todos os sites; desligada, só volta pelo painel do provedor",
+    "init 0/6": "desliga ou reinicia a máquina e derruba todos os sites",
+    "userdel remove usuário": "com -r, apaga também a pasta dele",
+}
 _VER_ENV = ("para ver quais chaves existem sem mostrar senha, rode `python3 ~/.claude/kit/kit.py env <arquivo>` "
             "(no Windows, `py`). Precisa do valor de um segredo: explique ao dono e use o cofre dele")
 _VER_CHAVE = ("ssh, git, gpg e rclone usam a chave sem você ler o arquivo; para identificar uma chave, leia a `.pub` "
@@ -1379,6 +1409,9 @@ REFAZER = {
     "ler .env pelo curl file: (segredo)": _VER_ENV,
     "ler .env por curinga (segredo): use o nome do arquivo que você quer": _VER_ENV,
     "ler .env por um link (segredo)": _VER_ENV,
+    "copiar .env para a tela ou para outra máquina (segredo)": _VER_ENV,
+    "copiar .env e ler ou mandar arquivo no mesmo comando (pode mostrar o segredo)":
+        "faça a cópia num comando só dela; " + _VER_ENV,
     "curl file: com %xx, chaves ou curinga pode esconder um .env: escreva o caminho por extenso": "",
     MSG_GRANDE: "", MSG_TRECHO: "", MSG_DEMOROU: "", MSG_APROVACOES: "", MSG_BOTAO: "",
 }
@@ -1415,7 +1448,16 @@ def resposta(motivo):
     if motivo in REFAZER:
         caminho = REFAZER[motivo]
         return "deny", "Bloqueado pelo aviso-risco: " + motivo + "." + (" Siga assim: " + caminho + "." if caminho else "")
-    return "ask", "aviso-risco: " + motivo + ". Aprovar roda este comando agora; na dúvida, negue."
+    return "ask", "aviso-risco: " + motivo + ". Aprovar roda o comando inteiro agora; na dúvida, negue."
+
+
+LISTAGEM_S = 0.5  # tempo para listar os outros riscos de um comando que só pergunta
+MSG_MAIS = "pode haver outros riscos: leia o comando inteiro"
+
+
+def _junta(*partes):
+    """Um texto só com os motivos, sem repetir."""
+    return "; ".join(dict.fromkeys(p for parte in partes if parte for p in parte.split("; ")))
 
 
 def _confere_bloqueio(cmd, spans, corpos):
@@ -1424,18 +1466,27 @@ def _confere_bloqueio(cmd, spans, corpos):
     pular = _sem_chance(_GRUPOS_BLOQUEAR, visivel, spans) if do_kit else set()
     if do_kit and any(not indices <= pular for _, indices in _GRUPOS_BLOQUEAR):
         pular |= _sem_chance(_GRUPOS_GRAVES, visivel, spans)
-    achado = None
+    negar, perguntas, inicio = None, [], time.monotonic()
     for k, (padrao, motivo) in enumerate(BLOQUEAR):
-        if k in pular or (achado and _peso(motivo) >= _peso(achado)):
+        peso = _peso(motivo)
+        if k in pular or (negar and peso) or motivo in perguntas:
+            continue
+        if peso == 2 and perguntas and time.monotonic() - inicio > LISTAGEM_S:
+            if MSG_MAIS not in perguntas:
+                perguntas.append(MSG_MAIS)
             continue
         if casa_fora_do_texto(padrao, visivel, spans):
-            achado = motivo
-            if motivo in NUNCA:
+            if peso == 2:
+                perguntas.append(motivo)
+                continue
+            negar = motivo
+            if peso == 0:
                 break
-    if not achado:
+    if not negar and not perguntas:
         return None
-    registrar(achado, cmd)
-    return ("deny", achado)
+    motivo = negar or _junta(*(m + (f" ({CONSEQUENCIA[m]})" if m in CONSEQUENCIA else "") for m in perguntas))
+    registrar(motivo, cmd)
+    return ("deny", motivo)
 
 
 def decidir(dados):

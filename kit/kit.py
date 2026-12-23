@@ -783,35 +783,63 @@ def cmd_shot(args):
 
 
 # ---- kit env: ver um .env sem expor segredo ----
-ENV_VISIVEIS = frozenset((
-    "APP_NAME", "APP_ENV", "APP_DEBUG", "APP_URL", "APP_LOCALE", "APP_TIMEZONE", "DB_CONNECTION", "DB_HOST", "DB_PORT",
-    "DB_DATABASE", "CACHE_STORE", "CACHE_DRIVER", "QUEUE_CONNECTION", "SESSION_DRIVER", "FILESYSTEM_DISK",
-    "BROADCAST_CONNECTION", "MAIL_MAILER", "LOG_CHANNEL", "LOG_LEVEL"))
-_ENV_LINHA = re.compile(r"\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=(.*)", re.DOTALL)
-_ENV_VALOR_SIMPLES = re.compile(r"[\w.:/ -]{1,120}")  # sem @ nem ?: endereço com usuário, senha ou token fica oculto
+# Só mostra o valor que tem exatamente a cara esperada para a chave; qualquer outro sai "(preenchida)".
+def _um_de(*nomes):
+    return re.compile("|".join(map(re.escape, nomes)))
+
+
+_HOST = r"(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|[a-z][a-z0-9-]{0,40}(?:\.[a-z0-9-]{1,40}){0,5})"
+_CACHE = _um_de("array", "database", "dynamodb", "failover", "file", "memcached", "null", "octane", "redis")
+ENV_VISIVEIS = {
+    "APP_ENV": _um_de("production", "staging", "local", "testing", "development", "homolog"),
+    "APP_DEBUG": _um_de("true", "false"),
+    "APP_URL": re.compile(r"https?://" + _HOST + r"(?::\d{1,5})?/?"),
+    "APP_LOCALE": re.compile(r"[a-z]{2}(?:[_-][A-Z]{2})?"),
+    "APP_TIMEZONE": re.compile(r"UTC|[A-Z][a-z]{2,10}/[A-Z][A-Za-z_]{2,20}"),
+    "DB_CONNECTION": _um_de("mysql", "mariadb", "pgsql", "sqlite", "sqlsrv"),
+    "DB_HOST": re.compile(_HOST),
+    "DB_PORT": re.compile(r"\d{2,5}"),
+    "CACHE_STORE": _CACHE,
+    "CACHE_DRIVER": _CACHE,
+    "QUEUE_CONNECTION": _um_de("sync", "database", "redis", "sqs", "beanstalkd", "null"),
+    "SESSION_DRIVER": _um_de("file", "cookie", "database", "memcached", "redis", "dynamodb", "array"),
+    "FILESYSTEM_DISK": _um_de("local", "public", "s3"),
+    "BROADCAST_CONNECTION": _um_de("reverb", "pusher", "ably", "redis", "log", "null"),
+    "MAIL_MAILER": _um_de("smtp", "sendmail", "ses", "mailgun", "postmark", "resend", "log", "array", "failover"),
+    "LOG_CHANNEL": _um_de("stack", "single", "daily", "syslog", "stderr", "errorlog", "null"),
+    "LOG_LEVEL": _um_de("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"),
+}
+_ENV_LINHA = re.compile(r"\s*(?:export\s+)?([A-Za-z_]\w{0,63})\s*=[ \t]*(.*)")
+_ENV_VALOR = re.compile(r"""(?:"([^"\\`]*)"|'([^'\\`]*)'|([^\s"'\\`#]*))\s*(?:(?:^|(?<=\s)|(?<=["']))#.*)?""")
+_ENV_CORTE = "(parei aqui: valor com várias linhas ou formato incomum; o resto do arquivo fica oculto)"
 
 
 def linhas_do_env(texto):
-    """["CHAVE=valor" ou "CHAVE=(preenchida|vazia)"]. Continuação de valor com várias linhas nunca é impressa."""
-    saida, aberta = [], ""
-    for linha in texto.splitlines():
-        if aberta:  # dentro de um valor entre aspas que começou em outra linha
-            if aberta in linha.replace("\\" + aberta, ""):
-                aberta = ""
+    """["CHAVE=valor" ou "CHAVE=(preenchida|vazia)"]. Na primeira linha que não dá para entender com certeza, para:
+    o que vem depois pode ser a continuação de um segredo."""
+    saida = []
+    for linha in re.split(r"\r\n|\n|\r", texto):
+        if not linha.strip() or linha.lstrip().startswith("#"):
             continue
         m = _ENV_LINHA.fullmatch(linha)
         if not m:
-            continue
-        chave, valor = m.group(1), m.group(2).strip()
-        if valor[:1] in ("'", '"'):
-            aspas, resto = valor[0], valor[1:].replace("\\" + valor[0], "")
-            aberta = "" if aspas in resto else aspas
-            valor = resto.split(aspas)[0]
-        else:
-            valor = re.split(r"(?:^|\s+)#", valor)[0].strip()
-        if not valor and not aberta:
+            return saida + [_ENV_CORTE]
+        chave, bruto = m.group(1), m.group(2).strip()
+        if chave != chave.upper():
+            chave = "(chave em minúsculas)"
+        v = _ENV_VALOR.fullmatch(bruto)
+        if not v:
+            simples = re.fullmatch(r"[^\"'`\\]+", bruto) and "-----BEGIN" not in bruto  # ex.: senha com espaço ou #
+            saida.append(f"{chave}=(preenchida)")
+            if simples:
+                continue
+            return saida + [_ENV_CORTE]
+        valor = next((g for g in v.groups() if g is not None), "")
+        if "-----BEGIN" in valor:
+            return saida + [f"{chave}=(preenchida)", _ENV_CORTE]
+        if not valor:
             saida.append(f"{chave}=(vazia)")
-        elif chave in ENV_VISIVEIS and not aberta and _ENV_VALOR_SIMPLES.fullmatch(valor):
+        elif chave in ENV_VISIVEIS and ENV_VISIVEIS[chave].fullmatch(valor):
             saida.append(f"{chave}={valor}")
         else:
             saida.append(f"{chave}=(preenchida)")
