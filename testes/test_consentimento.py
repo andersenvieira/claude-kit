@@ -108,7 +108,8 @@ class TestAvisoRisco(unittest.TestCase):
                   "rsync -a --delete a/ /var/www/x-staging-old/", "rsync -a --delete a/ /var/www/{x-staging/,site}/",
                   'rsync -a --delete a/ /home/u/dev/b/."."/."."', "rsync -a --delete a/ /home/u/dev/b/.\\./.\\.",
                   "rsync -a --delete a/ /home/u/dev/$X", "rsync -a --delete a/ ~/", 'rsync -a --delete a/ "$HOME/"',
-                  "rsync -a --delete a/ ~/dev/", "rsync -a --delete a/ ~/.ssh/", "(rsync -a --delete a/ ~/)",
+                  "rsync -a --delete a/ ~/dev/", "rsync -a --delete a/ ~/.ssh/", "rsync -r a/ --delete -t /home/", "rsync -r a/ --delete -E /etc/",
+                  "rsync -r a/ --delete -F /home/", "rsync -a --delete a/ /home/u/backup/.ssh/", "(rsync -a --delete a/ ~/)",
                   "rsync -a --delete a/ ~/backup/../", "rsync -a --delete a/ ~/dev", "rsync -a --delete 2>/dev/null a/ /home/",
                   "rsync -a --delete a/ /home/u/dev/.", "rsync -a --delete a/ /home/u/backup/*", "rsync -a a/ /home/ --delete", "rsync -a --delete a/ /home/ 2>/dev/null",
                   "rsync -a --delete a/ /home/u/dev/b/ /home/u/", 'mysql -e "delete from users\n"'):

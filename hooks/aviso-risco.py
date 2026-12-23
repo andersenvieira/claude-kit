@@ -201,8 +201,9 @@ BLOQUEAR = [
      "reinicializa o banco dentro do contêiner (regra: nunca)"),
 ]
 # (_P, _RM e _PREFIXO ficam definidos antes de PADROES.)
-# Não é destino: arquivo de redirecionamento (">> ~/r.log") nem valor de opção ("--log-file ~/r.log").
-_NAO_DESTINO = "".join(r"(?<!%s)" % re.escape(o) for o in (
+# Não é destino: arquivo de redirecionamento (">> ~/r.log") nem valor de opção ("--log-file ~/r.log"). Aqui a maiúscula
+# conta: "-T" recebe valor, "-t" não.
+_NAO_DESTINO = "".join(r"(?<!(?-i:%s))" % re.escape(o) for o in (
     "<", ">", "< ", "> ", " -e", " -f", " -T", "ssh -i", "--rsh", "--filter", "--exclude", "--include", "--log-file",
     "--exclude-from", "--include-from", "--files-from", "--password-file", "--partial-dir", "--temp-dir",
     "--compare-dest", "--copy-dest", "--link-dest"))
@@ -213,7 +214,7 @@ _RSYNC_SISTEMA = (r"(?:/var/www|/etc|/home|/root|/usr|/var/lib|/opt|/srv|/boot|/
 # Destino que pergunta em vez de negar: staging e pasta dentro da home (não a home, ~/dev inteiro nem pasta oculta), escrito
 # por extenso (sem .., chaves, curinga ou variável).
 _NOME = r"[\w+@-][\w.+@-]*"
-_RSYNC_LIVRE = (r"(?![^\s;&|]*\.\.)(?:(?:/home/" + _NOME + r"|~|\$home|\$\{home\})/(?:dev/|(?!dev(?![\w.+@-])))" + _NOME +
+_RSYNC_LIVRE = (r"(?![^\s;&|]*(?:\.\.|/\.))(?:(?:/home/" + _NOME + r"|~|\$home|\$\{home\})/(?:dev/|(?!dev(?![\w.+@-])))" + _NOME +
                 r"|/var/www/(?:" + _NOME + r"/){0,6}?" + _NOME + r"-staging(?=[/\s;&|\"']|$))(?:/[\w./+@-]*)?" + _FIM_DESTINO)
 BLOQUEAR_EXTRA = [
     # apagar dados
