@@ -31,7 +31,9 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    - SessionStart `compact|clear`: reinjetar_estado (5)
    - SessionStart `startup`: kit_versao_aviso (5)
    - SessionStart (qualquer origem): decisoes-pendentes (5). Só o que é vermelho no painel local, se houver um;
-     endereço em `"painel"` no `~/.config/kit/config.json` (`""` desliga). Dentro de subagente não faz nada
+     endereço em `"painel"` no `~/.config/kit/config.json` (`""` desliga). Mostra também as revisões vencidas de
+     `~/docs/REVISOES.md` (1 por linha: `AAAA-MM-DD | o que medir | comando ou pergunta | fonte`). Dentro de
+     subagente não faz nada
 6. `permissions.defaultMode: bypassPermissions` nunca é ligado pelo instalador. Só com ok explícito do dono, e com
    o `aviso-risco` instalado.
 7. O `guarda-docs` pede o ok do dono para qualquer edição, pelo agente, do `settings.json`, do `settings.local.json`

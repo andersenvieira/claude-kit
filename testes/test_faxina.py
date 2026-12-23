@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import unittest
+from datetime import date
 from pathlib import Path
 
 from testes.ajuda import HOOKS, KIT, RAIZ, casa_falsa, env_falso, rodar
@@ -426,6 +427,62 @@ class TestReinjetarForaDeSubagente(unittest.TestCase):
                 self.assertIn("ESTADO_X", saida())
                 self.assertIn("ESTADO_X", saida(agent_type="dev"))
                 self.assertEqual(saida(agent_id="a1", agent_type="dev"), "", origem)
+
+
+SEM_PAINEL = "http://127.0.0.1:9/nada"
+
+
+class TestRevisoesVencidas(unittest.TestCase):
+    def escrever(self, home, *linhas, nome="docs/REVISOES.md"):
+        arq = home / nome
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        arq.write_text("# Revisões\n\nFormato: `AAAA-MM-DD | o que medir | comando | fonte`\n\n"
+                       + "\n".join(linhas) + "\n", encoding="utf-8")
+        return arq
+
+    def test_so_as_vencidas_em_uma_linha(self):
+        with casa_falsa() as (home, _):
+            self.escrever(home, "2000-01-31 | Gasto do mês | contar | x.md",
+                          "- " + date.today().isoformat() + " | Vence hoje | olhar | y.md",
+                          "2999-01-01 | Ainda não | nada | z.md",
+                          "feito 2000-01-01 | Já medido | - | -",
+                          "2000-02-31 | Data impossível aparece do mesmo jeito | - | -")
+            txt = inicio(home, SEM_PAINEL)
+            linha = next(l for l in txt.splitlines() if l.startswith("Revisões vencidas"))
+            self.assertIn("Revisões vencidas (3)", linha)
+            for s in ("Gasto do mês", "Vence hoje", "Data impossível", "REVISOES.md"):
+                self.assertIn(s, linha)
+            for s in ("Ainda não", "Já medido", "o que medir", "contar"):
+                self.assertNotIn(s, txt)
+
+    def test_nenhuma_vencida_ou_sem_arquivo_fica_calado(self):
+        with casa_falsa() as (home, _):
+            self.assertEqual(inicio(home, SEM_PAINEL), "")
+            self.escrever(home, "2999-01-01 | Ainda não | - | -")
+            self.assertEqual(inicio(home, SEM_PAINEL), "")
+
+    def test_mais_de_tres_resume_e_nao_tem_percentual(self):
+        with casa_falsa() as (home, _):
+            self.escrever(home, *[f"2000-01-0{i} | item {i} 50% " + "y" * 200 + " | - | -" for i in range(1, 6)])
+            txt = inicio(home, SEM_PAINEL)
+            self.assertIn("Revisões vencidas (5)", txt)
+            self.assertIn("(+2)", txt)
+            self.assertNotIn("item 4", txt)
+            self.assertNotIn("%", txt)
+            self.assertLess(len(txt), 450)
+
+    def test_junto_com_o_painel_e_caminho_por_variavel(self):
+        with casa_falsa() as (home, _), painel(PENDENCIAS) as (url, _):
+            arq = self.escrever(home, "2000-01-01 | Outra pasta | - | -", nome="notas/r.md")
+            txt = inicio(home, url, KIT_REVISOES=str(arq))
+            self.assertIn("Outra pasta", txt)
+            self.assertIn("#1 ", txt)
+            self.assertEqual(txt.count("Mostrar ao dono"), 1)
+
+    def test_subagente_nao_ve_revisoes(self):
+        with casa_falsa() as (home, _):
+            self.escrever(home, "2000-01-01 | Velha | - | -")
+            self.assertEqual(inicio(home, SEM_PAINEL, json.dumps({"source": "compact", "agent_id": "a"})), "")
 
 
 if __name__ == "__main__":
