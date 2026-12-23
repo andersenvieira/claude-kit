@@ -839,6 +839,41 @@ def _comando_de_url(segmento):
     return bool(palavras) and palavras[0].rsplit("/", 1)[-1] in ("curl", "wget", "test", "[", "[[")
 
 
+def _copia_env_de_teste_para_env(trecho, palavra, base, dev, prod):
+    """`cp [-p|-v|-n] <proj>/.env.<ambiente de teste> <proj>/.env`: promove o .env de teste do MESMO projeto em ~/dev a .env.
+    Nada volta para a tela. Só estes dois caminhos, literais, sem variável/curinga/substituição, nunca na produção,
+    e o .env de destino não pode ser link simbólico. `palavra` é o .env em análise (origem ou destino)."""
+    if base is None or _SUBSTITUICAO.search(trecho) or re.search(r"[$*?\[\]{}!\\]", trecho):
+        return False
+    try:
+        t = shlex.split(_REDIRECIONA.sub(" ", trecho), posix=True)
+    except ValueError:
+        return False
+    args = [a for a in t[1:] if a not in ("-p", "-v", "-n")]
+    if not t or t[0] != "cp" or len(args) != 2 or any(a.startswith("-") for a in args):
+        return False
+    if re.search(r"(?<![<>0-9&])>>?|\btee\b", trecho):
+        return False
+    if palavra not in args:
+        return False
+    try:
+        orig, dest = (Path(os.path.normpath(os.path.join(base, os.path.expanduser(a)))) for a in args)
+        if not _NOME_ENV_TESTE.search(orig.name) or dest.name != ".env" or orig.parent != dest.parent:
+            return False
+        if dest.is_symlink() or orig.is_symlink() or not orig.is_file():
+            return False
+        proj = dest.parent.resolve()
+        if prod is not None:
+            try:
+                proj.relative_to(prod)
+                return False
+            except ValueError:
+                pass
+        return len(proj.relative_to(dev).parts) == 1
+    except (ValueError, OSError, RuntimeError):
+        return False
+
+
 def liberar_env(cmd, cwd=None):
     """O comando com os usos de .env que o kit libera trocados por um marcador (o resto vai para a conferência normal)."""
     if ".env" not in cmd.lower():
@@ -865,6 +900,8 @@ def liberar_env(cmd, cwd=None):
                 liberado = True
             elif _destino_env_de_teste(palavra, _base_do_comando(cmd, ini, cwd), dev, prod):
                 liberado = _escrita_sem_imprimir(cmd, ini_palavra, fim, a, b)
+            if not liberado and _copia_env_de_teste_para_env(cmd[a:b], palavra, _base_do_comando(cmd, ini, cwd), dev, prod):
+                liberado = True
             if liberado:
                 trocas.append((ini_palavra, fim))
         for ini, fim in reversed(trocas):
