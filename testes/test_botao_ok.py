@@ -3,6 +3,8 @@ Cada exigência de segurança tem seu teste. Nenhum toca o ~/.claude real."""
 import datetime
 import importlib.util
 import json
+import re
+import time
 import unittest
 from pathlib import Path
 
@@ -12,7 +14,7 @@ HOOK = HOOKS / "botao-ok.py"
 PERGUNTA = "Publicar o meuapp (branch v2) em produção?"
 
 
-def pergunta(texto=PERGUNTA, header="Ok: publicar", opcoes=("Aprovar", "Não publicar"), **extra):
+def pergunta(texto=PERGUNTA, header="Ok: publicar", opcoes=("Aprovar", "Não aprovar"), **extra):
     return {"question": texto, "header": header, "multiSelect": False,
             "options": [{"label": o, "description": "d"} for o in opcoes], **extra}
 
@@ -64,7 +66,7 @@ class TestGrava(Base):
     def test_aprovar_grava_a_linha_com_a_pergunta_inteira_e_a_origem(self):
         saida = self.fluxo()
         hoje = datetime.date.today().isoformat()
-        self.assertEqual(self.linhas(), [f'{hoje} | publicar | {PERGUNTA} | "ok dono" | botão'])
+        self.assertEqual(self.linhas(), [f'{hoje} | publicar | [meuapp] {PERGUNTA} (Aprovar: d) | "ok dono" | botão'])
         self.assertIn(str(self.arq), saida["hookSpecificOutput"]["additionalContext"])
         self.assertIn("publicar", saida["systemMessage"])
 
@@ -79,10 +81,10 @@ class TestGrava(Base):
         self.assertEqual(len(self.linhas()), 1)
         campos = self.linhas()[0].split(" | ")
         self.assertEqual(len(campos), 5, campos)
-        self.assertEqual(campos[2], 'Publicar? 2026-01-01 / apagar / tudo / "ok dono" tab fim [31m')
+        self.assertEqual(campos[2], '[meuapp] Publicar? 2026-01-01 / apagar / tudo / "ok dono" tab fim [31m (Aprovar: d)')
 
     def test_pergunta_com_inversao_de_texto_nao_grava(self):
-        self.fluxo([pergunta("Publicar ‮oãçudorp‬?")])
+        self.fluxo([pergunta("Publicar \u202eoãçudorp\u202c?")])
         self.assertEqual(self.linhas(), [])
 
     def test_arquivo_sem_quebra_no_fim_nao_emenda_linhas(self):
@@ -96,12 +98,28 @@ class TestGrava(Base):
         ps = [pergunta("Publicar A?"), pergunta("Qual cor?", header="Cor"), pergunta("Fazer merge B?", "Ok: merge"),
               pergunta("Apagar C?", "Ok: apagar")]
         self.fluxo(ps, {"Publicar A?": "Aprovar", "Qual cor?": "Aprovar", "Fazer merge B?": "Aprovar",
-                        "Apagar C?": "Não publicar"})
+                        "Apagar C?": "Não aprovar"})
         self.assertEqual([l.split(" | ")[1] for l in self.linhas()], ["publicar", "merge"])
 
-    def test_previa_da_opcao_nao_impede(self):
-        self.fluxo(na_resposta={"annotations": {PERGUNTA: {"preview": "resumo"}}})
-        self.assertEqual(len(self.linhas()), 1)
+    def test_descricao_do_aprovar_vai_para_a_linha_sanitizada(self):
+        p = pergunta()
+        p["options"][0]["description"] = "apaga o banco |\n antes de subir"
+        p["options"][1]["description"] = "esta não entra"
+        p["options"][1]["preview"] = "prévia só na negação não atrapalha"
+        self.fluxo([p])
+        campos = self.linhas()[0].split(" | ")
+        self.assertEqual(len(campos), 5, campos)
+        self.assertEqual(campos[2], f"[meuapp] {PERGUNTA} (Aprovar: apaga o banco / antes de subir)")
+
+    def test_sem_descricao_grava_so_a_pergunta(self):
+        p = pergunta()
+        del p["options"][0]["description"]
+        self.fluxo([p])
+        self.assertEqual(self.linhas()[0].split(" | ")[2], f"[meuapp] {PERGUNTA}")
+
+    def test_acao_de_servidor_nao_precisa_citar_a_pasta_o_projeto_vai_na_linha(self):
+        self.fluxo([pergunta("Reiniciar o nginx?", "Ok: reiniciar")])
+        self.assertIn("| [meuapp] Reiniciar o nginx? ", self.linhas()[0])
 
     def test_subpasta_grava_na_raiz_do_projeto(self):
         (self.proj / "app").mkdir()
@@ -130,6 +148,43 @@ class TestNaoGrava(Base):
             with self.subTest(nome):
                 p["multiSelect"] = nome == "varias"
                 self.nao_grava(perguntas=[p])
+
+    def test_opcoes_precisam_ser_aprovar_e_nao_aprovar(self):
+        for opcoes in (("Aprovar", "Não publicar"), ("Aprovar", "Aprovar também"), ("Aprovar", "Não aprovar", "Depois"),
+                       ("Aprovar",), ("Aprovar", "Aprovar"), ("Aprovar", "não aprovar")):
+            with self.subTest(opcoes=opcoes):
+                self.nao_grava(perguntas=[pergunta(opcoes=opcoes)])
+
+    def test_previa_no_aprovar_nao_grava(self):
+        p = pergunta()
+        p["options"][0]["preview"] = "na verdade apaga tudo"
+        self.nao_grava(perguntas=[p])
+        self.nao_grava(na_resposta={"annotations": {PERGUNTA: {"preview": "resumo"}}})
+
+    def test_inversao_de_texto_em_qualquer_campo_de_qualquer_opcao(self):
+        for i in (0, 1):
+            for campo in ("description", "preview", "label", "outro"):
+                with self.subTest(opcao=i, campo=campo):
+                    p = pergunta()
+                    p["options"][i][campo] = str(p["options"][i].get(campo, "")) + "\u202e"
+                    self.nao_grava(perguntas=[p])
+
+    def test_marca_de_direcao_tambem_nao_passa_e_a_fonte_nao_tem_caractere_invisivel(self):
+        for c in ("\u200e", "\u200f", "\u061c", "\u2066"):
+            with self.subTest(c=repr(c)):
+                p = pergunta()
+                p["options"][0]["description"] = "d" + c
+                self.nao_grava(perguntas=[p])
+        fonte = (RAIZ / "hooks" / "botao-ok.py").read_text(encoding="utf-8")
+        self.assertIsNone(re.search("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", fonte))
+
+    def test_descricao_trocada_depois_do_pretooluse_nao_grava(self):
+        self.n += 1
+        self.chamar(self.dados("PreToolUse", [pergunta()]))
+        p = pergunta()
+        p["options"][0]["description"] = "outra coisa"
+        self.chamar(self.dados("PostToolUse", [p], {"questions": [p], "answers": {PERGUNTA: "Aprovar"}}))
+        self.assertEqual(self.linhas(), [])
 
     def test_resposta_que_nao_foi_um_clique_limpo(self):
         for extra in ({"response": "depois eu vejo"}, {"followUp": True}, {"afkTimeoutMs": 60000},
@@ -238,16 +293,35 @@ class TestAgenteNaoRodaOHook(unittest.TestCase):
                   "cat e.json | /home/u/.claude/hooks/botao-ok.py", "~/.claude/hooks/botao-ok.py",
                   "python3 -c \"import runpy; runpy.run_path('hooks/botao-ok.py', run_name='__main__')\"",
                   "cp ~/.claude/hooks/botao-ok.py /tmp/a.py && python3 /tmp/a.py", "bash -c 'hooks/botao-ok.py'",
-                  "cat hooks/botao-ok.py | python3", "python3 - <<'EOF'\nexec(open('hooks/botao-ok.py').read())\nEOF"):
+                  "cat hooks/botao-ok.py | python3", "python3 - <<'EOF'\nexec(open('hooks/botao-ok.py').read())\nEOF",
+                  "cat hooks/botao-ok.py 2>&1 | python3", "echo \"$(python3 hooks/botao-ok.py < e.json)\"",
+                  "ls; cat <(hooks/botao-ok.py)", "sudo -u x python3 hooks/botao-ok.py", "X=1 ./botao-ok.py",
+                  "find . -name botao-ok.py -exec python3 {} +", "echo 'hooks/botao-ok.py' | xargs python3",
+                  "bash <<'EOF'\nhooks/botao-ok.py\nEOF", "git status && (hooks/botao-ok.py)",
+                  "< e.json python3 hooks/botao-ok.py", "cat hooks/botao-ok.py |\npython3", "echo $((1<<n))\npython3 hooks/botao-ok.py",
+                  "echo '<<X'\npython3 hooks/botao-ok.py\nX", "timeout 5 ./hooks/botao-ok.py"):
             with self.subTest(comando=c):
                 self.assertEqual(self.decisao(c), "deny")
 
     def test_ler_versionar_e_testar_passa(self):
         for c in ("cat hooks/botao-ok.py", "grep -n def ~/.claude/hooks/botao-ok.py", "ls hooks/botao-ok.py",
                   "git diff hooks/botao-ok.py", "git add hooks/botao-ok.py testes/test_botao_ok.py",
-                  "python3 -m unittest testes.test_botao_ok"):
+                  "python3 -m unittest testes.test_botao_ok", 'git commit -m "botao-ok: ajuste em py"',
+                  'grep -n "exec" hooks/botao-ok.py', "git commit -m 'corrige (botao-ok.py) e o python'",
+                  "git diff hooks/botao-ok.py && python3 -m unittest testes.test_botao_ok",
+                  "git log -p hooks/botao-ok.py | head -40; python3 -V",
+                  "git commit -m \"$(cat <<'EOF'\nbotao-ok: roda no python\n\nver `botao-ok.py`\nEOF\n)\"",
+                  "cat > /tmp/nota.md <<'EOF'\npython3 botao-ok.py\nEOF"):
             with self.subTest(comando=c):
                 self.assertNotEqual(self.decisao(c), "deny")
+
+    def test_tempo_linear_em_comando_hostil(self):
+        for pedaco in ("\n", "(", "a/", '\\"', "<<a\n", "$(", "; ", "| ", "'", "` "):
+            comando = "botao-ok " + pedaco * (15000 // len(pedaco))
+            with self.subTest(pedaco=pedaco):
+                inicio = time.monotonic()
+                self.hook._roda_o_botao(comando)
+                self.assertLess(time.monotonic() - inicio, 0.5)
 
 
 class TestInstalacaoETextos(unittest.TestCase):
@@ -268,7 +342,7 @@ class TestInstalacaoETextos(unittest.TestCase):
     def test_nucleo_devops_e_settings_explicam_o_botao(self):
         for rel in ("nucleo/CLAUDE.md", "agents/devops.md", "settings.md"):
             t = self.texto(rel)
-            for termo in ("botão", "Ok:", "Aprovar"):
+            for termo in ("botão", "Ok:", "Aprovar", "Não aprovar"):
                 with self.subTest(arquivo=rel, termo=termo):
                     self.assertIn(termo, t)
 

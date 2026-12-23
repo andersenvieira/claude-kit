@@ -3,10 +3,11 @@
 ## 4.0-beta.10
 Botão registra (branch `v4`, em teste): o dono aprova na tela e não digita nada no terminal.
 - Hook novo `botao-ok` (PreToolUse e PostToolUse do `AskUserQuestion`): pergunta com `header` `Ok: <ação>`, escolha
-  única e resposta exata `Aprovar` grava em `docs/aprovacoes.md` a linha `data | ação | pergunta | "ok <dono>" | botão`.
+  única, só as opções `Aprovar` (sem prévia) e `Não aprovar`, e resposta `Aprovar` grava em `docs/aprovacoes.md` a linha
+  `data | ação | [projeto] pergunta (Aprovar: descrição) | "ok <dono>" | botão`.
 - Nega a pergunta que chega com `answers` ou `annotations` preenchidos; nunca grava em subagente, texto livre, outra
   opção, "Aprovar" com observação ou diálogo que fechou sozinho.
-- `aviso-risco` nega rodar o `botao-ok` pelo shell. A proteção do `aprovacoes.md` contra Edit, Write e shell não muda.
+- `aviso-risco` nega rodar o `botao-ok` pelo shell (citar o nome em commit, `grep`, `git diff` e teste passa). A proteção do `aprovacoes.md` contra Edit, Write e shell não muda.
 - `devops` e núcleo aceitam e explicam a linha com `botão`. Limites em `settings.md`, item 14.
 
 ## 4.0-beta.9

@@ -666,10 +666,119 @@ MSG_APROVACOES = ("docs/aprovacoes.md é o ok durável do dono: o agente não gr
 
 
 # ---- botao-ok.py: rodar o hook à mão, com um JSON inventado, seria autoaprovação. Ler, versionar e testar passa. ----
-_BOTAO_EXECUTA = re.compile(r"(?:^|[\s;&|(\"'=/`])(?:python[\d.]*w?|pypy[\d.]*|py|bash|sh|zsh|source|runpy|importlib|exec|eval)"
-                            r"(?:\.exe)?(?=$|[\s;&|<>(\"'.,`])")
-_BOTAO_DIRETO = re.compile(r"(?:^|[;&|(\n\"'`])\s*(?:[^\s;&|\"'`]*[\\/])?botao-ok\.py")
 MSG_BOTAO = "botao-ok é o hook que registra o ok do dono: só o Claude Code o roda, pela resposta dada na tela"
+
+
+# Olha comando a comando (aspas de texto não separam nada): só bloqueia quem roda o arquivo, não quem cita o nome.
+_BOTAO_CORTE = re.compile(r"[<>]&|&>|>\||\|\||&&|\|&|[;&|\n()`]")
+_BOTAO_PALAVRA = re.compile(r"""(?:"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'\\])+""")
+_BOTAO_INTERPRETE = re.compile(r"(?:python[\d.]*w?|pypy[\d.]*|py|(?:ba|z|da|k|c|fi)?sh|source|\.|eval|exec|pwsh|powershell|iex)"
+                               r"(?:\.exe)?")
+_BOTAO_ENVOLVE = frozenset(("sudo", "doas", "su", "env", "nohup", "nice", "ionice", "timeout", "setsid", "stdbuf", "flock",
+                            "command", "builtin", "xargs", "parallel", "watch", "busybox", "time", "coproc", "if", "then",
+                            "elif", "else", "while", "until", "do", "!", "{", "}"))
+_BOTAO_COPIA = frozenset(("cp", "mv", "ln", "install", "rsync", "dd"))
+_BOTAO_OPCAO_COM_VALOR = frozenset(("-u", "-g", "-s", "-k", "-I", "-d", "-P"))
+_BOTAO_REDIRECIONA = re.compile(r"[\d&]*[<>]+")  # "< arquivo comando": o arquivo não é o comando
+_BOTAO_VALOR = re.compile(r"[A-Za-z_]\w*=.*|\d+[smhd]?|[\d&]*[<>].*", re.DOTALL)
+
+
+def _nome_do_programa(palavra):
+    return palavra.replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def _quem_roda(trecho):
+    """O programa que o trecho roda, passando por sudo, env, timeout, VAR=1, find -exec... ("" se nenhum)."""
+    palavras = [p.replace('"', "").replace("'", "") for p in _BOTAO_PALAVRA.findall(trecho)]
+    pula = False
+    for i, p in enumerate(palavras):
+        nome = _nome_do_programa(p)
+        if nome == "botao-ok.py" or _BOTAO_INTERPRETE.fullmatch(nome):
+            return nome
+        if pula:
+            pula = False
+        elif p.startswith("-"):
+            pula = p in _BOTAO_OPCAO_COM_VALOR
+        elif _BOTAO_REDIRECIONA.fullmatch(p):
+            pula = True
+        elif nome == "find":
+            for j in range(i + 1, len(palavras)):
+                if palavras[j] in ("-exec", "-execdir", "-ok", "-okdir"):
+                    return _quem_roda(" ".join(palavras[j + 1:j + 8]))
+            return nome
+        elif nome not in _BOTAO_ENVOLVE and not _BOTAO_VALOR.fullmatch(p):
+            return nome
+    return ""
+
+
+def _sem_heredoc_de_dados(cmd, spans):
+    """(comando sem o corpo dos heredocs que só viram texto, True se um interpretador recebe um corpo que cita o hook)."""
+    linhas = cmd.split("\n")
+    inicio, posicoes, sem_tab = [], {}, {}
+    pos = 0
+    for n, linha in enumerate(linhas):
+        inicio.append(pos)
+        pos += len(linha) + 1
+        posicoes.setdefault(linha.rstrip("\r"), []).append(n)
+        sem_tab.setdefault(linha.lstrip("\t").rstrip("\r"), []).append(n)
+    abre = [a for a, _ in spans]
+    n = 0
+    while n < len(linhas):
+        cabecalho, achados = linhas[n], []
+        for m in _HEREDOC.finditer(cabecalho):
+            p = inicio[n] + m.start()
+            k = bisect_right(abre, p) - 1
+            if not (k >= 0 and p < spans[k][1]) and cabecalho[m.start() - 1:m.start()] != "<":
+                achados.append(m)
+        n += 1
+        if not achados:
+            continue
+        interpreta = any(_BOTAO_INTERPRETE.fullmatch(_quem_roda(s)) for s in _BOTAO_CORTE.split(cabecalho))
+        for m in achados:
+            onde = (sem_tab if m.group(0).startswith("<<-") else posicoes).get(m.group(2), [])
+            k = bisect_left(onde, n)
+            if k == len(onde):
+                break            # sem fim: não é heredoc (ex.: 1<<n); o resto continua sendo comando
+            fim = onde[k]
+            corpo = "\n".join(linhas[n:fim])
+            if interpreta and "botao-ok" in corpo:
+                return cmd, True
+            if m.group(1) or ("$(" not in corpo and "`" not in corpo):
+                linhas[n:fim] = [" " * len(x) for x in linhas[n:fim]]  # mesmo tamanho: as posições continuam valendo
+            n = fim + 1
+    return "\n".join(linhas), False
+
+
+def _roda_o_botao(comando, spans=None):
+    """True se o comando executa o botao-ok.py: direto, por interpretador, por cano, substituição, heredoc ou cópia."""
+    if spans is None:
+        spans = trechos_de_texto(comando)[0]
+    visivel, por_heredoc = _sem_heredoc_de_dados(comando, spans)
+    if por_heredoc:
+        return True
+    citou = interpretando = copiou = False
+    ini = t = 0
+    anterior = ""
+    cortes = [(m.start(), m.end(), m.group()) for m in _BOTAO_CORTE.finditer(visivel)]
+    for a, b, sep in cortes + [(len(visivel), len(visivel), ";")]:
+        while t < len(spans) and spans[t][1] <= a:
+            t += 1
+        if (t < len(spans) and spans[t][0] <= a < spans[t][1]) or sep in (">&", "<&", "&>", ">|"):
+            continue
+        trecho, ini = visivel[ini:a], b
+        cita = "botao-ok" in trecho
+        quem = _quem_roda(trecho)
+        interpreta = bool(_BOTAO_INTERPRETE.fullmatch(quem))
+        if quem == "botao-ok.py" or (interpreta and (cita or citou or copiou)) or (cita and interpretando):
+            return True
+        copiou = copiou or (cita and quem in _BOTAO_COPIA)
+        citou, interpretando = citou or cita, interpretando or interpreta
+        if sep in ("|", "|&"):
+            interpretando = False
+        elif sep in ("&&", "||", ";", "&") or (sep == "\n" and (trecho.strip() or anterior not in ("|", "|&"))):
+            citou = interpretando = False  # "a |" no fim da linha continua o cano
+        anterior = sep
+    return False
 
 
 # ---- .env de ambiente que não é produção ----
@@ -1209,7 +1318,7 @@ def _analisar(comando):
                                        for rx in _ESCRITA_APROVACOES):
         registrar(MSG_APROVACOES, comando)
         return ("deny", MSG_APROVACOES)
-    if "botao-ok" in comando and (_BOTAO_EXECUTA.search(comando) or _BOTAO_DIRETO.search(comando)):
+    if "botao-ok" in comando and _roda_o_botao(comando, spans):
         registrar(MSG_BOTAO, comando)
         return ("deny", MSG_BOTAO)
     if len(comando) > CAMINHO_MAX:

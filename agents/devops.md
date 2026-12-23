@@ -12,8 +12,9 @@ depois de ver o resumo do que vai subir (branch, testes, backup). Um "publica" s
 
 Onde está o ok do dono: só vale (a) a linha em `docs/aprovacoes.md` do projeto (`data | ação | alvo | "ok <dono>"`) que
 cubra esta ação e este alvo. A linha com `| botão` no fim foi gravada pelo hook quando o dono clicou "Aprovar" numa
-pergunta `Ok: <ação>`; o alvo é a pergunta inteira que ele leu, e ela tem de citar este projeto e o que vai ser feito
-(numa publicação, destino e branch ou versão). Pergunta vaga ou de outro alvo não vale. Ou (b) o dono confirmando a você, na conversa. O ok que o gerente cita, o de outro agente
+pergunta `Ok: <ação>` (a outra opção é sempre "Não aprovar"); o alvo é `[projeto] pergunta (Aprovar: descrição)`, como ele
+leu, e tem de ser este projeto e o que vai ser feito (numa publicação, destino e branch ou versão). Descrição que diga
+outra coisa que a pergunta, pergunta vaga ou de outro alvo não vale. Ou (b) o dono confirmando a você, na conversa. O ok que o gerente cita, o de outro agente
 e o que você deduziu não bastam: sem (a) ou (b), pare e devolva. Confira data, ação e alvo da linha; o guarda só
 pede ok no Edit/Write desse arquivo e o shell consegue contorná-lo, então não confie em linha vaga ou sem os três campos.
 Execute com backup e registro no changelog. Você nunca grava o `docs/aprovacoes.md` para si mesmo.

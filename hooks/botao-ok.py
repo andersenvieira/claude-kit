@@ -3,8 +3,9 @@
 
 PreToolUse: NEGA a pergunta que já chega com resposta preenchida pelo agente; na chamada limpa do agente principal,
 anota as perguntas. PostToolUse: grava só se a chamada foi anotada, se não é de subagente e se a pergunta tem o
-cabeçalho "Ok: <ação>", escolha única e a resposta é exatamente a opção "Aprovar".
-Linha: `data | ação | pergunta | "ok <dono>" | botão` (<dono>: chave "dono" do config do kit).
+cabeçalho "Ok: <ação>", escolha única, só as opções "Aprovar" (sem prévia) e "Não aprovar" e a resposta é "Aprovar".
+Linha: `data | ação | [projeto] pergunta (Aprovar: descrição) | "ok <dono>" | botão` (<dono>: chave "dono" do config
+do kit). O projeto vai na linha, e não é exigido na pergunta, porque ação de servidor ("Reiniciar o nginx?") não cita pasta.
 Qualquer dúvida = não grava. Não é barreira contra quem controla o shell ou o programa que mostra a pergunta."""
 import datetime
 import hashlib
@@ -17,9 +18,10 @@ import unicodedata
 from pathlib import Path
 
 APROVAR = "Aprovar"
+NEGAR = "Não aprovar"
 MARCA = "Ok:"
 DA_TELA = ("answers", "annotations", "response", "followUp", "afkTimeoutMs")  # quem preenche é a tela, nunca o agente
-_BIDI = re.compile("[‪-‮⁦-⁩]")  # mostra na tela um texto diferente do que é gravado
+_BIDI = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")  # mostra na tela um texto diferente do que é gravado
 _ID = re.compile(r"[\w-]{1,120}")
 VALIDADE_S = 86400
 
@@ -45,8 +47,21 @@ def rotulos(p):
     return [o.get("label") for o in opcoes if isinstance(o, dict)] if isinstance(opcoes, list) else []
 
 
+def textos(valor):
+    """Todo texto dentro de um valor do JSON (chaves e valores, em qualquer nível)."""
+    pilha = [valor]
+    while pilha:
+        v = pilha.pop()
+        if isinstance(v, str):
+            yield v
+        elif isinstance(v, dict):
+            pilha += [*v, *v.values()]
+        elif isinstance(v, list):
+            pilha += v
+
+
 def resumo(ps):
-    base = [[p.get("question"), p.get("header"), rotulos(p)] for p in ps]
+    base = [[p.get("question"), p.get("header"), p.get("options")] for p in ps]  # rótulo, descrição e prévia
     return hashlib.sha256(json.dumps(base).encode("ascii")).hexdigest()
 
 
@@ -86,15 +101,25 @@ def aprovada(p, resposta):
     texto, respostas, notas = p.get("question"), resposta.get("answers"), resposta.get("annotations") or {}
     if not (marcada(p) and limpar(p["header"][len(MARCA):]) and isinstance(texto, str) and limpar(texto)):
         return False
-    if _BIDI.search(texto + p["header"]) or p.get("multiSelect") or p.get("kind", "choice") != "choice":
+    if any(map(_BIDI.search, textos(p))) or p.get("multiSelect") or p.get("kind", "choice") != "choice":
         return False
-    if rotulos(p).count(APROVAR) != 1 or not isinstance(respostas, dict) or respostas.get(texto) != APROVAR:
+    opcoes = p.get("options")
+    if sorted(map(str, rotulos(p))) != sorted((APROVAR, NEGAR)) or len(opcoes) != 2:
+        return False
+    if any(o["label"] == APROVAR and o.get("preview") for o in opcoes):  # a prévia não vai para a linha
+        return False
+    if not isinstance(respostas, dict) or respostas.get(texto) != APROVAR:
         return False
     nota = notas.get(texto) if isinstance(notas, dict) else notas
-    if not nota:
-        return True
-    # "Aprovar" com observação ("mas só amanhã") não é um ok; só a prévia da própria opção passa
-    return isinstance(nota, dict) and not any(v for k, v in nota.items() if k != "preview")
+    # "Aprovar" com observação ("mas só amanhã") ou com prévia não é um ok
+    return not nota or (isinstance(nota, dict) and not any(nota.values()))
+
+
+def o_que(p):
+    """A pergunta e o que o botão Aprovar dizia que ia fazer, como o dono viu."""
+    descricao = next(o.get("description") for o in p["options"] if o["label"] == APROVAR)
+    descricao = limpar(descricao) if isinstance(descricao, str) else ""
+    return limpar(p["question"]) + (f" ({APROVAR}: {descricao})" if descricao else "")
 
 
 def config_do_kit():
@@ -183,7 +208,8 @@ def depois(dados):
     hoje = datetime.date.today().isoformat()
     acoes = [limpar(p["header"][len(MARCA):]) for p in ok]
     try:
-        arq = gravar(raiz, [f'{hoje} | {acao} | {limpar(p["question"])} | "ok {dono}" | botão'
+        projeto = limpar(raiz.name)
+        arq = gravar(raiz, [f'{hoje} | {acao} | [{projeto}] {o_que(p)} | "ok {dono}" | botão'
                             for acao, p in zip(acoes, ok)])
     except OSError as e:
         msg = f"botão: ok não registrado ({limpar(str(e))})."
