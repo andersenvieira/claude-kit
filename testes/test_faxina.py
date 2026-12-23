@@ -2,10 +2,13 @@
 Tudo com HOME falso; nenhum teste toca o ~/.claude real."""
 import importlib.util
 import json
+import os
+import subprocess
+import time
 import unittest
 from pathlib import Path
 
-from testes.ajuda import HOOKS, KIT, RAIZ, casa_falsa, rodar
+from testes.ajuda import HOOKS, KIT, RAIZ, casa_falsa, env_falso, rodar
 
 SPEC = importlib.util.spec_from_file_location("instalar_faxina", RAIZ / "instalar.py")
 inst = importlib.util.module_from_spec(SPEC)
@@ -193,6 +196,99 @@ class TestPassoDaCompactacao(unittest.TestCase):
             t = (RAIZ / arq).read_text(encoding="utf-8")
             self.assertIn(VARIAVEL, t, arq)
             self.assertIn("2.1.290", t, arq)
+
+
+def repo_com_situacao(home):
+    base = home / "dev" / "meuapp"
+    (base / "docs" / "frentes").mkdir(parents=True)
+    (base / "docs" / "situacao.md").write_text(
+        "---\nprojeto: meuapp\napelidos: \nstatus: em andamento\natualizado: 2026-12-16\nresumo: teste\n---\n"
+        "## Frentes\n\n## Documentos\n\n## Decisões gerais\n\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(base)], check=True, env=env_falso(home))
+    os.utime(base / "docs" / "situacao.md", (time.time() - 3600,) * 2)
+    return base
+
+
+def parar(home, base, sid="s1", **mais):
+    dados = {"cwd": str(base), **({"session_id": sid} if sid else {}), **mais}
+    r = rodar(HOOKS / "situacao-em-dia.py", home=home, entrada=json.dumps(dados))
+    assert r.returncode == 0 and not r.stderr, r.stderr
+    return json.loads(r.stdout)["reason"] if r.stdout.strip() else ""
+
+
+class TestSituacaoUmaVezPorSessao(unittest.TestCase):
+    def test_o_mesmo_aviso_aparece_uma_vez_por_sessao(self):
+        with casa_falsa() as (home, _):
+            base = repo_com_situacao(home)
+            (base / "app.py").write_text("x = 1\n", encoding="utf-8")
+            self.assertIn("o código mudou", parar(home, base))
+            self.assertEqual(parar(home, base), "")
+            (base / "outro.py").write_text("y = 2\n", encoding="utf-8")
+            self.assertEqual(parar(home, base), "", "mudar mais código não repete o mesmo aviso")
+            self.assertIn("o código mudou", parar(home, base, sid="s2"), "sessão nova avisa de novo")
+
+    def test_aviso_novo_na_mesma_sessao_aparece_sozinho(self):
+        with casa_falsa() as (home, _):
+            base = repo_com_situacao(home)
+            (base / "app.py").write_text("x = 1\n", encoding="utf-8")
+            parar(home, base)
+            (base / "docs" / "novo.md").write_text("# n\n", encoding="utf-8")
+            aviso = parar(home, base)
+            self.assertIn("docs/novo.md", aviso)
+            self.assertNotIn("o código mudou", aviso)
+            self.assertEqual(parar(home, base), "")
+
+    def test_mais_de_seis_pendencias_mostra_as_outras_depois(self):
+        with casa_falsa() as (home, _):
+            base = repo_com_situacao(home)
+            for i in range(9):
+                (base / "docs" / f"doc{i}.md").write_text("# n\n", encoding="utf-8")
+            primeiro, segundo = parar(home, base), parar(home, base)
+            self.assertEqual(primeiro.count("documento novo"), 6)
+            self.assertEqual(segundo.count("documento novo"), 3)
+            self.assertEqual(parar(home, base), "")
+
+    def test_sem_sessao_ou_sem_onde_gravar_continua_avisando(self):
+        with casa_falsa() as (home, claude):
+            base = repo_com_situacao(home)
+            (base / "app.py").write_text("x = 1\n", encoding="utf-8")
+            for _ in range(2):
+                self.assertIn("o código mudou", parar(home, base, sid=None))
+            (claude / "kit").write_text("é arquivo, não pasta", encoding="utf-8")
+            for _ in range(2):
+                r = rodar(HOOKS / "situacao-em-dia.py", home=home,
+                          entrada=json.dumps({"cwd": str(base), "session_id": "s1"}))
+                self.assertIn("o código mudou", r.stdout)
+
+    def test_segunda_volta_do_stop_nao_avisa(self):
+        with casa_falsa() as (home, _):
+            base = repo_com_situacao(home)
+            (base / "app.py").write_text("x = 1\n", encoding="utf-8")
+            self.assertEqual(parar(home, base, stop_hook_active=True), "")
+
+    def test_estado_antigo_sugere_migrar_a_pasta_ou_arquivar(self):
+        with casa_falsa() as (home, _):
+            base = repo_com_situacao(home)
+            (base / "docs" / "ESTADO_LOGIN_NOVO.md").write_text("# x\n", encoding="utf-8")
+            aviso = parar(home, base)
+            self.assertIn("kit migrar ~/dev/meuapp --aplicar", aviso)
+            self.assertIn("docs/arquivo/", aviso)
+
+    def test_estado_antigo_com_frente_criada_so_manda_arquivar(self):
+        with casa_falsa() as (home, _):
+            base = repo_com_situacao(home)
+            (base / "docs" / "ESTADO_LOGIN_NOVO.md").write_text("# x\n", encoding="utf-8")
+            (base / "docs" / "frentes" / "login-novo.md").write_text(
+                "---\nfrente: login-novo\napelidos: \nstatus: em andamento\natualizado: 2026-12-16\nresumo: r\n---\n"
+                "## Objetivo\nx\n## Feito\n## Falta\n- y\n## Decisões\n## Em aberto\n", encoding="utf-8")
+            sit = base / "docs" / "situacao.md"
+            sit.write_text(sit.read_text(encoding="utf-8").replace(
+                "## Frentes\n", "## Frentes\n- login-novo (em andamento): r\n"), encoding="utf-8")
+            aviso = parar(home, base)
+            linha = next(l for l in aviso.splitlines() if "ESTADO_LOGIN_NOVO" in l)
+            self.assertIn("docs/frentes/login-novo.md já existe", linha)
+            self.assertIn("docs/arquivo/", linha)
+            self.assertNotIn("kit migrar", linha)
 
 
 if __name__ == "__main__":

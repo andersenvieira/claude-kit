@@ -100,6 +100,24 @@ def raiz_projeto(pasta=None):
     return p
 
 
+def _frente_do_estado(est):
+    return _nome_frente(re.sub(r"^ESTADO_?", "", est.stem, flags=re.I) or "geral")
+
+
+def _conserto_do_estado(base, rel):
+    """ESTADO antigo: migrar só esta pasta; se a frente já existe (migrar pula), resta arquivar."""
+    p = Path(rel)
+    if p.parent.as_posix() != "docs":
+        return "formato antigo: mova para docs/arquivo/"
+    frente = f"docs/frentes/{_frente_do_estado(p)}.md"
+    if (base / frente).is_file():
+        return f"ESTADO antigo e a frente {frente} já existe: mova para docs/arquivo/"
+    pasta = curto(base)
+    if os.name == "nt" or " " in pasta:
+        pasta = f'"{base}"'
+    return f"formato antigo: rode `kit migrar {pasta} --aplicar` e depois mova para docs/arquivo/"
+
+
 def problemas_do_projeto(base):
     """Tudo que está fora do padrão num projeto: [(arquivo relativo, problema)]."""
     out = []
@@ -138,7 +156,7 @@ def problemas_do_projeto(base):
         if rel in fixos or rel.startswith("docs/frentes/") or "/arquivo/" in rel or rel.startswith("docs/cerebro/"):
             continue
         if re.match(r"docs/ESTADO", rel):
-            out.append((rel, "formato antigo: rode `kit migrar`"))
+            out.append((rel, _conserto_do_estado(base, rel)))
         elif rel not in docs_listados:
             out.append((rel, f"documento novo fora de ## Documentos do índice (acrescente {FORMATO_DOC.split('   ')[0]})"))
     return out
@@ -365,7 +383,7 @@ def cmd_migrar(args):
         for est in _estados_antigos(base):
             info = ler(est)
             c = info["campos"]
-            nome = _nome_frente(re.sub(r"^ESTADO_?", "", est.stem, flags=re.I) or "geral")
+            nome = _frente_do_estado(est)
             destino = base / "docs/frentes" / f"{nome}.md"
             acao = "já existe, pulei" if destino.exists() else ("criada" if aplicar else "seria criada")
             print(f"{curto(est)} -> docs/frentes/{nome}.md ({acao}; {info['linhas']} linhas)")
