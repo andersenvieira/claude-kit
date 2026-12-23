@@ -11,7 +11,7 @@ from testes.ajuda import HOOKS, KIT, RAIZ, casa_falsa, env_falso
 
 RAIZ_ARQUIVOS = {"README.md", "CHANGELOG.md", "LEIA-PRIMEIRO.md", "MANIFESTO.txt", "VERSAO", "settings.md",
                  ".gitignore", "instalar.py", "preparar.py", "preparar.sh", "preparar.ps1"}
-PASTAS_FORA = {".git", "testes", "__pycache__"}
+PASTAS_FORA = {".git", "testes", "__pycache__", "arquivo"}  # arquivo/: peças aposentadas, fora do pacote
 
 
 def arquivos_do_repo():

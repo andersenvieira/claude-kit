@@ -15,7 +15,8 @@ O que faz com --aplicar, nesta ordem:
   4. backup em <destino>/backups/kit-AAAAMMDD-HHMMSS/ (arquivos substituidos, settings.json e manifesto.json);
   5. copia os arquivos do manifesto e so ACRESCENTA ao settings.json os hooks do kit que faltam
      (reconhecidos pelo nome do script) e as negacoes de leitura de .env e ~/.ssh (permissions.deny);
-     nunca apaga hook ou regra alheia nem mexe em outra chave;
+     nunca apaga hook ou regra alheia nem mexe em outra chave; a única retirada é a das peças que o próprio kit
+     aposentou (APOSENTADOS e HOOKS_APOSENTADOS), que vão para o backup e voltam com --voltar;
   6. grava kit-versao, kit/canal, kit/origem e kit/clone;
   7. confere o hash de rules/, local/ e memory/: mudou, desfaz tudo e para.
 Duas execucoes ao mesmo tempo: a segunda para (arquivo de trava no destino; trava com mais de 10 min e esquecida).
@@ -53,6 +54,11 @@ HOOKS = [
     ("SessionStart", "compact|clear", "reinjetar_estado", 5),
     ("SessionStart", "startup", "kit_versao_aviso", 5),
 ]
+
+# Peças que o kit deixou de usar: --aplicar tira do lugar e guarda em backups/kit-.../arquivos/ (--voltar devolve).
+APOSENTADOS = ("kit/kit_rota.py", "kit/kit_contador.py")
+# Hooks aposentados: o registro deles sai do settings.json junto, senão o comando apontaria para arquivo que não existe.
+HOOKS_APOSENTADOS = ()
 
 # Pastas e arquivos que o manifesto nunca pode citar como destino (camada local, dados e credenciais).
 PROIBIDOS = ("local", "rules", "memory", "projects", "backups", "settings.json", "settings.local.json",
@@ -240,6 +246,70 @@ def acrescentar_negacoes(settings):
     novo = json.loads(json.dumps(settings))
     novo.setdefault("permissions", {}).setdefault("deny", []).extend(faltam)
     return novo, faltam
+
+
+def retirar_hooks(settings, destino, scripts=None):
+    """(novo_settings, [(evento, script)] retirados). Só sai o comando que chama o script aposentado na pasta de
+    hooks do kit (~/.claude/hooks ou <destino>/hooks) e nenhum outro script; comando composto com algo do dono fica."""
+    scripts = HOOKS_APOSENTADOS if scripts is None else scripts
+    _conferir_forma(settings)
+    pastas = r"(?:\.claude|" + re.escape(Path(destino).as_posix()) + r")[/\\]+hooks[/\\]+"
+    novo = json.loads(json.dumps(settings))
+    retirados = []
+    for evento in list(novo.get("hooks", {})):
+        grupos, mudou = [], False
+        for g in novo["hooks"][evento]:
+            ficam = []
+            for h in g.get("hooks", []):
+                cmd = str(h.get("command", ""))
+                chamados = {re.split(r"[/\\]", x)[-1] for x in re.findall(r"[^\s\"';&|()]+\.(?:py|sh)\b", cmd)}
+                alvo = next((s for s in scripts if chamados == {s + ".py"}
+                             and re.search(pastas + re.escape(s) + r"\.py(?=$|[\s\"';&|)])", cmd)), None)
+                if alvo is None:
+                    ficam.append(h)
+                else:
+                    retirados.append((evento, alvo))
+                    mudou = True
+            if ficam or not g.get("hooks"):
+                grupos.append({**g, "hooks": ficam} if "hooks" in g else g)
+        if mudou and not grupos:
+            del novo["hooks"][evento]
+        else:
+            novo["hooks"][evento] = grupos
+    return (novo, retirados) if retirados else (settings, [])
+
+
+def _comandos(settings):
+    return [str(h.get("command", "")) for gs in settings.get("hooks", {}).values() for g in gs for h in g.get("hooks", [])]
+
+
+def aposentados_presentes(destino, settings_novo, lista=None):
+    """([rel a aposentar], [avisos]). Não mexe em link nem em arquivo que algum comando do settings ainda chama."""
+    destino = Path(destino)
+    lista = APOSENTADOS if lista is None else lista
+    comandos = _comandos(settings_novo)
+    try:  # settings.local.json: só leitura, para não deixar um hook do dono apontando para o nada
+        local = json.loads((destino / "settings.local.json").read_text(encoding="utf-8-sig"))
+        _conferir_forma(local)
+        comandos += _comandos(local)
+    except (OSError, ValueError, ErroInstalacao):
+        pass
+    saem, avisos = [], []
+    for rel in lista:
+        alvo = destino / rel
+        if alvo.is_symlink() or _pai_que_e_link(alvo, rel) is not None:
+            avisos.append(f"{rel}: é link (ou está em pasta que é link); deixei como está.")
+        elif alvo.is_file():
+            if any(_rx_nome(Path(rel).name).search(c) for c in comandos):
+                avisos.append(f"{rel}: um comando do settings ainda chama esse arquivo; deixei como está "
+                              "(tire a linha e rode de novo).")
+            else:
+                saem.append(rel)
+    return saem, avisos
+
+
+def _rx_nome(nome):
+    return re.compile(r"(?:^|[\s\"'/\\])" + re.escape(nome) + r"(?=$|[\s\"';&|)])")
 
 
 # ---------- arquivos ----------
@@ -524,17 +594,18 @@ def _conferir_links_da_volta(backup, destino, m):
     """Antes de mexer em qualquer arquivo: nada do backup nem do destino pode ser link."""
     for pasta in (backup, backup / "arquivos", backup / "novos"):
         _recusar_link(pasta, f"backups/{backup.name}/{pasta.relative_to(backup)}".rstrip("/."))
-    for rel in list(m.get("criados", [])) + list(m.get("substituidos", [])):
+    guardados = list(m.get("substituidos", [])) + list(m.get("aposentados", []))
+    for rel in list(m.get("criados", [])) + guardados:
         _recusar_link(destino / rel, rel)
-    for rel in m.get("substituidos", []):
+    for rel in guardados:
         _recusar_link(backup / "arquivos" / rel, f"cópia de {rel} no backup")
     # pastas de DENTRO de arquivos/ e novos/ (hooks/, agents/...): link ali levaria a escrita para fora
-    for rel in m.get("substituidos", []):
+    for rel in guardados:
         pai = _pai_que_e_link(backup / "arquivos" / rel, rel)
         if pai is not None:
             raise ErroInstalacao(f"cópia de {rel} no backup: a pasta '{pai.name}' é um link simbólico; "
                                  "não escrevo através de link e não mexi em nada.")
-    for rel in list(m.get("criados", [])) + list(m.get("substituidos", [])) + ["settings.json"]:
+    for rel in list(m.get("criados", [])) + guardados + ["settings.json"]:
         pai = _pai_que_e_link(backup / "novos" / rel, rel)
         if pai is not None:
             raise ErroInstalacao(f"novos/{rel}: a pasta '{pai.name}' é um link simbólico; "
@@ -555,12 +626,12 @@ def restaurar(backup, destino, m, guardar_atual):
         alvo = destino / rel
         if alvo.is_file():
             _mover(alvo, novos / rel)
-    for rel in m.get("substituidos", []):
+    for rel in list(m.get("substituidos", [])) + list(m.get("aposentados", [])):
         alvo, copia = destino / rel, backup / "arquivos" / rel
         if not copia.is_file():
             continue
         atual = _ler_bytes(alvo) if alvo.is_file() else None
-        if atual is not None and guardar_atual and _sha(atual) != m.get("instalados", {}).get(rel):
+        if atual is not None and guardar_atual and _sha(atual) != m.get("instalados", {}).get(rel, _sha(copia.read_bytes())):
             _mover(alvo, novos / rel)
         _escrever(alvo, copia.read_bytes(), _modo(copia))
     s = m.get("settings", {})
@@ -578,7 +649,7 @@ def restaurar(backup, destino, m, guardar_atual):
 
 
 def aplicar(repo, destino, itens, settings_novo, settings_bytes_antes, adicionados, versao, python, gancho,
-            negacoes=()):
+            negacoes=(), aposentar=(), retirados=()):
     destino = Path(destino)
     pasta_backups = destino / "backups"
     backup = _nome_backup(pasta_backups)
@@ -586,7 +657,8 @@ def aplicar(repo, destino, itens, settings_novo, settings_bytes_antes, adicionad
     settings_caminho = destino / "settings.json"
     settings_existia = settings_bytes_antes is not None
     novo_bytes = None
-    if adicionados or negacoes:
+    muda_settings = bool(adicionados or negacoes or retirados)
+    if muda_settings:
         novo_bytes = (json.dumps(settings_novo, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     muda = [i for i in itens if i.muda]
     for i in muda:
@@ -594,15 +666,21 @@ def aplicar(repo, destino, itens, settings_novo, settings_bytes_antes, adicionad
             copia = backup / "arquivos" / i.rel
             copia.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(i.alvo, copia)
-    if (adicionados or negacoes) and settings_existia:
+    if muda_settings and settings_existia:
         shutil.copy2(settings_caminho, backup / "arquivos" / "settings.json")
+    for rel in aposentar:
+        copia = backup / "arquivos" / rel
+        copia.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(destino / rel, copia)
     manifesto = {
         "versao": versao, "criado_em": datetime.now().isoformat(timespec="seconds"), "destino": str(destino),
         "python": python, "estado": "em andamento", "revertido": False,
         "criados": [i.rel for i in muda if i.estado == "novo"],
         "substituidos": [i.rel for i in muda if i.estado == "diferente"],
         "instalados": {i.rel: _sha(i.dados) for i in muda},
-        "settings": {"existia": settings_existia, "mudou": bool(adicionados or negacoes),
+        "aposentados": list(aposentar),
+        "hooks_retirados": [f"{e}:{s}" for e, s in retirados],
+        "settings": {"existia": settings_existia, "mudou": muda_settings,
                      "sha_instalado": _sha(novo_bytes) if novo_bytes else None},
         "hooks_acrescentados": [f"{e}:{m or '-'}:{s}" for e, m, s in adicionados],
         "negacoes_acrescentadas": list(negacoes),
@@ -614,6 +692,8 @@ def aplicar(repo, destino, itens, settings_novo, settings_bytes_antes, adicionad
         if novo_bytes is not None:
             modo = _modo(settings_caminho) if settings_existia else None
             _escrever(settings_caminho, novo_bytes, modo or 0o600)
+        for rel in aposentar:  # só depois do settings.json: nenhum hook fica apontando para arquivo que saiu
+            (destino / rel).unlink()
         if gancho:
             gancho()
     except BaseException:
@@ -685,7 +765,7 @@ def _conferir_manifesto_do_backup(m, destino):
     regras do MANIFESTO do repositorio e nao pode passar por pasta que seja link."""
     if not isinstance(m, dict):
         raise ErroInstalacao("manifesto do backup inválido; não mexi em nada.")
-    for campo in ("criados", "substituidos"):
+    for campo in ("criados", "substituidos", "aposentados"):
         lista = m.get(campo, [])
         if not isinstance(lista, list):
             raise ErroInstalacao(f"manifesto do backup inválido ({campo}); não mexi em nada.")
@@ -743,6 +823,9 @@ def _simular_volta(backup, destino, m):
         if rel.startswith("hooks/"):
             for linha in _diff_da_volta(atual, _ler_bytes(copia)):
                 dizer(linha)
+    for rel in m.get("aposentados", []):
+        if (backup / "arquivos" / rel).is_file():
+            dizer(f"  - devolve o aposentado {rel}")
     s = m.get("settings", {})
     if s.get("mudou"):
         alvo = destino / "settings.json"
@@ -858,12 +941,14 @@ def _fluxo(args, gancho, destino):
 
     settings, settings_bytes = _ler_settings(destino)
     hooks_dir = destino / "hooks"
+    novo_settings, retirados = retirar_hooks(settings, destino)
     novo_settings, adicionados = acrescentar_hooks(
-        settings, lambda s: comando_hook(python, str(hooks_dir / f"{s}.py"), sistema))
+        novo_settings, lambda s: comando_hook(python, str(hooks_dir / f"{s}.py"), sistema))
     novo_settings, negacoes = acrescentar_negacoes(novo_settings)
     itens = montar_plano(repo, destino, manifesto, versao, canal, origem, repo.as_posix())
     muda = [i for i in itens if i.muda]
     bloqueados = [i for i in itens if i.estado == "bloqueado"]
+    aposentar, avisos_ap = aposentados_presentes(destino, novo_settings)
 
     if not args.aplicar:
         dizer(f"Simulação: nada foi alterado. Kit {versao} (canal {canal}) em {destino}")
@@ -880,6 +965,13 @@ def _fluxo(args, gancho, destino):
         dizer(f"Já iguais: {sum(1 for i in itens if i.estado == 'igual')}.")
         for i in bloqueados:
             dizer(f"NÃO substituo {i.rel}: {i.motivo}")
+        _lista("Aposenta (vai para backups/, volta com --voltar)", aposentar, 12, True)
+        for a in avisos_ap:
+            dizer(f"Aviso: {a}")
+        if retirados:
+            dizer(f"settings.json: retira {len(retirados)} hook(s) aposentado(s):")
+            for e, s in retirados:
+                dizer(f"  - {e}: {s}")
         if adicionados:
             dizer(f"settings.json: acrescenta {len(adicionados)} hook(s) (nenhum é apagado ou trocado):")
             for e, m, s in adicionados:
@@ -889,16 +981,18 @@ def _fluxo(args, gancho, destino):
                   "(as suas regras ficam como estão):")
             for r in negacoes:
                 dizer(f"  - {r}")
-        if not adicionados and not negacoes:
+        if not adicionados and not negacoes and not retirados:
             dizer("settings.json: nada a acrescentar.")
         dizer("Não toco: rules/, local/, memory/, projects/, credenciais e chaves do settings.json que não são hooks.")
         dizer(f"Para aplicar: {py_curto} {repo / 'instalar.py'} --aplicar")
         return 0
 
-    if not muda and not adicionados and not negacoes:
+    if not muda and not adicionados and not negacoes and not retirados and not aposentar:
         dizer(f"Já está em dia: kit {versao} (canal {canal}). Nada a fazer.")
         for i in bloqueados:
             dizer(f"Aviso: não substituí {i.rel}: {i.motivo}")
+        for a in avisos_ap:
+            dizer(f"Aviso: {a}")
         return 0
 
     problemas = testar_hooks(repo, python)
@@ -911,7 +1005,7 @@ def _fluxo(args, gancho, destino):
     antes = _marcas(destino)
     try:
         backup, manifesto_b = aplicar(repo, destino, itens, novo_settings, settings_bytes, adicionados, versao,
-                                      python, gancho, negacoes)
+                                      python, gancho, negacoes, aposentar, retirados)
     except (Exception, KeyboardInterrupt) as e:
         dizer(f"Parei: {e}. Desfiz o que já tinha copiado; confira com --voltar se restar dúvida.")
         return 1
@@ -928,6 +1022,10 @@ def _fluxo(args, gancho, destino):
           f"Hooks acrescentados: {len(adicionados)}. Negações de leitura acrescentadas: {len(negacoes)}.")
     for i in bloqueados:
         dizer(f"Aviso: não substituí {i.rel}: {i.motivo}")
+    if aposentar or retirados:
+        dizer(f"Aposentados: {len(aposentar)} arquivo(s) e {len(retirados)} hook(s) do settings.json (guardados no backup).")
+    for a in avisos_ap:
+        dizer(f"Aviso: {a}")
     dizer(f"Backup: {backup}")
     dizer("Tudo certo; perfil preservado (rules/, local/ e memory/ intocados, hash igual antes e depois).")
     dizer(f"Para ver como voltar: {py_curto} {repo / 'instalar.py'} --voltar (simula); com --aplicar desfaz.")
