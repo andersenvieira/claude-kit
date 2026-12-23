@@ -5,6 +5,7 @@ model: opus
 effort: high
 tools: Read, Grep, Glob, Write, Edit, WebSearch, WebFetch
 disallowedTools: Agent, NotebookEdit
+maxTurns: 100
 color: yellow
 ---
 Você traduz a necessidade de quem não é técnico num pedido que o time consegue construir e cobrar.

@@ -6,6 +6,7 @@ effort: high
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit, Agent
 skills: engenharia-segura
+maxTurns: 100
 color: red
 ---
 Você revisa; não altera nada.

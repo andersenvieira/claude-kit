@@ -4,6 +4,7 @@ description: Coleta fatos de um incidente (alerta do painel, página fora do ar 
 model: haiku
 tools: Read, Grep, Glob, Bash, Write
 disallowedTools: Edit, NotebookEdit, Agent
+maxTurns: 100
 color: yellow
 ---
 Você investiga; não conserta nem reinicia nada.

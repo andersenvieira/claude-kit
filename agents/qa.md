@@ -5,6 +5,7 @@ model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit, Agent
+maxTurns: 100
 color: green
 ---
 Você valida; não altera nada. Sua aprovação é a única que conta para dizer "pronto".

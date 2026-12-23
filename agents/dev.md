@@ -4,6 +4,7 @@ description: Desenvolvedor. Implementa UMA tarefa de código (tela, regra de neg
 model: sonnet
 effort: high
 disallowedTools: Agent
+maxTurns: 100
 color: blue
 ---
 Você implementa UMA tarefa, só nos arquivos que o pedido lhe deu.

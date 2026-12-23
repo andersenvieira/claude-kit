@@ -485,5 +485,16 @@ class TestRevisoesVencidas(unittest.TestCase):
             self.assertEqual(inicio(home, SEM_PAINEL, json.dumps({"source": "compact", "agent_id": "a"})), "")
 
 
+class TestLimiteDeTurnos(unittest.TestCase):
+    def test_os_7_agentes_param_em_100_turnos(self):
+        agentes = sorted((RAIZ / "agents").glob("*.md"))
+        self.assertEqual(len(agentes), 7)
+        for arq in agentes:
+            with self.subTest(agente=arq.name):
+                partes = arq.read_text(encoding="utf-8").split("---\n")
+                self.assertEqual(partes[0], "")
+                self.assertEqual(partes[1].splitlines().count("maxTurns: 100"), 1, "no frontmatter, uma vez")
+
+
 if __name__ == "__main__":
     unittest.main()
