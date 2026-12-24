@@ -1655,34 +1655,27 @@ def decidir(dados):
         return ("deny", MSG_DEMOROU)
 
 
-def _rm_so_na_primeira_vez(dados, r):
-    """Aviso de rm recursivo só uma vez por sessão (TTL 60 min), igual ao do sudo. Só mexe em AVISO: o que nega ou pergunta passa
-    como veio (e não gasta o aviso). Sem session_id avisa sempre. Outro aviso do mesmo comando continua."""
+def _so_na_primeira_vez(dados, r):
+    """Aviso de sudo e aviso de rm recursivo: cada um só uma vez por sessão (TTL 60 min), com contagem separada. Só mexe em
+    AVISO: o que nega ou pergunta passa como veio e não gasta o aviso. Sem session_id avisa sempre. Vale o primeiro aviso do
+    comando que ainda não foi dado; só o que aparece gasta a vez. Aviso de outro tipo do mesmo comando continua."""
     sessao = dados.get("session_id") if isinstance(dados, dict) else None
-    if not (r and r[0] == "warn" and r[1] in MSGS_RM and isinstance(sessao, str) and re.fullmatch(r"[\w.-]{1,120}", sessao)):
-        return r
-    if not _avisou_sudo_agora(sessao, "rm:"):
+    if not (r and r[0] == "warn" and (r[1] in MSGS_RM or r[1] == MSG_SUDO)
+            and isinstance(sessao, str) and re.fullmatch(r"[\w.-]{1,120}", sessao)):
         return r
     comando = comando_de(dados)
     todos = ([_AVISO_ESCRITA_KIT] if escreve_no_kit(comando) else []) + [m for p, m in PADROES if p.search(comando)]
-    outro = next((m for m in todos if m not in MSGS_RM), None)
-    return ("warn", outro) if outro else None
-
-
-def _so_na_primeira_vez(dados, r):
-    """Aviso de sudo só uma vez por sessão (TTL 60 min). Sem session_id avisa sempre. Outro aviso do mesmo comando continua."""
-    sessao = dados.get("session_id") if isinstance(dados, dict) else None
-    if not (r and r[0] == "warn" and r[1] == MSG_SUDO and isinstance(sessao, str) and re.fullmatch(r"[\w.-]{1,120}", sessao)):
-        return r
-    if not _avisou_sudo_agora(sessao):
-        return r
-    outro = avaliar(comando_de(dados), sem_sudo=True)
-    return ("warn", outro) if outro else None
+    for msg in [r[1]] + [m for m in todos if m != r[1]]:
+        if msg not in MSGS_RM and msg != MSG_SUDO:  # aviso de outro tipo: sempre aparece
+            return ("warn", msg)
+        if not _avisou_sudo_agora(sessao, "rm:" if msg in MSGS_RM else ""):
+            return ("warn", msg)
+    return None
 
 
 def main():
     dados = ler_entrada()
-    r = _so_na_primeira_vez(dados, _rm_so_na_primeira_vez(dados, _sem_aviso_de_rm_na_sessao(dados, decidir(dados))))
+    r = _so_na_primeira_vez(dados, _sem_aviso_de_rm_na_sessao(dados, decidir(dados)))
     if r is None:
         return
     if r[0] == "deny":

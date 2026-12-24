@@ -462,6 +462,14 @@ class TestRmUmaVezPorSessao(unittest.TestCase):
             self.assertIn("sudo", self.chamar(home, "sudo rm -rf b")["systemMessage"])
             self.assertIsNone(self.chamar(home, "sudo rm -rf c"))
 
+    def test_sudo_rm_nunca_cala_o_que_nega_ou_pergunta_depois_dos_dois_avisos_gastos(self):
+        with casa_falsa() as (home, _):
+            self.assertIsNotNone(self.chamar(home, "sudo apt update"))
+            self.assertIsNotNone(self.chamar(home, "rm -rf a"))
+            for comando in ("sudo rm -rf /var/www", "sudo rm -rf /", "sudo rm -rf x && cat .env"):
+                self.assertTrue(self.nega(self.chamar(home, comando)), comando)
+            self.assertIn("reset", self.chamar(home, "sudo rm -rf d && git reset --hard HEAD~1")["systemMessage"])
+
     def test_estado_ilegivel_nao_trava(self):
         with casa_falsa() as (home, _):
             (home / "estado.json").write_text("{quebrado", encoding="utf-8")
