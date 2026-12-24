@@ -883,6 +883,19 @@ class TestRegistroEmTempoLinear(unittest.TestCase):
                 self.assertIn(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], ("ask", "deny"), nome)
                 self.assertLess(gasto, 1.0, f"{nome}: {gasto:.2f}s")
 
+    def test_comando_encolhido_nao_vira_o_texto_do_registro(self):
+        # o hook encolhe opções muito longas para conferir de novo; o registro olha o comando original, onde o -S ainda está
+        S = "Zq9-fict1cia"
+        for cmd in (f"echo {S} | sudo -" + "S" * 300 + " reboot", f"echo {S} | sudo -S " + "a" * 300 + " reboot",
+                    f"echo {S} | sudo -S reboot " + "b" * 2500):
+            with casa_falsa() as (home, _):
+                r = rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(
+                    {"tool_name": "Bash", "tool_input": {"command": cmd}}),
+                    AVISO_RISCO_LOG=str(Path(home) / "log.txt"), AVISO_RISCO_ESTADO=str(Path(home) / "e.json"))
+                log = (Path(home) / "log.txt").read_text(encoding="utf-8")
+                self.assertNotIn(S, log + r.stdout, cmd[:40])
+                self.assertIn("oculto", log)
+
     def test_log_que_nao_grava_nao_impede_a_negacao(self):
         with casa_falsa() as (home, _):
             (Path(home) / "log-e-pasta").mkdir()  # abrir uma pasta para escrita falha

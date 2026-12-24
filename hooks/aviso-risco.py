@@ -114,9 +114,12 @@ LOG_S = 0.3
 _PENDENTES = []
 
 
+_ORIGINAL = [None]  # o comando como chegou: o hook confere uma versão encolhida, mas o registro olha sempre o original
+
+
 def registrar_depois(motivo, comando):
     if len(_PENDENTES) < 8:
-        _PENDENTES.append((motivo, comando))
+        _PENDENTES.append((motivo, _ORIGINAL[0] if _ORIGINAL[0] is not None else comando))
 
 
 def gravar_pendentes():
@@ -1719,6 +1722,7 @@ def decidir(dados):
     if not isinstance(ferramenta, str) or ferramenta.strip().lower() not in FERRAMENTAS:
         return None
     comando = comando_de(dados)
+    _ORIGINAL[0] = comando
     if len(comando) > LIMITE_COMANDO:
         registrar_depois(MSG_GRANDE, comando)
         return ("deny", MSG_GRANDE)
