@@ -148,6 +148,11 @@ def registrar(motivo, comando):
         # O_NONBLOCK: se o log for um cano (FIFO) sem leitor, abrir falha na hora em vez de esperar para sempre
         fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NONBLOCK", 0), 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
+            if hasattr(os, "fchmod"):  # registro antigo com permissão larga: aperta pelo descritor aberto (não pelo caminho)
+                try:
+                    os.fchmod(fd, 0o600)
+                except OSError:
+                    pass  # não é nosso: ainda assim o registro é gravado
             f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\t" + motivo + "\t" + c + "\n")
     except _PrazoDoLog:
         raise  # o alarme de gravar_pendentes vale para todos os registros juntos: nada aqui pode engoli-lo

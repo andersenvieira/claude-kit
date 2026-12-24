@@ -980,6 +980,23 @@ class TestPrazoTotalDosRegistrosPendentes(unittest.TestCase):
             self.assertLess(float(r.stdout.strip()), 0.1)
 
 
+class TestRegistroAntigoFicaPrivado(unittest.TestCase):
+    def test_log_com_permissao_larga_e_apertado_para_0600(self):
+        with casa_falsa() as (home, _):
+            arq = Path(home) / "log.txt"
+            arq.write_text("antigo\n", encoding="utf-8")
+            os.chmod(arq, 0o666)
+            antigo = hook.LOG
+            hook.LOG = arq
+            try:
+                hook.registrar("motivo", "rm -rf /")
+            finally:
+                hook.LOG = antigo
+            self.assertEqual(arq.stat().st_mode & 0o777, 0o600)
+            self.assertIn("antigo", arq.read_text(encoding="utf-8"))
+            self.assertIn("motivo", arq.read_text(encoding="utf-8"))
+
+
 class TestCredencialNaoVaiParaOLog(unittest.TestCase):
     """Achou forma de credencial: o comando inteiro sai do registro. Só valores fictícios."""
     S = "Zq9-fict1cia"
