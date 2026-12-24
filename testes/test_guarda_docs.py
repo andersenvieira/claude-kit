@@ -160,5 +160,61 @@ class TestAvisoDe12KB(unittest.TestCase):
         self.assertIn("12 KB", self.editar(f))
 
 
+class TestVariavelDeSegredoComValor(unittest.TestCase):
+    """`DB_PASSWORD=valor` (e *_SECRET, *_TOKEN, *_KEY) não entra em docs/; o nome sozinho e o que é só modelo passam."""
+    NEGA = (
+        "DB_PASSWORD=valor", "DB_PASSWORD=hunter2", "DB_PASSWORD='valor'", 'DB_PASSWORD="valor"',
+        "export DB_PASSWORD=valor", "`DB_PASSWORD=valor`", "DB_PASSWORD = valor", "DB_PASSWORD: valor",
+        "APP_SECRET=valor", "STRIPE_SECRET=abc", "GITHUB_TOKEN=abc", "API_TOKEN=abc", "APP_KEY=abc",
+        "AWS_SECRET_ACCESS_KEY=abc", "MAIL_PASSWORD=abc", "REDIS_PASSWORD=abc", "PASSWORD=abc",
+        "docker run -e DB_PASSWORD=valor app", "- DB_PASSWORD=valor\n- DB_USER=app", "DB_USER=app\nDB_PASSWORD=abc\n",
+        "APP_KEY=base64:abcdef", "DB_SENHA=abc",
+    )
+    PASSA = (
+        "DB_PASSWORD", "A variável DB_PASSWORD guarda a senha do banco.", "DB_PASSWORD=", "`DB_PASSWORD=`",
+        "DB_PASSWORD=\nDB_USER=app", "DB_PASSWORD=<sua-senha>", "DB_PASSWORD='<sua-senha>'", "DB_PASSWORD=***",
+        "DB_PASSWORD='***'", "DB_PASSWORD=[SENHA-FORA]", "DB_PASSWORD=${DB_PASSWORD}", "DB_PASSWORD=$SENHA",
+        "DB_PASSWORD=$(cat /run/secrets/db)", "DB_PASSWORD=\"\"", "DB_PASSWORD=...", "APP_KEY=", "APP_SECRET=<segredo>",
+        "GITHUB_TOKEN=<token>", "API_TOKEN=***", "MAX_TOKENS=4000", "TOKEN_TTL=3600", "SSH_KEY_PATH=/root/.ssh/id",
+        "PWD=/home/app", "DB_HOST=localhost\nDB_PORT=3306", "| DB_PASSWORD | senha do banco |",
+        "token = request.token", "password: o dono informa na instalação", "GITHUB_TOKEN={{ secrets.GITHUB_TOKEN }}",
+        "DB_PASSWORD=[oculto]", "DB_PASSWORD=xxxx",
+    )
+
+    def decisao(self, texto):
+        with casa_falsa() as (home, _):
+            docs = home / "docs"
+            docs.mkdir()
+            ti = {"file_path": str(docs / "a.md"), "content": texto + "\n"}
+            r = rodar(HOOK, home=home, entrada=json.dumps({"tool_name": "Write", "tool_input": ti}))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            if not r.stdout.strip().startswith("{\"hookSpecificOutput"):
+                return None
+            return json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"]
+
+    def test_variavel_de_segredo_com_valor_e_negada(self):
+        for texto in self.NEGA:
+            self.assertEqual(self.decisao(texto), "deny", texto)
+
+    def test_nome_sem_valor_e_modelo_passam(self):
+        for texto in self.PASSA:
+            self.assertIsNone(self.decisao(texto), texto)
+
+    def test_vale_tambem_em_edit_e_multiedit(self):
+        with casa_falsa() as (home, _):
+            docs = home / "docs"
+            docs.mkdir()
+            for ti, nome in (({"file_path": str(docs / "a.md"), "old_string": "x", "new_string": "DB_PASSWORD=valor"}, "Edit"),
+                             ({"file_path": str(docs / "a.md"), "edits": [{"old_string": "x", "new_string": "APP_KEY=abc"}]}, "MultiEdit")):
+                r = rodar(HOOK, home=home, entrada=json.dumps({"tool_name": nome, "tool_input": ti}))
+                self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny", nome)
+
+    def test_fora_de_docs_nao_muda(self):
+        with casa_falsa() as (home, _):
+            ti = {"file_path": str(home / "app" / ".env.example"), "content": "DB_PASSWORD=valor\n"}
+            r = rodar(HOOK, home=home, entrada=json.dumps({"tool_name": "Write", "tool_input": ti}))
+            self.assertEqual(r.stdout.strip(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

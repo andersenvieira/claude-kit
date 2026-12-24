@@ -31,6 +31,11 @@ SEGREDOS = [
     (r"-----BEGIN [A-Z ]*PRIVATE KEY-----", "chave privada"),
     (r"\b(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|re_[A-Za-z0-9]{20,})", "chave de API"),
     (r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?=[^\s`'\"]*\d)(?=[^\s`'\"]*[A-Za-z])[^\s`'\"]{12,}", "senha/token com valor"),
+    # Variável de ambiente (MAIUSCULAS) cujo nome termina em senha/segredo/chave, com valor de qualquer tamanho:
+    # DB_PASSWORD=valor, APP_SECRET=x, GITHUB_TOKEN=x, APP_KEY=x. Só `=` (ou `:` + espaço) na mesma linha. Passa: nome sem
+    # valor, `=` vazio, e modelo: <...>, [...], {...}, ${VAR}, $VAR, ***, ..., xxxx.
+    (r"\b[A-Z0-9_]*(?:PASSWORD|PASSWD|SENHA|SECRET|TOKEN|API_?KEY|_KEY)[ \t]*(?:=|:(?=[ \t]))[ \t]*[`'\"]?"
+     r"(?![xX]+(?:[`'\"\s]|\Z))[^\s`'\"<\[{$*.\u2026]", "variável de segredo com valor"),
 ]
 # Valor curto demais para ser negado sozinho; junto de dado pessoal, a pergunta esconderia a senha
 SENHA_CURTA = r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?=[^\s`'\"]*\d)[^\s`'\"]{4,}"
