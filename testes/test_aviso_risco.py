@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -816,6 +817,94 @@ class TestSenhaNaoVaiParaOLog(unittest.TestCase):
         for arq in sorted(HOOKS.glob("*.py")):
             if arq.name != "aviso-risco.py":
                 self.assertNotIn("AVISO_RISCO_LOG", arq.read_text(encoding="utf-8"), arq.name)
+
+
+def _adversarios(n):
+    """Comandos que fazem regex mal escrita andar em tempo quadrático; n = tamanho aproximado em caracteres."""
+    return {
+        "S-colado": "reboot # sudo -" + "S" * n + "_",
+        "S-solto": "reboot # sudo " + "-S " * (n // 3) + "_",
+        "sudos": "reboot # " + "sudo " * (n // 5),
+        "hifens": "reboot # sudo " + "-" * n + "_",
+        "hifens-e-letras": "reboot # sudo " + "-a" * (n // 2) + "_",
+        "std": "reboot # sudo " + "--std" * (n // 5),
+        "pipes": "reboot # " + "|" * n,
+        "pipes-su": "reboot # " + "| su " * (n // 5),
+        "urls": "reboot # " + "://a:" * (n // 4),
+        "senhas": "reboot # " + "password " * (n // 9),
+        "pwd-espacos": "reboot # pwd" + " " * n + "x",
+        "atribuicoes": "reboot # " + "AB=c " * (n // 5),
+        "palavra-longa": "reboot # " + "A" * n,
+        "chave-longa": "reboot # " + "KEY" * (n // 3) + "=",
+        "aspas": "reboot # " + "\"password\":" * (n // 11),
+        "bearer": "reboot # " + "bearer " * (n // 7),
+    }
+
+
+class TestRegistroEmTempoLinear(unittest.TestCase):
+    """O filtro do registro roda sobre o comando antes de qualquer decisão: tem de ser linear e nunca atrasar a negação."""
+
+    def test_mascarar_e_rapido_no_maior_comando_analisado(self):
+        for nome, cmd in _adversarios(hook.LIMITE_COMANDO - 100).items():
+            t0 = time.monotonic()
+            hook.mascarar(cmd)
+            gasto = time.monotonic() - t0
+            self.assertLess(gasto, 0.1, f"{nome}: {gasto:.2f}s")
+
+    def test_comando_acima_do_limite_nem_e_lido_pelo_filtro(self):
+        for nome, cmd in _adversarios(400_000).items():
+            t0 = time.monotonic()
+            texto = hook.mascarar(cmd)
+            self.assertLess(time.monotonic() - t0, 0.05, nome)
+            self.assertLess(len(texto), 200, nome)
+
+    def test_processo_nega_comando_grande_bem_abaixo_de_1s(self):
+        with casa_falsa() as (home, _):
+            for n in (100_000, 400_000):
+                for nome, cmd in _adversarios(n).items():
+                    t0 = time.monotonic()
+                    r = rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(
+                        {"tool_name": "Bash", "tool_input": {"command": cmd}}),
+                        AVISO_RISCO_LOG=str(Path(home) / "log.txt"), AVISO_RISCO_ESTADO=str(Path(home) / "e.json"))
+                    gasto = time.monotonic() - t0
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny", nome)
+                    self.assertLess(gasto, 1.0, f"{nome} {n}: {gasto:.2f}s")
+
+    def test_processo_nega_comando_de_16kb_com_sudo_e_hifens_abaixo_de_1s(self):
+        with casa_falsa() as (home, _):
+            for nome, cmd in _adversarios(hook.LIMITE_COMANDO - 100).items():
+                t0 = time.monotonic()
+                r = rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(
+                    {"tool_name": "Bash", "tool_input": {"command": cmd}}),
+                    AVISO_RISCO_LOG=str(Path(home) / "log.txt"), AVISO_RISCO_ESTADO=str(Path(home) / "e.json"))
+                gasto = time.monotonic() - t0
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], ("ask", "deny"), nome)
+                self.assertLess(gasto, 1.0, f"{nome}: {gasto:.2f}s")
+
+    def test_log_que_nao_grava_nao_impede_a_negacao(self):
+        with casa_falsa() as (home, _):
+            (Path(home) / "log-e-pasta").mkdir()  # abrir uma pasta para escrita falha
+            r = rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(
+                {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}),
+                AVISO_RISCO_LOG=str(Path(home) / "log-e-pasta"), AVISO_RISCO_ESTADO=str(Path(home) / "e.json"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_log_que_trava_nao_prende_o_hook(self):
+        if not hasattr(os, "mkfifo") or not hasattr(__import__("signal"), "setitimer"):
+            self.skipTest("sem fifo ou alarme")
+        with casa_falsa() as (home, _):
+            fifo = Path(home) / "log-fifo"
+            os.mkfifo(fifo)  # sem leitor, abrir para escrever bloqueia para sempre
+            t0 = time.monotonic()
+            r = rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(
+                {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}), timeout=10,
+                AVISO_RISCO_LOG=str(fifo), AVISO_RISCO_ESTADO=str(Path(home) / "e.json"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+            self.assertLess(time.monotonic() - t0, 1.0)
 
 
 class TestTetoEstouradoPedeRevisao(unittest.TestCase):

@@ -61,10 +61,27 @@ ARTISAN_CAMINHO_MAX = 200
 # Comando que recebe a senha por texto (no próprio comando, num cano ou num heredoc): sudo -S/--stdin, sshpass,
 # docker login --password-stdin, chpasswd. Nesses, o comando INTEIRO sai do log: a senha pode estar em qualquer
 # lugar (echo, printf com formato, <<<, heredoc, variável, antes de um ";"), então não se tenta achar onde.
+# Tempo: o filtro roda sobre o comando antes de qualquer decisão. Só buscas lineares (sem quantificador aninhado nem
+# "tudo até o fim" a cada partida) e, acima de LIMITE_COMANDO, o comando nem é lido: o log só diz que era grande.
 _SUDO = re.compile(r"\bsudo\b")
-_FLAG_STDIN = re.compile(r"(?<![\w-])(?:-[A-Za-z]*S[A-Za-z]*|--stdin)(?![\w-])")  # duas buscas simples: tempo linear
+# uma opção por vez ("-S", "-nS", "--stdin"): começa só depois de espaço/pontuação, então cada caractere é visto uma vez
+_OPCAO = re.compile(r"(?<![\w-])(--?)([A-Za-z][\w-]*)")
 _OUTRO_LE_SENHA = re.compile(r"\bsshpass\b|\bchpasswd\b|--password-stdin\b")
 MSG_OCULTO = "[comando oculto: leva senha no texto]"
+MSG_OCULTO_GRANDE = "[comando oculto: grande demais para o registro]"
+
+
+def _le_senha_do_teclado(texto):
+    """sudo com -S (sozinho ou junto de outras letras) ou --stdin (sudo aceita abreviar: --std, --stdi)."""
+    if not _SUDO.search(texto):
+        return False
+    for m in _OPCAO.finditer(texto):
+        traco, nome = m.groups()
+        if traco == "-" and "S" in nome:
+            return True
+        if traco == "--" and len(nome) >= 2 and "stdin".startswith(nome):
+            return True
+    return False
 
 
 def mascarar(texto):
@@ -72,7 +89,9 @@ def mascarar(texto):
     ocultado. Senão, esconde o valor de senha/token/chave que aparece em `chave=valor`, `chave valor` e `-pVALOR`."""
     if not isinstance(texto, str):
         texto = str(texto)
-    if (_SUDO.search(texto) and _FLAG_STDIN.search(texto)) or _OUTRO_LE_SENHA.search(texto):
+    if len(texto) > LIMITE_COMANDO:  # nem passa pelas buscas: o tempo não pode crescer com o tamanho
+        return MSG_OCULTO_GRANDE
+    if _le_senha_do_teclado(texto) or _OUTRO_LE_SENHA.search(texto):
         return MSG_OCULTO
     return _SEGREDO.sub(r"\1=[oculto]", texto)
 
@@ -88,6 +107,40 @@ def registrar(motivo, comando):
         os.chmod(LOG, 0o600)
     except Exception:
         pass  # o registro nunca pode travar a sessão
+
+
+# A decisão sai primeiro; o registro vem depois, com prazo próprio (LOG_S). Falha ou demora ao gravar nunca muda nem atrasa a negação.
+LOG_S = 0.3
+_PENDENTES = []
+
+
+def registrar_depois(motivo, comando):
+    if len(_PENDENTES) < 8:
+        _PENDENTES.append((motivo, comando))
+
+
+def gravar_pendentes():
+    """Grava o que a decisão deixou para o registro, com alarme de LOG_S (POSIX) e sem nunca levantar erro."""
+    try:
+        pendentes, _PENDENTES[:] = list(_PENDENTES), []
+        if not pendentes:
+            return
+        if hasattr(signal, "setitimer"):
+            def _alarme(signum, frame):
+                raise TimeoutError()
+            antigo = signal.signal(signal.SIGALRM, _alarme)
+            signal.setitimer(signal.ITIMER_REAL, LOG_S)
+            try:
+                for motivo, comando in pendentes:
+                    registrar(motivo, comando)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, antigo)
+        else:
+            for motivo, comando in pendentes:
+                registrar(motivo, comando)
+    except BaseException:
+        pass
 
 
 # Windows usa cp1252 por padrão: entrada/saída do hook sempre em UTF-8.
@@ -1285,7 +1338,7 @@ def _analisar_com_env(comando, cwd):
         return r
     motivo = _env_disfarcado(comando, cwd)
     if motivo:
-        registrar(motivo, comando)
+        registrar_depois(motivo, comando)
         return ("deny", motivo)
     return r
 
@@ -1501,19 +1554,19 @@ def _analisar(comando):
     if _decidido(r):  # se só pergunta, segue conferindo: o ok do dono não pode esconder um risco mais grave no mesmo comando
         return r
     if _copia_env_e_usa(sem_corpo_de_heredoc(comando, corpos), spans):
-        registrar(MSG_COPIA_ENV, comando)
+        registrar_depois(MSG_COPIA_ENV, comando)
         return ("deny", MSG_COPIA_ENV)
     if "aprovacoes" in comando and any(casa_fora_do_texto(rx, sem_corpo_de_heredoc(comando, corpos), spans)
                                        for rx in _ESCRITA_APROVACOES):
-        registrar(MSG_APROVACOES, comando)
+        registrar_depois(MSG_APROVACOES, comando)
         return ("deny", MSG_APROVACOES)
     if "botao-ok" in comando and _roda_o_botao(comando, spans):
-        registrar(MSG_BOTAO, comando)
+        registrar_depois(MSG_BOTAO, comando)
         return ("deny", MSG_BOTAO)
     if len(comando) > CAMINHO_MAX:
         curto = encolher(comando, spans, corpos)
         if max(len(t) for t in _SEPS.split(curto)) > TRECHO_MAX:
-            registrar(MSG_TRECHO, comando)
+            registrar_depois(MSG_TRECHO, comando)
             return ("deny", MSG_TRECHO)
         if curto != comando:
             spans2, corpos2 = trechos_de_texto(curto)
@@ -1652,7 +1705,7 @@ def _confere_bloqueio(cmd, spans, corpos):
     if not negar and not perguntas:
         return None
     motivo = negar or _junta(*(m + (f" ({CONSEQUENCIA[m]})" if m in CONSEQUENCIA else "") for m in perguntas))
-    registrar(motivo, cmd)
+    registrar_depois(motivo, cmd)
     return ("deny", motivo)
 
 
@@ -1667,12 +1720,12 @@ def decidir(dados):
         return None
     comando = comando_de(dados)
     if len(comando) > LIMITE_COMANDO:
-        registrar(MSG_GRANDE, comando)
+        registrar_depois(MSG_GRANDE, comando)
         return ("deny", MSG_GRANDE)
     try:
         return _com_prazo(_analisar_com_env, comando, dados.get("cwd") if isinstance(dados.get("cwd"), str) else None)
     except _Demorou:
-        registrar(MSG_DEMOROU, comando)
+        registrar_depois(MSG_DEMOROU, comando)
         return ("deny", MSG_DEMOROU)
 
 
@@ -1696,16 +1749,20 @@ def _so_na_primeira_vez(dados, r):
 
 def main():
     dados = ler_entrada()
-    r = _so_na_primeira_vez(dados, _sem_aviso_de_rm_na_sessao(dados, decidir(dados)))
-    if r is None:
-        return
-    if r[0] == "deny":
-        decisao, texto = resposta(r[1])
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-              "permissionDecision": decisao, "permissionDecisionReason": texto}},
-              ensure_ascii=False))
-    else:
-        print(json.dumps({"systemMessage": "⚠ " + r[1]}, ensure_ascii=False))
+    try:
+        r = _so_na_primeira_vez(dados, _sem_aviso_de_rm_na_sessao(dados, decidir(dados)))
+        if r is None:
+            return
+        if r[0] == "deny":
+            decisao, texto = resposta(r[1])
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                  "permissionDecision": decisao, "permissionDecisionReason": texto}},
+                  ensure_ascii=False))
+        else:
+            print(json.dumps({"systemMessage": "⚠ " + r[1]}, ensure_ascii=False))
+        sys.stdout.flush()  # a resposta já saiu; o registro vem depois e não pode atrasá-la
+    finally:
+        gravar_pendentes()
 
 
 if __name__ == "__main__":
