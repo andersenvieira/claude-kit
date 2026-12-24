@@ -7,6 +7,21 @@ description: Escrever e conferir o texto que o usuário lê na tela (rótulo, bo
 O texto da tela é parte do produto. Quem usa lê no celular, com pressa, e não quer manual.
 Esta skill vale junto com a `frontend` (o visual).
 
+## Teste do banco (antes de entregar cada texto)
+Pergunta: "o aplicativo do Nubank ou do Inter mostraria exatamente este texto?" Se não, reescreva.
+Português institucional: frase curta, palavra consagrada, sem gíria, sem fala de corredor e sem tradução ao pé da letra.
+Vale para tela, e-mail, painel interno e página feita para o dono. Guia e exemplos: o guia de textos da máquina, se existir.
+
+| Conversa de equipe (reprova) | Texto de produto |
+|---|---|
+| Fazendo agora, Rodando | Em andamento |
+| Terminou há pouco, Pronto | Concluída, Últimas 24 horas |
+| Parado, Sem sinal | Sem atualização |
+| Esperando você | Aguardando sua aprovação |
+| Último sinal | Última atividade |
+| Rodando comando | Execução de comando |
+| Deu erro, Não salvou | O fato: "Este CPF já está cadastrado." |
+
 ## Regras
 1. **Rótulo é um substantivo curto**: "Início", "Término", "Duração", "Valor", "Quadra", "Nome de exibição no painel".
    Nunca uma frase nem um verbo no lugar do substantivo ("termina", "começa" não são rótulo).
