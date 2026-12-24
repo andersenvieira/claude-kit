@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-from kit_situacao import GENERICAS, frentes_do_indice, ler, lista, norm
+from kit_situacao import GENERICAS, frentes_do_indice, ler, lista, norm, resumo_modelo
 
 PADRAO = {
     "dev": "~/dev",       # pasta com um projeto por subpasta
@@ -163,6 +163,18 @@ def _casa(apelido, texto_norm):
     return re.search(rf"(?<![a-z0-9]){padrao}(?![a-z0-9])", texto_norm) is not None
 
 
+# Começo de texto que o Claude Code entrega ao hook mas não foi o dono quem escreveu (outro agente, tarefa em
+# segundo plano, lembrete do sistema). Só vale no começo: fala do dono com um destes textos no meio segue valendo.
+COMECO_QUE_NAO_E_DO_DONO = ("another claude session sent a message", "<task-notification", "<cross-session-message",
+                            "<system-reminder", "[system notification")
+LIMITE_LINHA_CURTA = 350
+
+
+def fala_do_dono(texto):
+    """False se o texto começa como mensagem de outro agente ou do sistema (e não deve acionar o hook)."""
+    return not str(texto or "").lstrip().lower().startswith(COMECO_QUE_NAO_E_DO_DONO)
+
+
 def citados(texto, lista_projetos):
     """Projetos citados no texto pelo nome da pasta ou por um apelido (palavra inteira, sem acento).
     Palavras comuns demais (GENERICAS) não contam como apelido de projeto.
@@ -201,6 +213,40 @@ def faixa_falta(frente):
         return f"{rel} (arquivo não existe)"
     f = secao(frente["info"], "Falta")
     return f"{rel} l.{f[0]}-{f[1]}" if f else rel
+
+
+def linha_curta(p, frentes_citadas=()):
+    """Uma linha de até LIMITE_LINHA_CURTA caracteres para o hook: nome, pasta, onde parou, UMA frente e 'mais N'.
+    O resumo sai quando é o texto-modelo (ou se faltar espaço)."""
+    def monta(resumo):
+        partes = [f"[kit] {p['nome']}"]
+        if p["dev"]:
+            partes.append(f"dev {curto(p['dev'])}")
+        if p["prod"]:
+            partes.append(f"prod {curto(p['prod'])}")
+        if p["info"]:
+            c = p["info"]["campos"]
+            partes.append(f"parou em {c.get('atualizado', '?')} ({c.get('status', '?')})"
+                          + (f": {resumo}" if resumo else ""))
+            citadas = list(frentes_citadas)
+            fila = citadas + [f for f in p["frentes"] if f["status"] != "concluido" and f not in citadas]
+            if fila:
+                f = fila[0]
+                partes.append(f"frente {f['nome']} ({f['status']}, Falta em {faixa_falta(f)})"
+                              + (f" e mais {len(fila) - 1}" if len(fila) > 1 else ""))
+        else:
+            partes.append("sem docs/situacao.md")
+        if p.get("mesmo_repo"):
+            partes.append("mesmo repositório: " + ", ".join(p["mesmo_repo"]))
+        return " · ".join(partes)
+
+    resumo = ""
+    if p["info"] and not resumo_modelo(p["info"]["campos"].get("resumo")):
+        resumo = " ".join(str(p["info"]["campos"].get("resumo") or "").split())
+    for texto in (monta(resumo), monta("")):
+        if len(texto) <= LIMITE_LINHA_CURTA:
+            return texto
+    return texto[:LIMITE_LINHA_CURTA - 1] + "…"
 
 
 def linha(p, frentes_citadas=()):

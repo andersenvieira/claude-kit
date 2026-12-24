@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """UserPromptSubmit: quando o pedido cita um projeto (nome da pasta ou apelido), acrescenta UMA linha
-com onde ele fica (dev, produção, site), a situação e onde está o "Falta" de cada frente.
+curta (até 350 caracteres) com onde ele fica, onde parou e onde está o "Falta" de uma frente.
+Texto que não é do dono (mensagem de outro agente, aviso do sistema) não gera nada.
 Não cita projeto nenhum: não acrescenta nada. Custo: zero token de modelo; só lê arquivos pequenos.
 Precisa da pasta kit/ do kit ao lado da pasta hooks/ (~/.claude/kit)."""
 import json
@@ -27,10 +28,12 @@ def main():
     except Exception:
         return  # o hook nunca atrapalha o pedido
     try:
-        from kit_projetos import citados, linha, projetos
+        from kit_projetos import citados, fala_do_dono, linha_curta, projetos
+        if not fala_do_dono(texto):
+            return  # mensagem de outro agente ou do sistema: não cita projeto "pelo dono"
         achados, ambiguos = citados(texto, projetos())
         linhas = [f"[kit] '{a}' serve para {' e '.join(ns)}: pergunte qual antes de ler." for a, ns in ambiguos.items()]
-        linhas += [linha(p, fr) for p, fr in achados[:MAX_PROJETOS]]
+        linhas += [linha_curta(p, fr) for p, fr in achados[:MAX_PROJETOS]]
     except Exception:
         return
     if not linhas:

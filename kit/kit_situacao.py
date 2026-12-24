@@ -37,6 +37,11 @@ def norm(s):
     return "".join(c for c in s if unicodedata.category(c) != "Mn")
 
 
+def resumo_modelo(resumo):
+    """True se o resumo ainda é o texto-modelo '(1 linha: ...)' que `kit iniciar` e `kit frente` deixam."""
+    return str(resumo or "").lstrip().startswith("(1 linha")
+
+
 def apelido_invalido(palavra):
     """Motivo (texto curto) de a palavra não servir de apelido, ou None se serve. Só a palavra inteira comum
     é recusada: 'central da lfa' vale, 'central' sozinha não."""
