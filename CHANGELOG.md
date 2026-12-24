@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## 4.1
+Retomada com diário por projeto, menos aviso repetido e proteção melhor de senha. T5 a T10 de `docs/PLANO_4_1_RETOMADA.md` ficam para a próxima versão.
+- Hook novo `registro`: grava no diário do projeto o que mudou, com filtro de segredo e giro em 256 KB. Se o git demorar
+  mais de 0,5 s, desiste sem segurar a sessão.
+- `kit apelido`: dá um apelido ao projeto; apelido único decide qual é. Versões e cópias de trabalho não se confundem mais.
+- `projeto-citado` ignora texto que não é do dono, entrega linha curta e avisa quando o assunto é de outro projeto.
+- `botao-ok`: o clique em `Aprovar` grava em qualquer ordem de campos que a tela devolva (na 4.0 podia não gravar). Pergunta
+  `Ok:` fora do formato é negada antes de aparecer, com o que ajustar; `Aprovar` com observação não vale como ok.
+- `aviso-risco`: comando com senha, token ou chave reconhecida sai inteiro do registro; registro e estado só para o usuário
+  (0600). `rm` e `sudo` comuns avisam uma vez por sessão a cada 60 min; pergunta e negação continuam sempre. `/usr/bin/sudo` vale como `sudo`.
+- `guarda-docs` nega senha, token e `*_KEY` com valor em `docs/`; chave de índice ou pública, nome sem valor e modelo passam.
+  O aviso de 12 KB sai uma vez por arquivo e sessão. Texto grande não trava mais.
+- `guarda-producao` não confunde `->` e comparação entre aspas com gravação em arquivo.
+- Time: `dev` e `devops` com lista de ferramentas; `revisor-seg` sempre que tocar servidor; `qa` por categoria; teste do banco
+  na skill `texto-interface`.
+- Limites conhecidos: não testado em Windows real; `*_KEY` com caminho de arquivo (ex.: `SSH_KEY`) também é negado; `OK:` em
+  maiúsculas não é reconhecido como pergunta de ok.
+
 ## 4.0
 Versão definitiva: os hooks pedem consentimento na tela em vez de travar, e o dono não precisa do terminal.
 - `aviso-risco` com 3 respostas: o arriscado **pergunta** (botões), ler segredo é **negado com o caminho seguro** e o que
