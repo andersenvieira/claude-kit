@@ -1019,6 +1019,17 @@ class TestCredencialNaoVaiParaOLog(unittest.TestCase):
         "su - root <<< {s}", "echo {s} | sudo --std reboot", "echo {s} | sudo --stdi reboot", "echo {s} | sudo --stdin reboot",
         "password=\"uma senha com {s} e espaço\"", "senha='outra {s} com espaço'",
         "openssl enc -aes-256-cbc -pass pass:{s} -in a", "gpg --passphrase {s} -d a.gpg", "ssh-keygen -N {s} -f k",
+        # opções coladas, URL com token no caminho, e programas que recebem a senha por opção própria
+        "curl -su admin:{s} https://x.example/api", "curl -sSu admin:{s} https://x.example/api",
+        "curl -sSfLu admin:{s} https://x.example/api", "curl -su admin:{s}", "curl -u :{s} https://x.example/api",
+        "curl https://api.telegram.org/bot123456:{s}/sendMessage", "curl https://api.telegram.org/bot{s}/getMe",
+        "curl -s https://api.telegram.org/file/bot123456:{s}/a.jpg",
+        "curl -X POST https://hooks.slack.com/services/T000/B000/{s}", "curl https://discord.com/api/webhooks/123456/{s}",
+        "curl 'https://x.example/api?sig={s}'", "curl 'https://x.example/api?X-Amz-Signature={s}'",
+        "curl 'https://x.example/api?auth={s}'", "curl 'https://x.example/api?a=1&access_token={s}'",
+        "unzip -P {s} a.zip", "unzip -P{s} a.zip", "zip -P {s} a.zip f", "zip -rP {s} a.zip f", "unzip -o -P {s} a.zip",
+        "sqlcmd -S srv -U sa -P {s}", "sqlcmd -S srv -U sa -P{s} -Q 'select 1'",
+        "htpasswd -b .htpasswd u {s}", "htpasswd -nb u {s}", "htpasswd -bc f u {s}", "echo {s} | htpasswd -i f u",
     )
     VISIVEIS = (
         "systemctl restart nginx", "ssh -p 2222 host", "mkdir -pv /srv/x", "mkdir -p /srv/x", "grep -r \"password:\" docs",
@@ -1026,6 +1037,10 @@ class TestCredencialNaoVaiParaOLog(unittest.TestCase):
         "chmod -R 755 /srv/x", "export PATH=/usr/bin:$PATH", "DB_PASSWORD=$SENHA ./rodar.sh", "TOKEN=${TOKEN} ./x.sh",
         "echo oi | grep x", "ps aux | grep nginx", "sudo -u www-data ls /srv", "sudo -n systemctl status x",
         "ssh user@host 'uptime'", "curl https://x.example/a:b", "cp -p a b", "docker run -u 1000:1000 img",
+        "curl -s https://api.telegram.org/getMe", "curl -sS https://x.example/a:b", "curl -su", "zip -r a.zip f",
+        "unzip a.zip", "unzip -l a.zip", "unzip -p a.zip f", "sqlcmd -S srv -E -Q 'select 1'", "htpasswd -c f u",
+        "tar -xzf a.tgz", "ls -ltu", "curl -s https://hooks.slack.com/", "curl https://discord.com/channels/1/2",
+        "curl 'https://x.example/api?page=2&sort=asc'",
     )
 
     def test_cada_forma_de_credencial_sai_do_registro(self):
@@ -1036,6 +1051,13 @@ class TestCredencialNaoVaiParaOLog(unittest.TestCase):
     def test_comando_comum_continua_legivel(self):
         for cmd in self.VISIVEIS:
             self.assertEqual(hook.mascarar(cmd), cmd, cmd)
+
+    def test_trecho_do_usuario_senha_nao_cresce_com_o_tamanho(self):
+        # "-u" repetido sem ":" : antes cada início varria até o fim (quadrático); agora o usuário tem teto
+        for texto in (",-u" * 5300, ",-ua" * 4000, "x ,-u" + "a" * 15000, ",-su" * 4000, " -u" + "b" * 100 + ",-u" * 4000):
+            t0 = time.monotonic()
+            hook.mascarar(texto[:16000])
+            self.assertLess(time.monotonic() - t0, 0.05, texto[:12])
 
     def test_processo_nao_grava_a_credencial_nem_na_resposta(self):
         with casa_falsa() as (home, _):

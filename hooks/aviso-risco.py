@@ -79,9 +79,14 @@ _CREDENCIAL = re.compile(
     r"|://[^\s/@:]*:[^\s/@]*@"
     r"|(?:password|passwd|passphrase|secret|token|api[_-]?key|senha|pwd)[\"']?[ \t]*[:=][ \t]*(?!\$[\w{(])[\"']?[^\s\"']"
     r"|(?<![\w-])identified\s+(?:with\s+\w+\s+)?by\b|(?<![\w-])pass:\S"
-    r"|(?<![\w-])(?:-u|--user)[ \t=]?[\"']?[A-Za-z_][^\s:\"'@]*:[^\s\"']", re.IGNORECASE)
+    # -u/--user usuário:senha, também colado em outras opções (-su, -sSu); usuário com teto (sem ele cada "-u" varria até o fim)
+    r"|(?<![\w-])(?:-[a-z]{0,8}u|--user)[ \t=]?[\"']?(?:[A-Za-z_][^\s:\"'@]{0,63})?:[^\s\"']"
+    # URL com segredo no caminho (bot do Telegram, webhook do Slack/Discord) ou na consulta (assinatura, auth)
+    r"|api\.telegram\.org/(?:file/)?bot[\w:-]{4}|hooks\.slack\.com/(?:services|triggers|workflows)/\w|discord(?:app)?\.com/api/webhooks/\d"
+    r"|[?&](?:sig|signature|x-amz-signature|auth|credential)=[^\s&]", re.IGNORECASE)
 _BANCOS = frozenset(("redis-cli", "mysql", "mysqldump", "mysqladmin", "mariadb", "mongo", "mongosh", "mongodump",
                      "mongorestore", "psql", "pg_dump", "cqlsh"))
+_SENHA_EM_P_MAIUSCULO = frozenset(("unzip", "zip", "sqlcmd"))
 _OUTRO_LE_SENHA = re.compile(r"\bsshpass\b|\bchpasswd\b|--password-stdin\b")
 # "-pSENHA" colado, em comando que não é de banco: só vale se tiver algo além de letras minúsculas (senão é "-pv", "-pxf")
 _P_COLADO = re.compile(r"(?<![\w-])-p(?=\S*[^a-z\s])\S{4,}")
@@ -103,6 +108,10 @@ def _tem_credencial(texto):
                 return True
             if traco == "--" and len(nome) >= 2 and "stdin".startswith(nome):
                 return True
+    if palavras & _SENHA_EM_P_MAIUSCULO and any(traco == "-" and "P" in nome for traco, nome in opcoes):
+        return True  # unzip/zip -P senha, sqlcmd -P senha
+    if "htpasswd" in palavras and any(traco == "-" and ("b" in nome or "i" in nome) for traco, nome in opcoes):
+        return True  # htpasswd -b usuário senha (-i lê do cano)
     if ("su" in palavras or "passwd" in palavras) and ("|" in texto or "<" in texto):
         return True  # senha entrando por cano ou <<< em su/passwd
     curtas = {nome for traco, nome in opcoes if traco == "-"}
