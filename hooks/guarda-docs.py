@@ -33,9 +33,17 @@ SEGREDOS = [
     (r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?=[^\s`'\"]*\d)(?=[^\s`'\"]*[A-Za-z])[^\s`'\"]{12,}", "senha/token com valor"),
     # Variável de ambiente (MAIUSCULAS) cujo nome termina em senha/segredo/chave, com valor de qualquer tamanho:
     # DB_PASSWORD=valor, APP_SECRET=x, GITHUB_TOKEN=x, APP_KEY=x. Só `=` (ou `:` + espaço) na mesma linha. Passa: nome sem
-    # valor, `=` vazio, e modelo: <...>, [...], {...}, ${VAR}, $VAR, ***, ..., xxxx.
-    (r"\b[A-Z0-9_]*(?:PASSWORD|PASSWD|SENHA|SECRET|TOKEN|API_?KEY|_KEY)[ \t]*(?:=|:(?=[ \t]))[ \t]*[`'\"]?"
-     r"(?![xX]+(?:[`'\"\s]|\Z))[^\s`'\"<\[{$*.\u2026]", "variável de segredo com valor"),
+    # valor, `=` vazio, e modelo: <...>, [...], {...}, (...), ${VAR}, $VAR, ***, ..., xxxx, sua-/seu-/your-..., changeme,
+    # e a palavra que descreve o campo (obrigatório, string, opcional...). "_KEY" só vale na lista do que é segredo
+    # (API/APP/SECRET/ACCESS/PRIVATE/ENCRYPTION/SIGNING/MASTER/AUTH/JWT/HMAC): PRIMARY_KEY, CACHE_KEY,
+    # SORT_KEY passam. NOPASSWD (sudoers) não é senha; MAX_/MIN_/LIMIT_/COUNT_ no começo do nome é limite, não segredo.
+    (r"\b(?!(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|COUNT)_)[A-Z0-9_]*"
+     r"(?:PASSWORD|(?<!NO)PASSWD|SENHA|SECRET|TOKEN|(?:API|APP|SECRET|ACCESS|PRIVATE|ENCRYPTION|SIGNING|MASTER|AUTH|JWT|HMAC)_?KEY)"
+     r"[ \t]*(?:=|:(?=[ \t]))[ \t]*[`'\"]?"
+     r"(?![xX]+(?:[`'\"\s]|\Z))"
+     r"(?i:(?!(?:sua|seu|your|changeme|change-me|example|exemplo|placeholder|obrigat[óo]ri[oa]|opcional|string|texto"
+     r"|n[úu]mero|inteiro|required|optional|boolean|bool|integer|number|text|vazio|empty)(?![A-Za-z0-9])))"
+     r"[^\s`'\"<\[{($*.…]", "variável de segredo com valor"),
 ]
 # Valor curto demais para ser negado sozinho; junto de dado pessoal, a pergunta esconderia a senha
 SENHA_CURTA = r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?=[^\s`'\"]*\d)[^\s`'\"]{4,}"

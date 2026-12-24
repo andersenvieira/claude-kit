@@ -169,6 +169,10 @@ class TestVariavelDeSegredoComValor(unittest.TestCase):
         "AWS_SECRET_ACCESS_KEY=abc", "MAIL_PASSWORD=abc", "REDIS_PASSWORD=abc", "PASSWORD=abc",
         "docker run -e DB_PASSWORD=valor app", "- DB_PASSWORD=valor\n- DB_USER=app", "DB_USER=app\nDB_PASSWORD=abc\n",
         "APP_KEY=base64:abcdef", "DB_SENHA=abc",
+        "DB_PASSWORD=x1", "DB_PASSWORD: abc123", "export DB_PASSWORD=x1", "`DB_PASSWORD=x1`", "DB_PASSWORD='x1'",
+        'DB_PASSWORD="x1"', "DB_PASSWORD=senha", "PGPASSWORD=abc", "SECRET_KEY=abc", "ACCESS_KEY=abc", "PRIVATE_KEY=abc",
+        "ENCRYPTION_KEY=abc", "JWT_SECRET=abc", "ADMIN_TOKEN=abc", "DB_PASSWORD=123456", "TOKEN=abc123",
+        "STRIPE_API_KEY=abc", "AWS_ACCESS_KEY=abc", "- DB_PASSWORD=x1", "env: DB_PASSWORD=x1",
     )
     PASSA = (
         "DB_PASSWORD", "A variável DB_PASSWORD guarda a senha do banco.", "DB_PASSWORD=", "`DB_PASSWORD=`",
@@ -179,6 +183,12 @@ class TestVariavelDeSegredoComValor(unittest.TestCase):
         "PWD=/home/app", "DB_HOST=localhost\nDB_PORT=3306", "| DB_PASSWORD | senha do banco |",
         "token = request.token", "password: o dono informa na instalação", "GITHUB_TOKEN={{ secrets.GITHUB_TOKEN }}",
         "DB_PASSWORD=[oculto]", "DB_PASSWORD=xxxx",
+        # texto comum de documento (achados do qa): sudoers, colunas, tipos, modelos
+        "NOPASSWD: ALL", "NOPASSWD = ...", "usuario ALL=(ALL) NOPASSWD: ALL", "%sudo ALL=(ALL:ALL) NOPASSWD:ALL",
+        "PRIMARY_KEY=id", "FOREIGN_KEY: id", "CACHE_KEY=users", "SORT_KEY=ts", "MAX_TOKEN=100", "MIN_TOKEN=5",
+        "CSRF_TOKEN: obrigatório", "PASSWORD: obrigatório", "TOKEN: string", "TOKEN: opcional", "PASSWORD: required",
+        "API_KEY=sua-chave-aqui", "API_KEY=changeme", "API_KEY=seu-token", "DB_PASSWORD=your-password",
+        "DB_PASSWORD=(vazio)", "DB_PASSWORD=(sem senha)", "PARTITION_KEY=id",
     )
 
     def decisao(self, texto):
