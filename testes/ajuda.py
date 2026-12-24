@@ -1,5 +1,6 @@
 """Apoio dos testes: pastas do repositório, HOME falso e execução de scripts. Só biblioteca padrão.
 Nenhum teste toca o ~/.claude real: tudo roda num HOME temporário (HOME e USERPROFILE)."""
+import atexit
 import contextlib
 import hashlib
 import os
@@ -8,6 +9,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# O hook aviso-risco lê o registro e o estado ao ser carregado: sem isto, um teste que o carrega e roda um comando
+# arriscado grava no ~/.claude/state real. Todo arquivo de teste importa este módulo (como `ajuda` ou `testes.ajuda`).
+_ISOLADO = tempfile.mkdtemp(prefix="kit-teste-registro-")
+os.environ.setdefault("AVISO_RISCO_LOG", os.path.join(_ISOLADO, "bloqueios.log"))
+os.environ.setdefault("AVISO_RISCO_ESTADO", os.path.join(_ISOLADO, "estado-sudo.json"))
+atexit.register(shutil.rmtree, _ISOLADO, True)
 
 RAIZ = Path(__file__).resolve().parent.parent
 HOOKS = RAIZ / "hooks"
