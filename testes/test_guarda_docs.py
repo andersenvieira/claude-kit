@@ -235,5 +235,39 @@ class TestVariavelDeSegredoComValor(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), "")
 
 
+class TestTempoLinear(unittest.TestCase):
+    """Texto grande e hostil nao pode passar dos 5 s do hook (estourou, a escrita passaria sem conferir)."""
+
+    def tempo(self, texto):
+        with casa_falsa() as (home, _):
+            docs = home / "docs"
+            docs.mkdir()
+            ti = {"file_path": str(docs / "a.md"), "content": texto}
+            t = time.monotonic()
+            r = rodar(HOOK, home=home, entrada=json.dumps({"tool_name": "Write", "tool_input": ti}))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return time.monotonic() - t, r.stdout
+
+    def test_100_kb_e_400_kb_de_formas_hostis_em_menos_de_2_s(self):
+        formas = {"token=": "token=", "token= e valor sem digito": "token=aaaa", "password: ": "password: ", "senha=": "senha=",
+                  "secret e espacos": "secret" + " " * 20, "api_key": "api_key=", "variavel": "A_" * 8 + "TOKEN=x ",
+                  "chave": "_KEY", "sem separador": "A_B ", "cpf junto": "token=a 123.456.789-09 "}
+        for nome, trecho in formas.items():
+            for tamanho in (100_000, 400_000):
+                with self.subTest(nome, tamanho=tamanho):
+                    seg, _ = self.tempo((trecho * (tamanho // len(trecho) + 1))[:tamanho] + "\n")
+                    self.assertLess(seg, 2.0)
+
+    def test_cpf_com_token_hostil_e_senha_curta_em_menos_de_2_s(self):
+        seg, saida = self.tempo("token=" * 20000 + " CPF 123.456.789-09\n")
+        self.assertLess(seg, 2.0)
+
+    def test_o_que_era_negado_continua_negado(self):
+        for texto in ("token=a1b2c3d4e5f6g7h8", "password: Abcdef123456", "senha = x1y2z3w4v5u6t7", "api_key=sk12abc34def56g"):
+            with self.subTest(texto):
+                _, saida = self.tempo(texto + "\n")
+                self.assertEqual(json.loads(saida)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+
 if __name__ == "__main__":
     unittest.main()

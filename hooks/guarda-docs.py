@@ -50,7 +50,9 @@ def _isento(m):
 SEGREDOS = [
     (r"-----BEGIN [A-Z ]*PRIVATE KEY-----", "chave privada"),
     (r"\b(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|re_[A-Za-z0-9]{20,})", "chave de API"),
-    (r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?=[^\s`'\"]*\d)(?=[^\s`'\"]*[A-Za-z])[^\s`'\"]{12,}", "senha/token com valor"),
+    # Linear: o valor é lido de uma vez e o dígito e a letra são conferidos depois (lookahead a cada "token=" era quadrático).
+    (r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?P<v>[^\s`'\"]{12,})",
+     "senha/token com valor", lambda m: not (re.search(r"\d", m.group("v")) and re.search(r"[A-Za-z]", m.group("v")))),
     # Variável de ambiente (MAIUSCULAS) cujo nome termina em senha/segredo/chave, com valor de qualquer tamanho:
     # DB_PASSWORD=valor, APP_SECRET=x, GITHUB_TOKEN=x, STRIPE_KEY=x. Só `=` (ou `:` + espaço) na mesma linha. Passa: nome sem
     # valor, `=` vazio e modelo: <...>, [...], {...}, (...), ${VAR}, $VAR, ***, ..., xxxx. Mais três isenções, decididas em
@@ -63,7 +65,11 @@ SEGREDOS = [
      "variável de segredo com valor", lambda m: _isento(m)),
 ]
 # Valor curto demais para ser negado sozinho; junto de dado pessoal, a pergunta esconderia a senha
-SENHA_CURTA = r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?=[^\s`'\"]*\d)[^\s`'\"]{4,}"
+SENHA_CURTA = r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?P<v>[^\s`'\"]{4,})"
+
+
+def _senha_curta(texto):
+    return any(re.search(r"\d", m.group("v")) for m in re.finditer(SENHA_CURTA, texto))
 PII = [
     (r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b", "CPF"),
     (r"(?<!\d)(?:\+?55\s?)?\(?\d{2}\)?\s?9\d{4}[-\s]?\d{4}(?!\d)", "telefone pessoal"),
@@ -174,7 +180,7 @@ def avaliar(dados, hoje=None):
         if any(not (isento and isento[0](m)) for m in re.finditer(padrao, novo)):
             return ("deny", rotulo + " no texto novo de " + Path(caminho).name + ". Tire do documento; segredo vai pro cofre.")
     pessoal = next((rotulo for padrao, rotulo in PII if re.search(padrao, novo)), None)
-    if pessoal and re.search(SENHA_CURTA, novo):
+    if pessoal and _senha_curta(novo):
         return ("deny", pessoal + " e senha no texto novo de " + Path(caminho).name + ". Tire a senha; segredo vai pro cofre.")
     arq = Path(caminho)
     existe = arq.is_file()
