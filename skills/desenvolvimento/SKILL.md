@@ -35,9 +35,9 @@ O gerente (sessão principal) conduz. Cada etapa tem um dono e um critério de s
 | Ajuste: não muda regra, dinheiro, dado, acesso nem servidor | gerente (ou `dev`, se for longo) | `qa`, só a parte mexida, 1 rodada |
 | Regra ou tela nova | `analista` escreve a regra, `dev` faz | `qa` completo |
 | Risco: dinheiro, dado, login, permissão, entrada externa | `dev` (`analista`, se a regra muda) | `qa` completo **e** `revisor-seg` |
-| Servidor ou produção | `devops`, com backup e ok do dono | `qa` antes, se há código; `revisor-seg`, se muda acesso ou rede; gerente repete a prova depois |
+| Servidor ou produção | `devops`, com backup e ok do dono | `qa` antes, se há código; `revisor-seg`; gerente repete a prova depois |
 
-Correção: segunda rodada só do que foi corrigido. Falhou de novo, pare e leve a escolha ao dono.
+Correção: a segunda rodada confere só o corrigido, com a suíte como prova final. O mesmo ponto falhou duas vezes: não remende, redesenhe ou tire o trecho. Terceira reprovação seguida: leve ao dono.
 
 ## Regras
 - Ajuste (ver "Quando chamar cada um"): o gerente faz e o `qa` valida. Pule 1, 2 e 3 da tabela, mas siga os 6 passos do padrão de mudança.
@@ -47,7 +47,7 @@ Correção: segunda rodada só do que foi corrigido. Falhou de novo, pare e leve
 - Publicou: o `devops` cria a tag de versão (`v1.4.0`: o 1º número para mudança que quebra, o 2º para funcionalidade,
   o 3º para correção) e uma linha no `CHANGELOG.md`.
 - Devs em paralelo só com arquivos diferentes; no mesmo repositório, use `isolation: "worktree"` no Agent.
-- QA reprovou: a falha volta para o mesmo dev com a prova do QA. Três reprovações seguidas: pare e leve ao dono.
+- QA reprovou: a falha volta para o mesmo dev com a prova do QA.
 - Ninguém sai do escopo da tarefa. Achou outro problema: anote para o gerente, não conserte junto.
 - Agente pediu decisão de produto: o gerente leva ao dono com a resposta recomendada.
 
