@@ -1127,6 +1127,27 @@ class TestCaminhoAntesDoEnvoltorio(unittest.TestCase):
         self.assertEqual(classificar("/usr/bin/sudo ls"), AVISA)
         self.assertEqual(classificar("sudo ls"), AVISA)
 
+    def test_pasta_env_de_virtualenv_nao_e_o_comando_env(self):
+        # "env/bin/python" é o ambiente virtual, não o envoltório env: o reboot ali é só o nome de um arquivo/teste
+        for cmd in ("env/bin/python reboot.py", "~/p/env/bin/pytest -k reboot", "./env/bin/python reboot.py",
+                    "venv/bin/python reboot.py", "env/bin/pytest -k shutdown", "/srv/app/env/bin/python manage.py reboot_fila"):
+            with self.subTest(cmd):
+                self.assertEqual(classificar(cmd), PASSA, cmd)
+
+    def test_env_de_verdade_continua_envoltorio(self):
+        for cmd in ("env reboot", "/usr/bin/env reboot", "env FOO=1 reboot", "FOO=1 env reboot"):
+            with self.subTest(cmd):
+                self.assertEqual(classificar(cmd), BLOQUEIA, cmd)
+
+    def test_sudo_com_caminho_e_destrutivo_de_disco_como_o_sudo_solto(self):
+        for cmd in ("sudo fdisk /dev/sda", "sudo parted /dev/sda mklabel gpt", "sudo mkfs.ext4 /dev/sdb1",
+                    "sudo -u root dd if=/dev/zero of=/dev/sda", "sudo wipefs -a /dev/sda", "sudo shred /dev/sda"):
+            with self.subTest(cmd):
+                self.assertEqual(classificar(cmd), BLOQUEIA, cmd)
+                for pref in ("/usr/bin/sudo", "/bin/sudo", "FOO=1 /usr/bin/sudo"):
+                    outro = cmd.replace("sudo", pref, 1)
+                    self.assertEqual(classificar(outro), BLOQUEIA, outro)
+
     def test_caminho_longo_antes_do_envoltorio_e_rapido(self):
         t = time.monotonic()
         for cmd in ("/" + "a/" * 55 + "sudo reboot", "x " * 3000 + "/usr/bin/" * 400 + "sudo", "/usr/bin/" * 1500 + "x"):
