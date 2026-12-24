@@ -10,17 +10,23 @@ Também pede ok para dado pessoal (CPF, telefone) no texto novo: pode ser o cont
 
 Kit roteamento F1. NEGA: segredo no texto novo; Write sobre
 ESTADO_*.md que já existe (use Edit); `assunto:` diferente do que já está no arquivo; Edit que
-acrescenta um 2º `ultimo:` num ESTADO (assunto misturado). SÓ AVISA: arquivo > 12 KB, `ultimo:` com
-data futura.
+acrescenta um 2º `ultimo:` num ESTADO (assunto misturado). SÓ AVISA: arquivo > 12 KB (uma vez por arquivo e
+sessão), `ultimo:` com data futura.
 """
 import datetime
 import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 LIMITE = 12 * 1024
+# Aviso de 12 KB: uma vez por arquivo e por sessão. Estado pequeno: sessão some em 1 dia, no máximo 50 arquivos por sessão.
+# Para o teste: GUARDA_DOCS_ESTADO=<arquivo>.
+ESTADO = Path(os.environ.get("GUARDA_DOCS_ESTADO") or (Path.home() / ".claude/state/guarda-docs-avisos.json"))
+ESTADO_TTL_S = 24 * 3600
+ESTADO_MAX_ARQUIVOS = 50
 SEGREDOS = [
     (r"-----BEGIN [A-Z ]*PRIVATE KEY-----", "chave privada"),
     (r"\b(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|re_[A-Za-z0-9]{20,})", "chave de API"),
@@ -65,6 +71,49 @@ def protegido(caminho):
     return False
 
 
+def _estado():
+    """{sessão: {"t": hora, "a": [arquivos]}} sem as sessões velhas e sem o que estiver fora do formato."""
+    try:
+        bruto = json.loads(ESTADO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    agora = time.time()
+    if not isinstance(bruto, dict):
+        return {}
+    return {s: v for s, v in bruto.items() if isinstance(v, dict) and isinstance(v.get("t"), (int, float))
+            and agora - v["t"] < ESTADO_TTL_S and isinstance(v.get("a"), list)}
+
+
+def _sessao(dados):
+    s = dados.get("session_id")
+    return s if isinstance(s, str) and re.fullmatch(r"[\w.-]{1,120}", s) else ""
+
+
+def _ja_avisou_tamanho(dados, arquivo):
+    s = _sessao(dados)
+    return bool(s) and arquivo in _estado().get(s, {}).get("a", [])
+
+
+def _marcar_tamanho(dados, arquivo):
+    """Grava que o aviso de tamanho deste arquivo já saiu nesta sessão. Sem sessão ou com erro: só avisa de novo."""
+    s = _sessao(dados)
+    if not s:
+        return
+    try:
+        estado = _estado()
+        item = estado.setdefault(s, {"t": time.time(), "a": []})
+        if arquivo not in item["a"] and len(item["a"]) < ESTADO_MAX_ARQUIVOS:
+            item["a"].append(arquivo)
+        item["t"] = time.time()
+        ESTADO.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ESTADO.with_name(ESTADO.name + ".tmp")
+        tmp.write_text(json.dumps(estado), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, ESTADO)
+    except Exception:
+        pass
+
+
 def textos(ti, nome):
     if nome == "Write":
         return [ti.get("content") or ""]
@@ -104,8 +153,10 @@ def avaliar(dados, hoje=None):
     avisos = []
     atual = arq.read_text(encoding="utf-8", errors="replace") if existe else ""
     tam = len(novo.encode()) if nome == "Write" else len(atual.encode()) + len(novo.encode()) - len((ti.get("old_string") or "").encode())
-    if tam > LIMITE:
-        avisos.append("%s passa de 12 KB (%d KB): divida ou enxugue" % (arq.name, tam // 1024))
+    chave_tamanho = os.path.realpath(caminho)
+    aviso_tamanho = "%s passa de 12 KB (%d KB): divida ou enxugue" % (arq.name, tam // 1024)
+    if tam > LIMITE and not _ja_avisou_tamanho(dados, chave_tamanho):
+        avisos.append(aviso_tamanho)
     hoje = hoje or datetime.date.today()
     for d, m in re.findall(r"(?m)^ultimo:\s*(\d{1,2})/(\d{1,2})", novo):
         try:
@@ -125,6 +176,8 @@ def avaliar(dados, hoje=None):
             return ("deny", "%s já tem `ultimo:`; um 2º indica assunto misturado. Atualize o `ultimo:` existente ou crie ESTADO próprio." % arq.name)
     if pessoal:  # por último: o que é negado acima não vira pergunta
         return ("ask", pessoal + " no texto novo de " + arq.name + ". Aprove só se for público (ex.: contato da empresa).")
+    if aviso_tamanho in avisos:
+        _marcar_tamanho(dados, chave_tamanho)
     return ("warn", "; ".join(avisos)) if avisos else None
 
 

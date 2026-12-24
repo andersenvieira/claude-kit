@@ -19,10 +19,12 @@ import fnmatch
 import json
 import os
 import re
+import posixpath
 import shlex
 import signal
 import stat
 import sys
+import tempfile
 import time
 from bisect import bisect_left, bisect_right
 from pathlib import Path
@@ -1293,6 +1295,87 @@ def _avisou_sudo_agora(sessao):
     return False
 
 
+# Os dois avisos de `rm` recursivo (só avisos: nenhuma pergunta nem negação muda) ficam calados quando o comando é
+# SÓ um `rm` e todo alvo é caminho completo dentro da pasta temporária desta sessão (<tmp>/claude-<uid>/<qualquer>/<sessão>/...).
+# Na dúvida (variável, "..", atalho para fora, outro comando junto, a própria pasta), o aviso continua.
+MSGS_RM = frozenset(("comando apaga arquivos recursivamente sem confirmação — revise antes de rodar: rm -rf",
+                     "rm recursivo — revise antes de rodar (flags separadas ou longas também)"))
+_SO_PALAVRAS = re.compile(r"[\w.,:=+@%/ \"'-]+\Z")  # sem $ ` ; & | ( ) < > * ? [ ] { } ~ # ! \ nem quebra de linha
+_FLAG_RM = re.compile(r"-[rRfvdiI]+\Z")
+_SESSAO = re.compile(r"[\w.-]{1,120}\Z")
+
+
+def _raiz_temporaria():
+    return Path(tempfile.gettempdir()) / f"claude-{os.getuid()}"
+
+
+def _pastas_da_sessao(sessao):
+    """Pastas <tmp>/claude-<uid>/<qualquer>/<sessão> que existem de verdade. A raiz tem de ser do próprio usuário e não ser atalho."""
+    raiz = _raiz_temporaria()
+    st = os.lstat(raiz)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        return []
+    achadas = []
+    with os.scandir(raiz) as it:
+        for sub in it:
+            cand = os.path.join(sub.path, sessao)
+            if sub.is_dir(follow_symlinks=False) and os.path.isdir(cand) and not os.path.islink(cand):
+                achadas.append(cand)
+    return achadas
+
+
+def _rm_na_pasta_da_sessao(dados):
+    sessao, comando = dados.get("session_id"), comando_de(dados).strip()
+    ferramenta = dados.get("tool_name")
+    if os.name == "nt" or not (isinstance(ferramenta, str) and ferramenta.strip().lower() == "bash"):
+        return False
+    if not isinstance(sessao, str) or not _SESSAO.match(sessao) or sessao.strip(".") == "":
+        return False
+    if not comando or not _SO_PALAVRAS.match(comando):
+        return False
+    palavras = shlex.split(comando)
+    if not palavras or palavras[0] != "rm":
+        return False
+    alvos, recursivo, so_alvos = [], False, False
+    for p in palavras[1:]:
+        if not so_alvos and p == "--":
+            so_alvos = True
+        elif not so_alvos and p.startswith("-"):
+            if p in ("--recursive", "--force", "--verbose"):
+                recursivo = recursivo or p == "--recursive"
+            elif _FLAG_RM.match(p):
+                recursivo = recursivo or "r" in p.lower()
+            else:
+                return False  # opção que não conheço
+        else:
+            alvos.append(p)
+    if not recursivo or not alvos:
+        return False
+    pastas = _pastas_da_sessao(sessao)
+    for alvo in alvos:
+        if not alvo.startswith("/") or ".." in alvo.split("/"):
+            return False
+        n = posixpath.normpath(alvo)
+        pasta = next((c for c in pastas if n.startswith(c + "/")), None)
+        if pasta is None or not os.path.realpath(n).startswith(os.path.realpath(pasta) + os.sep):
+            return False  # fora da pasta da sessão, ou atalho que sai dela
+    return bool(alvos)
+
+
+def _sem_aviso_de_rm_na_sessao(dados, r):
+    """Tira só o aviso de `rm` recursivo do que está na pasta temporária da sessão; outro aviso do mesmo comando fica."""
+    if not (r and r[0] == "warn" and r[1] in MSGS_RM):
+        return r
+    try:
+        calar = _rm_na_pasta_da_sessao(dados)
+    except Exception:
+        calar = False  # na dúvida, avisa
+    if not calar:
+        return r
+    outro = next((m for m in avisos(comando_de(dados)) if m not in MSGS_RM), None)
+    return ("warn", outro) if outro else None
+
+
 def ler_entrada():
     try:
         return json.load(sys.stdin)
@@ -1584,7 +1667,7 @@ def _so_na_primeira_vez(dados, r):
 
 def main():
     dados = ler_entrada()
-    r = _so_na_primeira_vez(dados, decidir(dados))
+    r = _so_na_primeira_vez(dados, _sem_aviso_de_rm_na_sessao(dados, decidir(dados)))
     if r is None:
         return
     if r[0] == "deny":

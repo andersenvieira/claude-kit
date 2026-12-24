@@ -838,5 +838,123 @@ class TestArtisanPeloSailEPeloDocker(unittest.TestCase):
             self.assertNotEqual(classificar(c), BLOQUEIA, c)
 
 
+SESSAO = "aaaa1111-bbbb-2222-cccc-333333333333"
+OUTRA = "dddd4444-eeee-5555-ffff-666666666666"
+
+
+class TestRmNaPastaDaSessao(unittest.TestCase):
+    """O aviso de `rm` recursivo some só quando TODOS os alvos são caminho completo dentro da pasta temporária desta
+    sessão e o comando é só o `rm`. Qualquer dúvida mantém o aviso. Pergunta e negação não mudam."""
+
+    def setUp(self):
+        self._cm = casa_falsa()
+        self.home, _ = self._cm.__enter__()
+        self.tmp = self.home / "tmp"
+        self.raiz = self.tmp / f"claude-{os.getuid()}"
+        self.sessao = self.raiz / "-pasta-do-projeto" / SESSAO
+        (self.sessao / "scratchpad" / "h2").mkdir(parents=True)
+        (self.raiz / "-pasta-do-projeto" / OUTRA).mkdir()
+        (self.home / "fora").mkdir()
+        self.S = str(self.sessao / "scratchpad")
+
+    def tearDown(self):
+        self._cm.__exit__(None, None, None)
+
+    def saida(self, comando, sessao=SESSAO, ferramenta="Bash", **env):
+        dados = {"tool_name": ferramenta, "tool_input": {"command": comando}, "cwd": str(self.home)}
+        if sessao:
+            dados["session_id"] = sessao
+        env.setdefault("TMPDIR", self.tmp)
+        r = rodar(HOOKS / "aviso-risco.py", home=self.home, entrada=json.dumps(dados), **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def calado(self, comando, **kw):
+        self.assertEqual(self.saida(comando, **kw), "", comando)
+
+    def avisa(self, comando, **kw):
+        out = self.saida(comando, **kw)
+        self.assertIn("systemMessage", out, comando)
+        self.assertNotIn("permissionDecision", out, comando)
+
+    def test_apagar_dentro_da_pasta_da_sessao_fica_calado(self):
+        S = self.S
+        for c in (f"rm -rf {S}/h2", f"rm -r -f {S}/h2 {S}/a", f"rm -fr {S}/h2/", f'rm -rf "{S}/com espaço"',
+                  f"rm --recursive --force {S}/h2", f"rm -rf -- {S}/h2", f"rm -rf {S}/nao-existe", f"rm -rf {self.sessao}/outro"):
+            self.calado(c)
+
+    def test_variavel_ponto_ponto_e_caminho_relativo_continuam_avisando(self):
+        S = self.S
+        for c in (f"rm -rf $TMPDIR/h2", f"rm -rf {S}/$X", f'rm -rf "{S}/${{X}}"', f"rm -rf {S}/*", f"rm -rf {S}/h?",
+                  f"rm -rf {S}/../x", f"rm -rf {S}/h2/..", f"rm -rf {S}/h2/../../x", "rm -rf h2", "rm -rf ./h2",
+                  f"rm -rf ~/x", f"rm -rf {S}/{{a,b}}", f"rm -rf `echo {S}/x`", f"rm -rf $(echo {S}/x)"):
+            self.avisa(c)
+
+    def test_atalho_para_fora_continua_avisando(self):
+        S = self.S
+        try:
+            os.symlink(self.home / "fora", self.sessao / "scratchpad" / "saida")
+            os.symlink(self.home / "fora", self.sessao / "scratchpad" / "h2" / "saida2")
+        except OSError:
+            self.skipTest("sem link simbólico")
+        for c in (f"rm -rf {S}/saida", f"rm -rf {S}/saida/x", f"rm -rf {S}/h2/saida2/x"):
+            self.avisa(c)
+
+    def test_varios_alvos_um_fora_continua_avisando(self):
+        S = self.S
+        for c in (f"rm -rf {S}/h2 /tmp/x", f"rm -rf {S}/h2 {self.home}/fora", f"rm -rf {S}/h2 {self.raiz}",
+                  f"rm -rf {S}/h2 x", f"rm -rf /tmp/x {S}/h2"):
+            self.avisa(c)
+
+    def test_comando_encadeado_ou_com_outra_coisa_continua_avisando(self):
+        S = self.S
+        for c in (f"rm -rf {S}/h2 && ls", f"cd {S} && rm -rf h2", f"rm -rf {S}/h2; echo ok", f"ls | rm -rf {S}/h2",
+                  f"rm -rf {S}/h2 > /dev/null", f"echo x\nrm -rf {S}/h2", f"rm -rf {S}/h2 &", f"sudo rm -rf {S}/h2",
+                  f"X=1 rm -rf {S}/h2", f"\\rm -rf {S}/h2", f"bash -c 'rm -rf {S}/h2'", f"xargs rm -rf {S}/h2",
+                  f"rm -rf {S}/h2 --no-preserve-root", f"rm -rf {S}/h2 # {S}/x"):
+            self.assertNotEqual(self.saida(c), "", c)
+
+    def test_a_propria_raiz_temporaria_e_parecidas_continuam_avisando(self):
+        r, s = self.raiz, self.sessao
+        for c in (f"rm -rf {r}", f"rm -rf {r}/", f"rm -rf {r}/-pasta-do-projeto", f"rm -rf {s}", f"rm -rf {s}/",
+                  f"rm -rf {s}/.", f"rm -rf {self.tmp}", f"rm -rf {r}-outro/-p/{SESSAO}/x",
+                  f"rm -rf {r}/-pasta-do-projeto/{SESSAO}x/a", f"rm -rf {r}/-pasta-do-projeto/{OUTRA}/a",
+                  f"rm -rf {r}/{SESSAO}/a", f"rm -rf {r}/-a/-b/{SESSAO}/a", f"rm -rf /{str(s)[1:]}x/a",
+                  f"rm -rf /{str(s)}/a", f"rm -rf {str(s).replace('/', '//', 1)}/a"):
+            self.avisa(c)
+
+    def test_sem_sessao_conhecida_ou_com_raiz_estranha_continua_avisando(self):
+        S = self.S
+        self.avisa(f"rm -rf {S}/h2", sessao="")
+        self.avisa(f"rm -rf {S}/h2", sessao=OUTRA)
+        self.avisa(f"rm -rf {S}/h2", sessao="..")
+        self.avisa(f"rm -rf {S}/h2", sessao="a/b")
+        self.avisa(f"rm -rf {S}/h2", ferramenta="PowerShell")
+        self.avisa(f"rm -rf {S}/h2", TMPDIR=self.home / "fora")  # outra pasta temporária: a pasta da sessão não existe lá
+
+    def test_raiz_que_e_atalho_continua_avisando(self):
+        outra = self.home / "alheia"
+        (outra / "-p" / SESSAO).mkdir(parents=True)
+        mal = self.home / "tmp2"
+        mal.mkdir()
+        try:
+            os.symlink(outra, mal / f"claude-{os.getuid()}")
+        except OSError:
+            self.skipTest("sem link simbólico")
+        self.avisa(f"rm -rf {mal}/claude-{os.getuid()}/-p/{SESSAO}/x", TMPDIR=mal)
+
+    def test_perigo_de_verdade_continua_negado_ou_perguntado(self):
+        S = self.S
+        for c, esperado in ((f"rm -rf {S}/h2 /", "deny"), (f"rm -rf /", "deny"), (f"rm -rf ~", "deny"),
+                            (f"rm -rf {S}/h2 /var/www", "deny"), (f"rm -rf {S}/h2 ~/.ssh", "deny")):
+            out = self.saida(c)
+            self.assertIn('"permissionDecision": "' + esperado + '"', out, c)
+
+    def test_outro_aviso_do_mesmo_comando_nao_e_calado(self):
+        # o texto continua casando um padrão que não é o do rm: find -delete mais um rm calado seria encadeado e já avisa
+        self.assertEqual(hook._sem_aviso_de_rm_na_sessao({"tool_name": "Bash", "session_id": SESSAO,
+                         "tool_input": {"command": "x"}}, ("warn", "sudo")), ("warn", "sudo"))
+
+
 if __name__ == "__main__":
     unittest.main()

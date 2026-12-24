@@ -1,6 +1,8 @@
 """guarda-docs: protege o settings.json e os hooks instalados em ~/.claude (pedem ok do dono) e mantém as regras de docs/."""
+import datetime
 import json
 import os
+import time
 import unittest
 from pathlib import Path
 
@@ -66,6 +68,96 @@ class TestProtecaoDoKitInstalado(unittest.TestCase):
             ti = {"file_path": str(docs / "a.md"), "content": "senha: abc123XYZ789qq\n"}
             r = rodar(HOOK, home=home, entrada=json.dumps({"tool_name": "Write", "tool_input": ti}))
             self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+
+class TestAvisoDe12KB(unittest.TestCase):
+    """Arquivo grande avisa uma vez por arquivo e por sessão; o estado não cresce sem limite."""
+
+    def setUp(self):
+        self._cm = casa_falsa()
+        self.home, self.claude = self._cm.__enter__()
+        self.docs = self.home / "docs"
+        self.docs.mkdir()
+        self.estado = self.claude / "state" / "guarda-docs-avisos.json"
+
+    def tearDown(self):
+        self._cm.__exit__(None, None, None)
+
+    def grande(self, nome="a.md"):
+        f = self.docs / nome
+        f.write_text("linha de texto comum\n" * 700, encoding="utf-8")  # mais de 12 KB
+        return f
+
+    def editar(self, arquivo, sessao="s1", novo="b"):
+        dados = {"tool_name": "Edit", "tool_input": {"file_path": str(arquivo), "old_string": "linha", "new_string": novo}}
+        if sessao:
+            dados["session_id"] = sessao
+        r = rodar(HOOK, home=self.home, entrada=json.dumps(dados))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_avisa_na_primeira_e_cala_na_seguinte_da_mesma_sessao(self):
+        f = self.grande()
+        self.assertIn("passa de 12 KB", self.editar(f))
+        self.assertEqual(self.editar(f), "")
+        self.assertEqual(self.editar(f), "")
+
+    def test_outro_arquivo_ou_outra_sessao_avisa_de_novo(self):
+        f, g = self.grande("a.md"), self.grande("b.md")
+        self.assertIn("a.md", self.editar(f))
+        self.assertIn("b.md", self.editar(g))
+        self.assertIn("a.md", self.editar(f, sessao="s2"))
+        self.assertEqual(self.editar(f, sessao="s2"), "")
+
+    def test_sem_sessao_avisa_sempre(self):
+        f = self.grande()
+        self.assertIn("12 KB", self.editar(f, sessao=""))
+        self.assertIn("12 KB", self.editar(f, sessao=""))
+        self.assertFalse(self.estado.exists())
+
+    def test_nao_marca_como_avisado_o_que_nao_apareceu(self):
+        f = self.grande()
+        r = self.editar(f, novo="CPF 123.456.789-09")  # vira pergunta: o aviso de tamanho não é mostrado
+        self.assertIn("ask", r)
+        self.assertIn("12 KB", self.editar(f))
+
+    def test_outros_avisos_e_as_negacoes_continuam_a_cada_vez(self):
+        f = self.grande()
+        self.editar(f)
+        amanha = datetime.date.today() + datetime.timedelta(days=1)
+        if amanha.year == datetime.date.today().year:
+            futuro = f"ultimo: {amanha.day}/{amanha.month} depois\n"
+            for _ in range(2):
+                r = self.editar(f, novo=futuro)
+                self.assertIn("data futura", r)
+                self.assertNotIn("12 KB", r)
+        for _ in range(2):
+            self.assertIn("deny", self.editar(f, novo="senha: abc123XYZ789qq"))
+
+    def test_o_estado_nao_cresce_sem_limite(self):
+        agora = time.time()
+        self.estado.parent.mkdir(parents=True)
+        antigo = {f"velha{n}": {"t": agora - 3 * 86400, "a": ["/x"]} for n in range(50)}
+        self.estado.write_text(json.dumps(antigo), encoding="utf-8")
+        f = self.grande()
+        self.editar(f, sessao="nova")
+        dados = json.loads(self.estado.read_text(encoding="utf-8"))
+        self.assertEqual(list(dados), ["nova"])
+        for n in range(60):  # muitos arquivos na mesma sessão: o registro para num teto
+            self.editar(self.grande(f"c{n}.md"), sessao="nova")
+        dados = json.loads(self.estado.read_text(encoding="utf-8"))
+        self.assertLessEqual(len(dados["nova"]["a"]), 50)
+        self.assertLess(self.estado.stat().st_size, 20_000)
+
+    def test_estado_quebrado_ou_ilegivel_nao_derruba(self):
+        self.estado.parent.mkdir(parents=True)
+        f = self.grande()
+        for lixo in ("", "{", "[]", '{"s1": 7}', '{"s1": {"a": 3, "t": "x"}}'):
+            self.estado.write_text(lixo, encoding="utf-8")
+            self.assertIn("12 KB", self.editar(f), lixo)
+            self.estado.unlink()
+        self.estado.mkdir()  # o caminho do estado virou pasta: avisa e não quebra
+        self.assertIn("12 KB", self.editar(f))
 
 
 if __name__ == "__main__":
