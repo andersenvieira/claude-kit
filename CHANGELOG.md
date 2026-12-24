@@ -1,12 +1,13 @@
 # CHANGELOG
 
 ## 4.1
-Retomada com diário por projeto, menos aviso repetido e proteção melhor de senha. T5 a T10 de `docs/PLANO_4_1_RETOMADA.md` ficam para a próxima versão.
+Retomada com diário por projeto, menos aviso repetido e proteção melhor de senha. Ficam para a próxima versão: comandos de
+retomar e começar, anotar e buscar, o menu e `~/docs` como projeto.
 - Hook novo `registro`: grava no diário do projeto o que mudou, com filtro de segredo e giro em 256 KB. Se o git demorar
   mais de 0,5 s, desiste sem segurar a sessão.
 - `kit apelido`: dá um apelido ao projeto; apelido único decide qual é. Versões e cópias de trabalho não se confundem mais.
 - `projeto-citado` ignora texto que não é do dono, entrega linha curta e avisa quando o assunto é de outro projeto.
-- `botao-ok`: o clique em `Aprovar` grava em qualquer ordem de campos que a tela devolva (na 4.0 podia não gravar). Pergunta
+- `botao-ok`: o clique em `Aprovar` grava mesmo quando a tela devolve os campos em ordem diferente da pergunta. Pergunta
   `Ok:` fora do formato é negada antes de aparecer, com o que ajustar; `Aprovar` com observação não vale como ok.
 - `aviso-risco`: comando com senha, token ou chave reconhecida sai inteiro do registro; registro e estado só para o usuário
   (0600). `rm` e `sudo` comuns avisam uma vez por sessão a cada 60 min; pergunta e negação continuam sempre. `/usr/bin/sudo` vale como `sudo`.
