@@ -210,7 +210,7 @@ _PREFIXO = (r"(?:(?:^\s*|[;&|(\n{`]\s*|[\"']|\$\(\s*|\bthen\s+|\bdo\s+|\belse\s+
 _VALOR = (r"(?:\"[^\"]{0,%d}\"|'[^']{0,%d}'|[^\s;&|\"']{0,%d})" % (VALOR_MAX, VALOR_MAX, VALOR_MAX))
 _LEAD = r"(?:!\s*)?(?:[A-Za-z_]\w{0,60}=" + _VALOR + r"\s+){0,%d}(?:builtin\s+)?\\?" % MAX_ATRIBUICOES
 _ENVOLTORIOS = r"(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|builtin|exec|stdbuf|timeout)\b"
-_P = (_PREFIXO + _LEAD + r"(?:" + _ENVOLTORIOS + r"[^;&|\n]{0,%d}?\s)?" % ENVOLTORIO_MAX +
+_P = (_PREFIXO + _LEAD + r"(?:(?:[^\s;&|]{0,%d}/)?" % CAMINHO_MAX + _ENVOLTORIOS + r"[^;&|\n]{0,%d}?\s)?" % ENVOLTORIO_MAX +
       r"(?:!\s*)?\\?(?:[^\s;&|]{0,%d}/)?" % CAMINHO_MAX)
 _RM = _P + r"rm\b(?=[^;&|]*(?:\s-\w*r|--recursive))(?=[^;&|]*(?:\s-\w*f|--force))[^;&|]*\s[\"']?"
 # argumentos entre ; & |, aceitando esses sinais DENTRO de aspas (grep -E "A|B" .env)

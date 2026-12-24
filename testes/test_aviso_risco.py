@@ -971,6 +971,38 @@ class TestCredencialNaoVaiParaOLog(unittest.TestCase):
                 self.assertNotIn(self.S, r.stdout + r.stderr + (log.read_text(encoding="utf-8") if log.exists() else ""), cmd)
 
 
+class TestCaminhoAntesDoEnvoltorio(unittest.TestCase):
+    """Revisao de seguranca: "/usr/bin/sudo reboot" so avisava, e "sudo reboot" bloqueia. O caminho antes de sudo (e
+    de doas, nohup, env...) vale como o nome solto; texto que so cita o caminho continua como antes."""
+
+    def test_caminho_antes_do_envoltorio_bloqueia_como_o_nome_solto(self):
+        for cmd in ("/usr/bin/sudo reboot", "/usr/bin/sudo -u root reboot", "/bin/sudo shutdown -h now",
+                    "/usr/bin/sudo /usr/sbin/reboot", "/usr/bin/sudo rm -rf /var/www", "/usr/bin/doas reboot",
+                    "/usr/bin/nohup reboot", "/usr/bin/env reboot", "FOO=1 /usr/bin/sudo reboot",
+                    "ls && /usr/bin/sudo reboot", "ssh host '/usr/bin/sudo reboot'", "/usr/bin/env /usr/bin/sudo reboot",
+                    "./sudo reboot"):
+            with self.subTest(cmd):
+                self.assertEqual(classificar(cmd), classificar(cmd.replace("/usr/bin/", "").replace("/bin/", "")
+                                                              .replace("./", "")), cmd)
+                self.assertEqual(classificar(cmd), BLOQUEIA, cmd)
+
+    def test_texto_que_so_cita_o_caminho_nao_bloqueia(self):
+        for cmd in ("echo /usr/bin/sudo reboot", "ls /usr/bin/sudo", "git commit -m '/usr/bin/sudo reboot'",
+                    "grep -r /usr/bin/sudo reboot docs", "echo reboot"):
+            with self.subTest(cmd):
+                self.assertNotEqual(classificar(cmd), BLOQUEIA, cmd)
+
+    def test_caminho_antes_de_sudo_continua_avisando_no_comando_comum(self):
+        self.assertEqual(classificar("/usr/bin/sudo ls"), AVISA)
+        self.assertEqual(classificar("sudo ls"), AVISA)
+
+    def test_caminho_longo_antes_do_envoltorio_e_rapido(self):
+        t = time.monotonic()
+        for cmd in ("/" + "a/" * 55 + "sudo reboot", "x " * 3000 + "/usr/bin/" * 400 + "sudo", "/usr/bin/" * 1500 + "x"):
+            classificar(cmd)
+        self.assertLess(time.monotonic() - t, 1.0)
+
+
 class TestTetoEstouradoPedeRevisao(unittest.TestCase):
     """Rodada 4 (achado medio do revisor-seg): os tetos das regex (TRECHO_MAX, valor, caminho, sudo) nao podem deixar o
     comando passar sem aviso. Estourou o teto: "revisar" (deny curto), como no limite de 16 KB. Texto de verdade
