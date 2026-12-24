@@ -319,6 +319,9 @@ def cmd_apelido(args):
         return 1
     if recusa_producao(p["dev"]):
         return 1
+    if p["copia"]:
+        print(f"{p['nome']} é cópia de trabalho do git: só atende pelo próprio nome. Grave o apelido no projeto original.")
+        return 1
     sit = p["dev"] / "docs/situacao.md"
     texto = sit.read_text(encoding="utf-8") if sit.is_file() else ""
     m = RX_FM.match(texto if texto.endswith("\n") else texto + "\n")

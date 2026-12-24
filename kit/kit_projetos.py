@@ -180,8 +180,8 @@ def citados(texto, lista_projetos):
     Palavras comuns demais (GENERICAS) não contam como apelido de projeto.
     Devolve (achados, ambiguos): achados = [(projeto, [frentes citadas])];
     ambiguos = {apelido: [nomes]} quando o apelido que casou serve para mais de um projeto e nenhum deles foi
-    decidido por outro apelido só seu. Apelidos que só diferem em espaço ou hífen ('consultafila' e
-    'consulta fila') contam como o mesmo."""
+    decidido por outro apelido só seu. Apelidos que só diferem em espaço ou hífen ('meuapp' e
+    'meu app') contam como o mesmo."""
     t = norm(texto)
     casou = {}
     for p in lista_projetos:

@@ -44,7 +44,7 @@ def resumo_modelo(resumo):
 
 def apelido_invalido(palavra):
     """Motivo (texto curto) de a palavra não servir de apelido, ou None se serve. Só a palavra inteira comum
-    é recusada: 'central da lfa' vale, 'central' sozinha não."""
+    é recusada: 'central do bairro' vale, 'central' sozinha não."""
     p = " ".join(str(palavra or "").split())
     if not p:
         return "apelido vazio"

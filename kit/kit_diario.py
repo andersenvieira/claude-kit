@@ -110,20 +110,26 @@ def registrar(projeto, evento, sessao="", **campos):
         k._sem_link(caminho)
         if os.path.exists(caminho):
             _girar(caminho)
-        fd = os.open(caminho, os.O_RDWR | os.O_APPEND | os.O_CREAT | k._NOFOLLOW | k._NONBLOCK, 0o600)
+        fd = os.open(caminho, os.O_WRONLY | os.O_APPEND | os.O_CREAT | k._NOFOLLOW | k._NONBLOCK, 0o600)
         try:
             k._fchmod600(fd)
-            try:  # processo morto no meio da escrita deixa a última linha sem quebra: não cola o evento novo nela
-                tam = os.fstat(fd).st_size
-                if tam and os.pread(fd, 1, tam - 1) != b"\n":
-                    dados = b"\n" + dados
-            except (AttributeError, OSError):
-                pass
             return os.write(fd, dados) == len(dados)
         finally:
             os.close(fd)
     except Exception:
         return False
+
+
+COMECO_DE_EVENTO = b'{"q":"'
+
+
+def _evento(linha):
+    try:
+        ev = json.loads(linha.decode("utf-8"))
+    except ValueError:  # linha quebrada ou bytes que não são texto
+        return None
+    ok = isinstance(ev, dict) and isinstance(ev.get("q"), str) and isinstance(ev.get("e"), str)
+    return ev if ok else None
 
 
 def _eventos_do_arquivo(caminho):
@@ -134,11 +140,13 @@ def _eventos_do_arquivo(caminho):
     except OSError:
         return out
     for ln in bruto.split(b"\n"):
-        try:
-            ev = json.loads(ln.decode("utf-8"))
-        except ValueError:  # inclui linha quebrada e bytes que não são texto
-            continue
-        if isinstance(ev, dict) and isinstance(ev.get("q"), str) and isinstance(ev.get("e"), str):
+        ev = _evento(ln)
+        if ev is None:
+            # processo morto no meio da escrita deixa a linha sem quebra e o evento seguinte cola nela:
+            # todo evento começa com {"q":" e o resto da linha ainda vale
+            i = ln.find(COMECO_DE_EVENTO, 1)
+            ev = _evento(ln[i:]) if i > 0 else None
+        if ev is not None:
             out.append(ev)
     return out
 

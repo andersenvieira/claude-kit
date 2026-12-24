@@ -56,17 +56,17 @@ class TestOrigemDaFala(unittest.TestCase):
 
     def test_fala_do_dono_com_o_texto_no_meio_continua_valendo(self):
         with casa_falsa() as (home, _):
-            projeto(home, "central", apelidos="itsm")
-            falas = ["itsm: <task-notification> chegou assim", "o itsm recebeu <system-reminder> sem querer",
-                     "no itsm apareceu Another Claude session sent a message while you were working: e agora?",
-                     "itsm, veja [SYSTEM NOTIFICATION no log", "olha a <cross-session-message no itsm"]
+            projeto(home, "balcao", apelidos="chamados")
+            falas = ["chamados: <task-notification> chegou assim", "o chamados recebeu <system-reminder> sem querer",
+                     "no chamados apareceu Another Claude session sent a message while you were working: e agora?",
+                     "chamados, veja [SYSTEM NOTIFICATION no log", "olha a <cross-session-message no chamados"]
             for fala in falas:
-                self.assertIn("[kit] central", contexto(hook(home, fala)), fala)
+                self.assertIn("[kit] balcao", contexto(hook(home, fala)), fala)
 
     def test_funcao_de_filtro(self):
         for nome, fala in FALAS_QUE_NAO_SAO_DO_DONO.items():
             self.assertFalse(kit_projetos.fala_do_dono(fala), nome)
-        for fala in ("o meuapp quebrou", "", "itsm: <task-notification>", "Another dia, outra fala"):
+        for fala in ("o meuapp quebrou", "", "chamados: <task-notification>", "Another dia, outra fala"):
             self.assertTrue(kit_projetos.fala_do_dono(fala), fala)
 
     def test_vazio_e_barra_continuam_sem_saida(self):
@@ -105,9 +105,9 @@ class TestLinhaCurta(unittest.TestCase):
     def test_resumo_modelo_e_omitido_e_o_de_verdade_aparece(self):
         with casa_falsa() as (home, _):
             projeto(home, "modelo", resumo=MODELO)
-            projeto(home, "pronto", resumo="agenda de quadras")
+            projeto(home, "pronto", resumo="agenda de reservas")
             self.assertNotIn("1 linha", contexto(hook(home, "o modelo")))
-            self.assertIn("agenda de quadras", contexto(hook(home, "o pronto")))
+            self.assertIn("agenda de reservas", contexto(hook(home, "o pronto")))
 
     def test_aponta_onde_esta_o_falta_e_mantem_a_instrucao_de_leitura(self):
         with casa_falsa() as (home, _):
