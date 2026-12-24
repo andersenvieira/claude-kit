@@ -1277,13 +1277,14 @@ def _estado_sudo():
         return {}
 
 
-def _avisou_sudo_agora(sessao):
-    """True se o sudo já foi avisado nesta sessão há menos de 60 min; senão grava a hora e devolve False."""
+def _avisou_sudo_agora(sessao, tipo=""):
+    """True se o aviso (sudo; `tipo` "rm:" para o rm recursivo) já foi dado nesta sessão há menos de 60 min; senão grava a hora e devolve False."""
     agora = time.time()
+    chave = tipo + sessao
     estado = {k: v for k, v in _estado_sudo().items() if isinstance(v, (int, float)) and agora - v < SUDO_TTL_S}
-    if sessao in estado:
+    if chave in estado:
         return True
-    estado[sessao] = agora
+    estado[chave] = agora
     try:
         ESTADO.parent.mkdir(parents=True, exist_ok=True)
         tmp = ESTADO.with_name(ESTADO.name + ".tmp")
@@ -1654,6 +1655,20 @@ def decidir(dados):
         return ("deny", MSG_DEMOROU)
 
 
+def _rm_so_na_primeira_vez(dados, r):
+    """Aviso de rm recursivo só uma vez por sessão (TTL 60 min), igual ao do sudo. Só mexe em AVISO: o que nega ou pergunta passa
+    como veio (e não gasta o aviso). Sem session_id avisa sempre. Outro aviso do mesmo comando continua."""
+    sessao = dados.get("session_id") if isinstance(dados, dict) else None
+    if not (r and r[0] == "warn" and r[1] in MSGS_RM and isinstance(sessao, str) and re.fullmatch(r"[\w.-]{1,120}", sessao)):
+        return r
+    if not _avisou_sudo_agora(sessao, "rm:"):
+        return r
+    comando = comando_de(dados)
+    todos = ([_AVISO_ESCRITA_KIT] if escreve_no_kit(comando) else []) + [m for p, m in PADROES if p.search(comando)]
+    outro = next((m for m in todos if m not in MSGS_RM), None)
+    return ("warn", outro) if outro else None
+
+
 def _so_na_primeira_vez(dados, r):
     """Aviso de sudo só uma vez por sessão (TTL 60 min). Sem session_id avisa sempre. Outro aviso do mesmo comando continua."""
     sessao = dados.get("session_id") if isinstance(dados, dict) else None
@@ -1667,7 +1682,7 @@ def _so_na_primeira_vez(dados, r):
 
 def main():
     dados = ler_entrada()
-    r = _so_na_primeira_vez(dados, _sem_aviso_de_rm_na_sessao(dados, decidir(dados)))
+    r = _so_na_primeira_vez(dados, _rm_so_na_primeira_vez(dados, _sem_aviso_de_rm_na_sessao(dados, decidir(dados))))
     if r is None:
         return
     if r[0] == "deny":

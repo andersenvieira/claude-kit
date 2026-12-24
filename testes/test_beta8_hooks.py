@@ -373,6 +373,102 @@ class TestSudoUmaVezPorSessao(unittest.TestCase):
             self.assertEqual(list(json.loads(t)), ["sessao-x"])
 
 
+class TestRmUmaVezPorSessao(unittest.TestCase):
+    chamar = TestSudoUmaVezPorSessao.chamar
+
+    def nega(self, r):
+        return r is not None and "hookSpecificOutput" in r and r["hookSpecificOutput"]["permissionDecision"] in ("deny", "ask")
+
+    def test_avisa_no_primeiro_rm_e_cala_nos_seguintes_da_mesma_sessao(self):
+        with casa_falsa() as (home, _):
+            self.assertIn("rm", self.chamar(home, "rm -rf build")["systemMessage"])
+            for comando in ("rm -rf dist", "rm -r cache", "cd app && rm -rf node_modules", "rm --recursive --force x"):
+                with self.subTest(comando=comando):
+                    self.assertIsNone(self.chamar(home, comando), comando)
+
+    def test_rm_composto_com_outro_comando_tambem_conta(self):
+        with casa_falsa() as (home, _):
+            self.assertIsNotNone(self.chamar(home, "cd app && npm run build; rm -rf dist"))
+            self.assertIsNone(self.chamar(home, "ls | head; rm -rf dist2"))
+
+    def test_rm_rf_raiz_continua_negado_antes_e_depois_do_primeiro_aviso(self):
+        with casa_falsa() as (home, _):
+            for comando in ("rm -rf /", "rm -rf ~", "rm -rf build && rm -rf /"):
+                self.assertTrue(self.nega(self.chamar(home, comando)), comando)
+            self.assertIn("rm", self.chamar(home, "rm -rf build")["systemMessage"])
+            self.assertIsNone(self.chamar(home, "rm -rf build2"))
+            for comando in ("rm -rf /", "rm -rf ~", "rm -rf build && rm -rf /", "cd x; rm -rf /etc"):
+                self.assertTrue(self.nega(self.chamar(home, comando)), comando)
+
+    def test_o_que_nega_ou_pergunta_nao_gasta_o_aviso(self):
+        with casa_falsa() as (home, _):
+            self.assertTrue(self.nega(self.chamar(home, "rm -rf /var/www")))
+            self.assertIsNotNone(self.chamar(home, "rm -rf build"))
+
+    def test_rm_em_producao_e_outros_riscos_continuam_perguntando(self):
+        comandos = ("rm -rf /var/www", "rm -rf ~/.ssh", "rm -rf build && cat .env", "rm -rf x; git push --force origin main")
+        with casa_falsa() as (home, _):
+            antes = [self.chamar(home, c) for c in comandos]
+            self.assertIsNotNone(self.chamar(home, "rm -rf build"))
+            depois = [self.chamar(home, c) for c in comandos]
+        for c, a, d in zip(comandos, antes, depois):
+            self.assertTrue(self.nega(a), c)
+            self.assertEqual(a, d, c)
+
+    def test_outro_aviso_do_mesmo_comando_continua(self):
+        with casa_falsa() as (home, _):
+            self.assertIsNotNone(self.chamar(home, "rm -rf build"))
+            segundo = self.chamar(home, "rm -rf dist && git reset --hard HEAD~1")
+            self.assertIn("reset", segundo["systemMessage"])
+
+    def test_cada_sessao_tem_a_propria_contagem(self):
+        with casa_falsa() as (home, _):
+            self.assertIsNotNone(self.chamar(home, "rm -rf a", "s1"))
+            self.assertIsNotNone(self.chamar(home, "rm -rf a", "s2"))
+            self.assertIsNone(self.chamar(home, "rm -rf b", "s1"))
+            self.assertIsNone(self.chamar(home, "rm -rf b", "s2"))
+
+    def test_sem_id_de_sessao_avisa_sempre(self):
+        with casa_falsa() as (home, _):
+            self.assertIsNotNone(self.chamar(home, "rm -rf a", None))
+            self.assertIsNotNone(self.chamar(home, "rm -rf a", None))
+
+    def test_passou_de_60_minutos_avisa_de_novo(self):
+        with casa_falsa() as (home, _):
+            estado = home / "estado.json"
+            self.assertIsNotNone(self.chamar(home, "rm -rf a"))
+            dados = json.loads(estado.read_text(encoding="utf-8"))
+            self.assertEqual(len(dados), 1)
+            chave = next(iter(dados))
+            dados[chave] = time.time() - 59 * 60
+            estado.write_text(json.dumps(dados), encoding="utf-8")
+            self.assertIsNone(self.chamar(home, "rm -rf a"))
+            dados[chave] = time.time() - 61 * 60
+            estado.write_text(json.dumps(dados), encoding="utf-8")
+            self.assertIsNotNone(self.chamar(home, "rm -rf a"))
+
+    def test_rm_e_sudo_tem_contagens_separadas(self):
+        with casa_falsa() as (home, _):
+            self.assertIn("sudo", self.chamar(home, "sudo apt update")["systemMessage"])
+            self.assertIn("rm", self.chamar(home, "rm -rf a")["systemMessage"])
+            self.assertIsNone(self.chamar(home, "sudo apt upgrade"))
+            self.assertIsNone(self.chamar(home, "rm -rf b"))
+            # rm calado, mas o sudo do mesmo comando já foi avisado: nada aparece
+            self.assertIsNone(self.chamar(home, "sudo rm -rf c"))
+
+    def test_sudo_rm_calado_ainda_avisa_o_sudo_uma_vez(self):
+        with casa_falsa() as (home, _):
+            self.assertIn("rm", self.chamar(home, "rm -rf a")["systemMessage"])
+            self.assertIn("sudo", self.chamar(home, "sudo rm -rf b")["systemMessage"])
+            self.assertIsNone(self.chamar(home, "sudo rm -rf c"))
+
+    def test_estado_ilegivel_nao_trava(self):
+        with casa_falsa() as (home, _):
+            (home / "estado.json").write_text("{quebrado", encoding="utf-8")
+            self.assertIsNotNone(self.chamar(home, "rm -rf a"))
+            self.assertIsNone(self.chamar(home, "rm -rf a"))
+
+
 class TestStagingNaoAvisaServicoDeStaging(unittest.TestCase):
     def test_unidade_de_staging_passa_e_a_compartilhada_continua_avisando(self):
         for comando, esperado in (("systemctl restart php8.3-fpm-staging", PASSA),
