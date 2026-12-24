@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -20,7 +21,7 @@ import sys
 sys.path.insert(0, {kit!r})
 import kit_diario as d
 for n in range(500):
-    assert d.registrar("proj", "mudou", sessao={sessao!r}, n=n, a=["app/x.php"], h="a1b2c3")
+    assert d.registrar("proj", "mudou", {sessao!r}, n=n, a=["app/x.php"], h="a1b2c3")
 """
 
 
@@ -52,7 +53,7 @@ class Base(unittest.TestCase):
 
 class TestGravacao(Base):
     def test_linha_tem_hora_sessao_evento_e_campos(self):
-        self.assertTrue(d.registrar("proj", "pedido", sessao="sessao-1", t="colocar o saldo na tela"))
+        self.assertTrue(d.registrar("proj", "pedido", "sessao-1", t="colocar o saldo na tela"))
         (ev,) = d.ler("proj")
         self.assertEqual((ev["s"], ev["e"], ev["t"]), ("sessao-1", "pedido", "colocar o saldo na tela"))
         self.assertRegex(ev["q"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$")
@@ -73,11 +74,11 @@ class TestGravacao(Base):
         self.assertEqual(len(d.ler("proj")), 1000)
 
     def test_linha_quebrada_e_ignorada_e_o_evento_seguinte_sobrevive(self):
-        d.registrar("proj", "pedido", sessao="s1", t="um")
+        d.registrar("proj", "pedido", "s1", t="um")
         with open(self.arquivo(), "ab") as f:  # processo morto no meio da escrita: sem quebra de linha no fim
             f.write(b'{"q":"2026-12-23T14:00:00","s":"s1","e":"mud')
         self.assertEqual([e["e"] for e in d.ler("proj")], ["pedido"])
-        d.registrar("proj", "parou", sessao="s1", m="rate_limit")
+        d.registrar("proj", "parou", "s1", m="rate_limit")
         self.assertEqual([e["e"] for e in d.ler("proj")], ["pedido", "parou"])
         with open(self.arquivo(), "ab") as f:
             f.write(b"\n[1, 2]\n\"solto\"\n{\"sem\":\"hora\"}\n\xff\xfe\n")
@@ -97,7 +98,7 @@ class TestGravacao(Base):
     def test_gira_em_256kb_com_uma_geracao(self):
         i = 0
         while not self.arquivo().with_name("proj.jsonl.1").exists():
-            d.registrar("proj", "mudou", sessao="s1", n=i, a=["x" * 100])
+            d.registrar("proj", "mudou", "s1", n=i, a=["x" * 100])
             i += 1
             self.assertLess(i, 5000)
         antigo = self.arquivo().with_name("proj.jsonl.1")
@@ -120,7 +121,7 @@ class TestGravacao(Base):
         self.assertEqual(len(d.ler("../../fora")), 1)
 
     def test_campos_reservados_e_sessao_invalida(self):
-        d.registrar("proj", "pedido", sessao="bad id/../", q="x", s="y", e="z", t="ok")
+        d.registrar("proj", "pedido", "bad id/../", q="x", s="y", e="z", t="ok")
         (ev,) = d.ler("proj")
         self.assertEqual(ev["e"], "pedido")
         self.assertNotIn("s", ev)
@@ -182,7 +183,7 @@ class TestSegredo(Base):
 
     def test_pedido_com_cara_de_segredo_vira_omitido(self):
         for fala in self.SEGREDOS:
-            d.registrar("proj", "pedido", sessao="s1", t=fala)
+            d.registrar("proj", "pedido", "s1", t=fala)
         eventos = d.ler("proj")
         self.assertEqual([e["t"] for e in eventos], ["[omitido]"] * len(self.SEGREDOS))
         bruto = self.arquivo().read_text(encoding="utf-8")
@@ -208,6 +209,145 @@ class TestSegredo(Base):
         d.registrar("proj", "pedido", t="x " * 500)
         (ev,) = d.ler("proj")
         self.assertLessEqual(len(ev["t"]), 160)
+
+
+class TestGiroSimultaneo(Base):
+    def test_300_rodadas_com_4_escritores_nao_perdem_evento(self):
+        with mock.patch.object(d, "LIMITE_BYTES", 3000):
+            perdas = []
+            for rodada in range(300):
+                proj = f"p{rodada}"
+                i = 0
+                while not self.arquivo(proj).exists() or self.arquivo(proj).stat().st_size < 2850:
+                    self.assertTrue(d.registrar(proj, "mudou", "s0", n=i))
+                    i += 1
+                    self.assertLess(i, 200)
+                barreira = threading.Barrier(4)
+
+                def escreve(k):
+                    barreira.wait()
+                    for j in range(3):
+                        d.registrar(proj, "mudou", f"s{k + 1}", n=1000 + k * 10 + j)
+
+                fios = [threading.Thread(target=escreve, args=(k,)) for k in range(4)]
+                for f in fios:
+                    f.start()
+                for f in fios:
+                    f.join()
+                esperados = i + 12
+                achados = len(d.ler(proj))
+                if achados != esperados:
+                    perdas.append((rodada, esperados, achados))
+            self.assertEqual(perdas, [])
+
+    def test_trava_velha_de_processo_morto_nao_impede_o_giro(self):
+        with mock.patch.object(d, "LIMITE_BYTES", 1000):
+            for i in range(30):
+                d.registrar("proj", "mudou", "s1", n=i)
+            trava = self.kitdir / "diario" / "proj.jsonl.trava"
+            trava.write_text("", encoding="utf-8")
+            velho = time.time() - 3600
+            os.utime(trava, (velho, velho))
+            for i in range(30, 60):
+                d.registrar("proj", "mudou", "s1", n=i)
+            self.assertTrue(self.arquivo().with_name("proj.jsonl.1").exists())
+            self.assertFalse(trava.exists())
+
+    def test_trava_recente_nao_trava_quem_chama(self):
+        with mock.patch.object(d, "LIMITE_BYTES", 1000):
+            for i in range(30):
+                d.registrar("proj", "mudou", "s1", n=i)
+            (self.kitdir / "diario" / "proj.jsonl.trava").write_text("", encoding="utf-8")
+            t = time.monotonic()
+            self.assertTrue(d.registrar("proj", "mudou", "s1", n=99))
+            self.assertLess(time.monotonic() - t, 0.5)
+            self.assertEqual(d.ler("proj")[-1]["n"], 99)
+
+    def test_ponto_um_que_virou_pasta_nao_deixa_o_arquivo_crescer_sem_limite(self):
+        with mock.patch.object(d, "LIMITE_BYTES", 1000):
+            self.arquivo().parent.mkdir(parents=True, exist_ok=True)
+            self.arquivo().with_name("proj.jsonl.1").mkdir()
+            for i in range(300):
+                d.registrar("proj", "mudou", "s1", n=i, a=["x" * 50])
+            self.assertLess(self.arquivo().stat().st_size, 2 * 1000 + 400)
+
+
+class TestCamposEstranhos(Base):
+    def test_campo_com_nome_de_parametro_nao_levanta(self):
+        self.assertTrue(d.registrar("proj", "mudou", "s1", projeto="x", evento="y", sessao="z", n=1))
+        (ev,) = d.ler("proj")
+        self.assertEqual((ev["e"], ev["s"], ev["n"]), ("mudou", "s1", 1))
+
+    def test_nan_infinito_e_inteiro_gigante_nao_levantam_nem_estragam_o_arquivo(self):
+        ok = d.registrar("proj", "mudou", "s1", a=float("nan"), b=float("inf"), c=10 ** 5000, e2=-(10 ** 400), n=3)
+        self.assertTrue(ok)
+        linha = self.arquivo().read_text(encoding="utf-8").splitlines()[0]
+
+        def recusa(x):
+            raise ValueError(x)
+
+        ev = json.loads(linha, parse_constant=recusa)  # JSON estrito: sem NaN nem Infinity
+        self.assertEqual(ev["n"], 3)
+        for k in ("a", "b", "c", "e2"):
+            self.assertNotIn(k, ev)
+        self.assertLess(len(linha), 300)
+
+    def test_inteiro_comum_e_decimal_ficam(self):
+        d.registrar("proj", "mudou", "s1", n=2 ** 40, x=1.5)
+        (ev,) = d.ler("proj")
+        self.assertEqual((ev["n"], ev["x"]), (2 ** 40, 1.5))
+
+
+class TestSegredoAmplo(Base):
+    # Montados só para o teste; nenhum é credencial.
+    SEGREDOS = [
+        "db_password=hunter2", "DB_PASSWORD: abc", "usuario_pwd=abc", "pass=abc123", "mysql_pass: x1",
+        "api_key=abc", "secret_key = abc", "access_token_value", "client_secret", "aws_secret_access_key",
+        "credencial do banco", "as credenciais do site", "credentials.json", "key=abc123",
+        "Authorization: Basic dXNlcjpzZW5oYQ==", "Authorization: Basic YWJjZGVmZ2g",
+        "bot 123456789:" + "AAH" + "x9Z_" * 8 + "ab", "chave aws wJalrXUtnFEMI/K7MDENG/bPxRfiCY" + "EXAMPLEKEY",
+        "AKIA" + "ABCDEFGHIJKLMNOP", "ghp_" + "Z9y8X7w6" * 3,
+    ]
+    COMUNS = [
+        "compass: norte", "ajustar o compasso do botao", "keyboard=on", "monkey=sim", "o passe de ontem",
+        "passou no teste", "pass the test", "passageiro", "passport", "keystone", "hockey: gol",
+        "Ajustar a tela Hoje", "colocar o saldo do envelope na tela", "app/Http/Controllers/Admin/UserController.php",
+        "resources/views/admin/users/partials/table-rows.blade.php", "docs/frentes/envelope.md",
+        "src/components/Envelope/EnvelopeList/EnvelopeListItem", "foo(bar='x')", "a basic setup",
+        "basic configuration of the page", "Authorization header", "123:456", "12:30 reuniao",
+        "pwd do projeto", "use pass para ignorar", "token_count",
+    ]
+
+    def test_cada_segredo_vira_omitido_no_texto_no_motivo_e_no_nome_de_arquivo(self):
+        for fala in self.SEGREDOS:
+            self.assertEqual(d.trecho(fala), d.OMITIDO, fala)
+        d.registrar("proj", "mudou", "s1", a=["ok.php", "db_password=x"], m="falhou: api_key=abc")
+        (ev,) = d.ler("proj")
+        self.assertEqual((ev["a"], ev["m"]), (["ok.php", "[omitido]"], "[omitido]"))
+
+    def test_texto_comum_e_nome_de_arquivo_nao_viram_omitido(self):
+        for fala in self.COMUNS:
+            if fala in ("token_count",):
+                continue  # `_` separa: token_count tem a palavra token (aceito: o diário prefere omitir)
+            self.assertEqual(d.trecho(fala), fala, fala)
+
+    def test_codigo_comum_com_key_em_blade_js_e_python_fica_so_no_diario_amplo(self):
+        # a regra geral (compartilhada com o reinjetar_estado) não cobre `key=` solto; o diário sim
+        k = d._ctx()
+        for codigo in ("<li :key=\"item.id\">", "dict(key=1)", "items.map(x => <li key={x.id}/>)", "key=valor"):
+            self.assertFalse(k.linha_com_segredo(codigo), codigo)
+        self.assertEqual(d.trecho("key=valor"), d.OMITIDO)
+
+    def test_regra_geral_cobre_o_resto_dos_segredos(self):
+        k = d._ctx()
+        for fala in self.SEGREDOS:
+            if fala.startswith("key="):
+                continue
+            self.assertTrue(k.linha_com_segredo(fala), fala)
+        for fala in self.COMUNS:
+            if fala == "token_count":
+                continue
+            self.assertFalse(k.linha_com_segredo(fala), fala)
 
 
 def git(pasta, *args, home):
@@ -271,6 +411,29 @@ class TestImpressao(Base):
         (self.repo / "app/a.py").unlink()
         self.assertNotEqual(d.impressao(self.repo)["i"], r["i"])
 
+    def test_pasta_dentro_de_um_repositorio_conta_so_o_que_e_dela(self):
+        for rel in ("apps/a/main.py", "apps/b/main.py", "apps/a/docs/situacao.md"):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("x\n", encoding="utf-8")
+        git(self.repo, "add", "-A", home=self.home)
+        git(self.repo, "commit", "-q", "-m", "dois", home=self.home)
+        a = self.repo / "apps/a"
+        limpo = d.impressao(a)
+        self.assertEqual((limpo["n"], limpo["a"]), (0, []))
+        self.edita("apps/b/main.py", "mudou\n", 1_800_000_000)
+        self.edita("app/a.py", "mudou\n", 1_800_000_000)
+        self.assertEqual(d.impressao(a), limpo, "mudança em outra pasta do repositório não é deste projeto")
+        self.edita("apps/a/main.py", "mudou\n", 1_800_000_010)
+        self.edita("apps/a/docs/situacao.md", "novo\n", 1_800_000_020)
+        r = d.impressao(a)
+        self.assertEqual((r["n"], r["a"]), (1, ["main.py"]))
+        self.edita("apps/a/main.py", "mudou de novo\n", 1_800_000_030)
+        self.assertNotEqual(d.impressao(a)["i"], r["i"])
+        (a / "novo").mkdir()
+        self.edita("apps/a/novo/x.py", "x\n", 1_800_000_040)
+        self.assertEqual(d.impressao(a)["n"], 2)
+        self.assertEqual(d.impressao(self.repo)["n"], 5)  # na raiz, docs/situacao.md de apps/a conta
+
     def test_nome_com_espaco_e_renomeado(self):
         self.edita("com espaço.py", "x\n", 1_800_000_000)
         git(self.repo, "mv", "app/a.py", "app/b.py", home=self.home)
@@ -286,9 +449,9 @@ class TestImpressao(Base):
         for i in range(5):
             self.edita(f"m/f{i}.py", "x\n", 1_800_000_000)
         self.assertIsNone(d.impressao(self.repo, limite=3))
-        with mock.patch("subprocess.run", side_effect=FileNotFoundError("git")):
+        with mock.patch("subprocess.Popen", side_effect=FileNotFoundError("git")):
             self.assertIsNone(d.impressao(self.repo))
-        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("git", 2)):
+        with mock.patch.object(d, "_rodar_git", side_effect=d.GitLento()):
             self.assertIsNone(d.impressao(self.repo))
 
     def test_nao_trava_com_a_trava_do_git_ocupada(self):

@@ -3,7 +3,7 @@
 ~/.claude/kit/diario), só acréscimo, arquivo 600 e pasta 700. Quem grava são hooks e comandos do kit, nunca o modelo.
 O diário só explica o "quem e quando": o que manda na retomada é o disco (git e arquivos da frente).
 
-  registrar(projeto, evento, sessao="", **campos)  grava uma linha; nunca levanta (devolve True ou False)
+  registrar(projeto, evento, sessao="", /, **campos)  grava uma linha; nunca levanta (devolve True ou False)
   ler(projeto)                                     eventos válidos, do mais antigo ao mais novo (linha quebrada some)
   impressao(pasta)                                 {"i", "n", "a"}: resumo do git status; None se não deu para calcular
   trecho(texto)                                    texto curto (até 160 caracteres) ou "[omitido]" se parecer segredo
@@ -11,6 +11,7 @@ O diário só explica o "quem e quando": o que manda na retomada é o disco (git
 Desliga tudo com KIT_REGISTRO=0. Python 3, só biblioteca padrão. O formato do Claude Code não entra aqui."""
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -56,20 +57,33 @@ def _nome_do_arquivo(projeto):
     return (nome or "_") + ".jsonl"
 
 
+# Só no diário (que guarda pouco texto): `key=` solto. A regra geral (kit_ctx.linha_com_segredo, também usada ao
+# reinjetar o ESTADO) deixa passar `key=` porque código comum (Blade, JS, Python) o usa o tempo todo.
+_CHAVE_SOLTA = re.compile(r"(?<![A-Za-z0-9])key\s*[=:]", re.I)
+
+
+def _com_segredo(t):
+    return _ctx().linha_com_segredo(t) or _CHAVE_SOLTA.search(t) is not None
+
+
 def trecho(texto, limite=LIMITE_TEXTO):
     """Uma linha só, até `limite` caracteres; se parecer senha, token ou chave, só "[omitido]"."""
     t = " ".join(str(texto or "").split())
-    if _ctx().linha_com_segredo(t):
+    if _com_segredo(t):
         return OMITIDO
     if len(t) > limite:
         t = t[:limite - 1].rstrip() + "…"
-    return OMITIDO if _ctx().linha_com_segredo(t) else t
+    return OMITIDO if _com_segredo(t) else t
 
 
 def _valor(chave, v):
     """Valor seguro para o diário, ou None para descartar o campo."""
-    if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
+    if isinstance(v, bool) or v is None:
         return v
+    if isinstance(v, int):
+        return v if abs(v) < 2 ** 63 else None   # inteiro gigante não vira linha enorme nem erro do json
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None   # NaN e infinito não são JSON
     if isinstance(v, str):
         return trecho(v, LIMITE_TEXTO if chave in ("t", "m") else LIMITE_CAMPO)
     if isinstance(v, (list, tuple)):
@@ -77,19 +91,47 @@ def _valor(chave, v):
     return None
 
 
+TRAVA_VELHA_S = 10             # trava de um processo que morreu: passou disso, qualquer um pode apagar
+
+
 def _girar(caminho):
-    """Passou de LIMITE_BYTES: o arquivo vira .1 (a geração anterior se perde). Confere o tamanho de novo antes,
-    para duas sessões não girarem o mesmo arquivo em seguida."""
+    """Passou de LIMITE_BYTES: o arquivo vira .1 (a geração anterior se perde). A trava (arquivo criado com O_EXCL)
+    deixa um só processo girar de cada vez; quem não consegue a trava segue gravando sem esperar. O tamanho é
+    conferido de novo já com a trava, para quem chegou atrasado não girar o arquivo novo por cima do .1 recém-feito.
+    Devolve False se o arquivo passou do dobro do limite e não deu para girar (o .1 virou pasta, por exemplo)."""
+    caminho = str(caminho)
+    trava = caminho + ".trava"
     try:
         if os.stat(caminho).st_size < LIMITE_BYTES:
-            return
-        os.replace(caminho, str(caminho) + ".1")
+            return True
+        try:
+            os.close(os.open(trava, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            try:
+                if time.time() - os.stat(trava).st_mtime > TRAVA_VELHA_S:
+                    os.unlink(trava)
+            except OSError:
+                pass
+            return os.stat(caminho).st_size < 2 * LIMITE_BYTES
+        try:
+            if os.stat(caminho).st_size >= LIMITE_BYTES:
+                os.replace(caminho, caminho + ".1")
+        finally:
+            try:
+                os.unlink(trava)
+            except OSError:
+                pass
+        return True
     except OSError:
-        pass
+        try:
+            return os.stat(caminho).st_size < 2 * LIMITE_BYTES
+        except OSError:
+            return True
 
 
-def registrar(projeto, evento, sessao="", **campos):
-    """Acrescenta um evento ao diário do projeto. Devolve True se gravou. Nunca levanta: disco cheio, pasta sem
+def registrar(projeto, evento, sessao="", /, **campos):
+    """Acrescenta um evento ao diário do projeto. Projeto, evento e sessão só por posição: um campo pode ter esses
+    nomes sem dar conflito. Devolve True se gravou. Nunca levanta: disco cheio, pasta sem
     permissão ou qualquer erro viram False, e quem chamou segue o trabalho."""
     try:
         if not ligado() or not isinstance(projeto, str) or not projeto.strip() or not isinstance(evento, str) \
@@ -111,8 +153,8 @@ def registrar(projeto, evento, sessao="", **campos):
         k.pasta_privada(pasta)
         caminho = pasta / _nome_do_arquivo(projeto)
         k._sem_link(caminho)
-        if os.path.exists(caminho):
-            _girar(caminho)
+        if os.path.exists(caminho) and not _girar(caminho):
+            return False  # não deu para girar e o arquivo já passou do dobro do limite: não cresce mais
         fd = os.open(caminho, os.O_WRONLY | os.O_APPEND | os.O_CREAT | k._NOFOLLOW | k._NONBLOCK, 0o600)
         try:
             k._fchmod600(fd)
@@ -218,9 +260,16 @@ def _rodar_git(args, tempo):
 
 
 def _arquivos_do_status(pasta, tempo):
-    """Caminhos (relativos) do `git status`, sem renomeação dupla. None se o git falhou; GitLento se demorou."""
+    """Caminhos do `git status` relativos à `pasta` (só o que está dentro dela, mesmo que ela seja uma subpasta do
+    repositório), sem renomeação dupla. None se o git falhou; GitLento se demorou (`tempo` vale para as duas chamadas)."""
+    fim = time.monotonic() + tempo
     try:
-        codigo, saida = _rodar_git(["-C", str(pasta), "status", "--porcelain", "-z", "--untracked-files=all"], tempo)
+        codigo, saida = _rodar_git(["-C", str(pasta), "rev-parse", "--show-prefix"], tempo)
+        if codigo != 0:
+            return None
+        prefixo = saida.decode("utf-8", "replace").strip()   # '' na raiz do repositório, 'apps/a/' numa subpasta
+        codigo, saida = _rodar_git(["-C", str(pasta), "status", "--porcelain", "-z", "--untracked-files=all", "--", "."],
+                                   max(0.05, fim - time.monotonic()))
     except OSError:
         return None
     if codigo != 0:
@@ -233,7 +282,9 @@ def _arquivos_do_status(pasta, tempo):
             continue
         if b"R" in e[:2] or b"C" in e[:2]:
             i += 1  # a entrada seguinte é o nome antigo
-        achados.append(e[3:].decode("utf-8", "replace"))
+        nome = e[3:].decode("utf-8", "replace")
+        if nome.startswith(prefixo):
+            achados.append(nome[len(prefixo):])
     return achados
 
 

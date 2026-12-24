@@ -309,14 +309,23 @@ _FALTA_NEGRITO = re.compile(r"^\s{0,3}\*\*\s*falta\b", re.I)
 _TITULO = re.compile(r"^\s{0,3}(#{1,6})\s")
 _NEGRITO_SOZINHO = re.compile(r"^\s{0,3}\*\*[^*]{1,200}\*\*:?$")
 _SECAO_CONHECIDA = re.compile(r"^\s{0,3}(?:#{1,6}\s*|\*\*\s*)(feito|falta|decis(?:[õo]es|[ãa]o)|em aberto)\b", re.I)
+# `_` separa palavra ("db_password", "api_key"); letra ou número colado não ("compass:", "passport", "monkey=").
+_L = r"(?<![A-Za-z0-9])"
+_R = r"(?![A-Za-z0-9])"
 _SEGREDO = re.compile(
-    r"\b(?:senhas?|passw(?:or)?ds?|tokens?|secrets?|segredos?|chaves?|api[ _-]?keys?|private[ _-]?keys?)\b"
+    _L + r"(?:senhas?|passw(?:or)?ds?|tokens?|secrets?|segredos?|chaves?|credenciais|credencial|credentials?"
+    r"|api[ _-]?keys?|private[ _-]?keys?)" + _R +
     r"|secret|api[_-]?key"
+    r"|" + _L + r"(?:pass|pwd|passwd)\s*[=:]\s*\S"
     r"|\bbearer\s+\S"
+    r"|\bauthorization\W{0,3}basic\s+\S{6,}"
     r"|\b(?:sk|ghp|gho|ghs|xox[abprs]|AKIA|AIza)[-_A-Za-z0-9]{16,}"
     r"|\beyJ[A-Za-z0-9_-]{8,}"
     r"|\b[0-9a-fA-F]{32,}\b"
     r"|[A-Za-z0-9+_=-]{40,}"
+    r"|\b\d{6,12}:[A-Za-z0-9_-]{30,}"   # token de bot do Telegram
+    r"|(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+=]*\d)(?=[A-Za-z0-9/+=]*[a-z])(?=[A-Za-z0-9/+=]*[A-Z])"
+    r"(?=[A-Za-z0-9/+=]*[/+])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])"   # chave secreta da AWS (tem "/")
     r"|[A-Za-z0-9_.-]{1,40}:[^\s:@/]{1,60}@[A-Za-z0-9.-]{1,60}", re.I)
 SECOES_ORDEM = ("Feito", "Falta", "Decisões", "Em aberto")
 
