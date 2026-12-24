@@ -105,7 +105,6 @@ class TestGrava(Base):
         p = pergunta()
         p["options"][0]["description"] = "apaga o banco |\n antes de subir"
         p["options"][1]["description"] = "esta não entra"
-        p["options"][1]["preview"] = "prévia só na negação não atrapalha"
         self.fluxo([p])
         campos = self.linhas()[0].split(" | ")
         self.assertEqual(len(campos), 5, campos)
@@ -118,7 +117,7 @@ class TestGrava(Base):
         self.assertEqual(self.linhas()[0].split(" | ")[2], f"[meuapp] {PERGUNTA}")
 
     def test_acao_de_servidor_nao_precisa_citar_a_pasta_o_projeto_vai_na_linha(self):
-        self.fluxo([pergunta("Reiniciar o nginx?", "Ok: reiniciar")])
+        self.fluxo([pergunta("Reiniciar o nginx?", "Ok: nginx")])
         self.assertIn("| [meuapp] Reiniciar o nginx? ", self.linhas()[0])
 
     def test_subpasta_grava_na_raiz_do_projeto(self):
@@ -160,6 +159,42 @@ class TestNaoGrava(Base):
         p["options"][0]["preview"] = "na verdade apaga tudo"
         self.nao_grava(perguntas=[p])
         self.nao_grava(na_resposta={"annotations": {PERGUNTA: {"preview": "resumo"}}})
+
+    def test_campo_fora_da_lista_na_pergunta_ou_na_opcao_nao_grava(self):
+        """A tela manda na pergunta so question, header, options e multiSelect; em cada opcao so label e description.
+        Qualquer outro campo (igual na ida e na volta) e recusado: nao ha como saber o que ele faz na tela."""
+        for nome, muda in {"campo novo na pergunta": lambda p: p.update(extra="x"),
+                           "kind choice": lambda p: p.update(kind="choice"),
+                           "campo novo na opcao": lambda p: p["options"][0].update(extra="x"),
+                           "campo novo na outra opcao": lambda p: p["options"][1].update(extra="x")}.items():
+            with self.subTest(nome):
+                p = pergunta()
+                muda(p)
+                self.nao_grava(perguntas=[p])
+
+    def test_previa_em_qualquer_opcao_nao_grava(self):
+        """Igual na ida e na volta, em qualquer das duas opcoes, mesmo vazia."""
+        for i in (0, 1):
+            for previa in ("resumo", "", None):
+                with self.subTest(opcao=i, previa=previa):
+                    p = pergunta()
+                    p["options"][i]["preview"] = previa
+                    self.nao_grava(perguntas=[p])
+
+    def test_cabecalho_com_mais_de_12_letras_nao_grava(self):
+        """A tela limita o cabecalho a 12 caracteres, contando o "Ok: "."""
+        for header in ("Ok: publicar a", "Ok: reiniciar", "Ok: " + "x" * 30):
+            with self.subTest(header=header):
+                self.nao_grava(perguntas=[pergunta(header=header)])
+        self.fluxo([pergunta(header="Ok: publicar")])  # 12 letras: passa
+        self.assertEqual(len(self.linhas()), 1)
+
+    def test_formato_real_da_tela_continua_gravando(self):
+        """24/12: tool_input so com questions e answers; opcoes so com label e description; sem multiSelect tambem."""
+        p = {"question": PERGUNTA, "header": "Ok: publicar",
+             "options": [{"label": "Aprovar", "description": "d"}, {"label": "Não aprovar", "description": "d"}]}
+        self.fluxo([p])
+        self.assertEqual(len(self.linhas()), 1)
 
     def test_inversao_de_texto_em_qualquer_campo_de_qualquer_opcao(self):
         for i in (0, 1):

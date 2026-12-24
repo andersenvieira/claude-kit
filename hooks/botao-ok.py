@@ -26,6 +26,10 @@ DA_TELA = ("answers", "annotations", "response", "followUp", "afkTimeoutMs")  # 
 _BIDI = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")  # mostra na tela um texto diferente do que é gravado
 _ID = re.compile(r"[\w-]{1,120}")
 VALIDADE_S = 86400
+# O que a tela manda (doc oficial do AskUserQuestion; conferido no clique real de 24/12): qualquer outro campo é recusado.
+CAMPOS_DA_PERGUNTA = frozenset(("question", "header", "options", "multiSelect"))
+CAMPOS_DA_OPCAO = frozenset(("label", "description"))  # "preview" fica de fora: não vai para a linha e muda o que o dono vê
+LIMITE_CABECALHO = 12  # a tela corta o cabeçalho em 12 caracteres, contando o "Ok: "
 
 
 def limpar(texto):
@@ -108,7 +112,9 @@ def aprovada(p, resposta):
     opcoes = p.get("options")
     if sorted(map(str, rotulos(p))) != sorted((APROVAR, NEGAR)) or len(opcoes) != 2:
         return False
-    if any(o["label"] == APROVAR and o.get("preview") for o in opcoes):  # a prévia não vai para a linha
+    if len(p["header"]) > LIMITE_CABECALHO or not set(p) <= CAMPOS_DA_PERGUNTA:
+        return False
+    if any(not set(o) <= CAMPOS_DA_OPCAO for o in opcoes):  # inclui qualquer prévia, em qualquer opção, mesmo vazia
         return False
     if not isinstance(respostas, dict) or respostas.get(texto) != APROVAR:
         return False
