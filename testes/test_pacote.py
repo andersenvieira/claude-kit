@@ -281,7 +281,7 @@ class TestReadmeDocumenta(unittest.TestCase):
 
 
 SCRIPTS_HOOK = ["comando-ditado", "projeto-citado", "aviso-risco", "guarda-fluxo", "guarda-producao", "guarda-docs", "situacao-em-dia", "estado_em_dia", "reinjetar_estado",
-                "kit_versao_aviso", "decisoes-pendentes", "botao-ok"]
+                "kit_versao_aviso", "decisoes-pendentes", "botao-ok", "registro"]
 
 # Simula um Windows: sem fcntl, sem O_NOFOLLOW/O_NONBLOCK, sem fchmod/geteuid.
 SIMULA_WINDOWS = """

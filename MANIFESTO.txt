@@ -52,6 +52,7 @@ hooks/guarda-producao.py hooks/guarda-producao.py
 hooks/kit_ctx.py hooks/kit_ctx.py
 hooks/kit_versao_aviso.py hooks/kit_versao_aviso.py
 hooks/projeto-citado.py hooks/projeto-citado.py
+hooks/registro.py hooks/registro.py
 hooks/reinjetar_estado.py hooks/reinjetar_estado.py
 hooks/situacao-em-dia.py hooks/situacao-em-dia.py
 

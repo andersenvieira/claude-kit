@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -158,6 +159,30 @@ def ler(projeto):
     except Exception:
         return []
     return _eventos_do_arquivo(str(caminho) + ".1") + _eventos_do_arquivo(caminho)
+
+
+def ultima_impressao(projeto):
+    """O "i" do último evento do projeto que tem impressão, ou None."""
+    for ev in reversed(ler(projeto)):
+        if "i" in ev:
+            return ev["i"]
+    return None
+
+
+def da_sessao(sessao, dias=3):
+    """[(projeto, último evento da sessão)] dos diários mexidos nos últimos `dias`, o mais recente primeiro."""
+    achados = []
+    try:
+        limite = time.time() - dias * 86400
+        for arq in pasta_do_diario().glob("*.jsonl"):
+            if arq.stat().st_mtime < limite:
+                continue
+            meus = [e for e in _eventos_do_arquivo(arq) if e.get("s") == sessao]
+            if meus:
+                achados.append((arq.stem, meus[-1]))
+    except Exception:
+        pass
+    return sorted(achados, key=lambda x: x[1]["q"], reverse=True)
 
 
 def _arquivos_do_status(pasta, tempo):

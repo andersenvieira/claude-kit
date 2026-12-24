@@ -51,6 +51,7 @@ Apelidos (`apelidos:` no cabeçalho) são outros jeitos de chamar: "fila card", 
 ```
 `dev`: pasta com um projeto por subpasta. `prod`: pasta-mãe dos sites em produção (`""` se não houver).
 `extras`: outras pastas de projeto. O site (domínio) é lido do nginx sozinho.
+`diario_pedido_texto`: `true` grava até 160 caracteres do pedido no diário; sem a chave, só o evento (sem texto).
 
 ## Automático (hooks)
 - `botao-ok`: o Claude pergunta `Ok: <ação>` e você clica em `Aprovar`; o ok fica registrado em
@@ -61,6 +62,9 @@ Apelidos (`apelidos:` no cabeçalho) são outros jeitos de chamar: "fila card", 
 - `guarda-producao`: comando ou edição que grava na pasta de produção pergunta ao dono antes. Ler e
   publicar pelo `deploy.sh` passam. O kit também não grava `docs/` na produção (`migrar`, `iniciar`, `frente`).
 - `projeto-citado`: você citou um projeto, ele acrescenta uma linha com pastas, situação e onde está o Falta.
+- `registro`: depois de editar arquivo ou rodar comando num projeto de desenvolvimento, grava no diário o que mudou
+  (arquivos e total). No fim da sessão ou em erro de API, grava `parou` se havia trabalho aberto. `KIT_REGISTRO=0` desliga.
+  O `projeto-citado` grava o `pedido`; o texto dele só entra com `"diario_pedido_texto": true` no `config.json`.
 - `situacao-em-dia`: no fim da resposta, se o código mudou e a frente não, ou se um documento mudou de nome
   ou apareceu sem registro, pede ao Claude para acertar antes de encerrar. Só cobra os arquivos de situação
   mexidos agora; pendência antiga aparece no `kit conferir`.

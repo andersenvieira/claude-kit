@@ -28,6 +28,8 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
    - PreToolUse `Edit|Write|MultiEdit`: guarda-docs (5)
    - PreToolUse `Edit|Write|MultiEdit|NotebookEdit`: guarda-producao (5)
    - PreToolUse e PostToolUse `AskUserQuestion`: botao-ok (5), o "botão registra" (item 14)
+   - PostToolUse `Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell`, StopFailure e SessionEnd: registro (5). Grava no
+     diário do projeto o que mudou; `KIT_REGISTRO=0` desliga. Só pastas de desenvolvimento.
    - Stop: situacao-em-dia, estado_em_dia (10)
    - SessionStart `compact|clear`: reinjetar_estado (5)
    - SessionStart `startup`: kit_versao_aviso (5)

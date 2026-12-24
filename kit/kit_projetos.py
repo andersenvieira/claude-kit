@@ -15,6 +15,7 @@ PADRAO = {
     "prod": "",           # pasta-mãe dos sites em produção ("" = sem produção nesta máquina)
     "extras": [],         # outras pastas de projeto, fora de dev e prod
     "nginx": ["/etc/nginx/conf.d", "/etc/nginx/sites-enabled"],
+    "diario_pedido_texto": False,   # true: o diário guarda até 160 caracteres do pedido; false: só o evento
 }
 IGNORAR = {"backups", "backup", "docs", "logs", "html", "node_modules", "arquivo", "__pycache__", "vendor"}
 
@@ -49,6 +50,14 @@ def _subpastas(raiz):
         return []
     return [p for p in sorted(r.iterdir()) if p.is_dir() and p.name not in IGNORAR
             and not p.name.startswith(".") and ".bak" not in p.name and not p.name.endswith("-bak")]
+
+
+def pastas_dev(cfg=None):
+    """Pastas de desenvolvimento (subpastas de dev e extras), sem produção. Barato: só lista pastas, não lê situação."""
+    cfg = cfg or config()
+    prod = Path(cfg["prod"]).expanduser().resolve() if cfg.get("prod") else None
+    achadas = _subpastas(cfg.get("dev")) + [Path(x).expanduser() for x in cfg.get("extras") or []]
+    return [p for p in achadas if p.is_dir() and not (prod and (p.resolve() == prod or prod in p.resolve().parents))]
 
 
 def _sites(cfg, prods):
