@@ -176,6 +176,8 @@ class TestVariavelDeSegredoComValor(unittest.TestCase):
         # _KEY: nega todos, menos os que a lista de isentos justifica
         "SUPABASE_SERVICE_ROLE_KEY=abc", "STRIPE_KEY=abc", "PUSHER_KEY=abc", "AWS_KEY=abc", "SSH_KEY=abc", "SECRET_KEY: abc",
         "MAILGUN_KEY=abc", "SESSION_KEY=abc", "export SSH_KEY=abc",
+        # sem o "_" antes de KEY
+        "APPKEY=abc", "SECRETKEY=abc", "ACCESSKEY=abc", "PRIVATEKEY=abc", "APIKEY=abc", "MY_APPKEY=abc",
         # limite so isenta com valor numerico; modelo so isenta sem digito
         "MAX_TOKEN=abc123", "MAX_TOKEN=abc", "MIN_PASSWORD=hunter", "LIMIT_TOKEN=x1", "API_KEY=sua-chave-123",
         "API_KEY=changeme1", "DB_PASSWORD=your-password2", "TOKEN: string2", "API_KEY=example123",

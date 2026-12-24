@@ -60,7 +60,7 @@ SEGREDOS = [
     # MAX_/MIN_/LIMIT_/COUNT_ (limite) só com valor numérico; e as chaves que não são segredo.
     # "_KEY": nega todas, menos as que a lista justifica (chave de índice/banco ou chave pública, nunca senha).
     # NOPASSWD (sudoers) não é senha.
-    (r"\b(?P<nome>[A-Z0-9_]*(?:PASSWORD|(?<!NO)PASSWD|SENHA|SECRET|TOKEN|API_?KEY|" + _SEM_CHAVE + r"_KEY))"
+    (r"\b(?P<nome>[A-Z0-9_]*(?:PASSWORD|(?<!NO)PASSWD|SENHA|SECRET|TOKEN|(?:API|APP|SECRET|ACCESS|PRIVATE|AUTH|JWT)_?KEY|" + _SEM_CHAVE + r"_KEY))"
      r"[ \t]*(?:=|:(?=[ \t]))[ \t]*[`'\"]?(?![xX]+(?:[`'\"\s]|\Z))(?P<v>[^\s`'\"<\[{($*.…][^\s`'\"]*)",
      "variável de segredo com valor", lambda m: _isento(m)),
 ]

@@ -234,8 +234,8 @@ _PREFIXO = (r"(?:(?:^\s*|[;&|(\n{`]\s*|[\"']|\$\(\s*|\bthen\s+|\bdo\s+|\belse\s+
 # ; & | (o valor sem aspas acaba na primeira metacaractere), para o regex nunca andar o comando inteiro a cada partida.
 _VALOR = (r"(?:\"[^\"]{0,%d}\"|'[^']{0,%d}'|[^\s;&|\"']{0,%d})" % (VALOR_MAX, VALOR_MAX, VALOR_MAX))
 _LEAD = r"(?:!\s*)?(?:[A-Za-z_]\w{0,60}=" + _VALOR + r"\s+){0,%d}(?:builtin\s+)?\\?" % MAX_ATRIBUICOES
-# (?=\s): o envoltório é uma palavra inteira; "env/bin/python" é a pasta do ambiente virtual, não o comando env
-_ENVOLTORIOS = r"(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|builtin|exec|stdbuf|timeout)(?=\s)"
+# \b(?!/): "env/bin/python" é a pasta do ambiente virtual, não o comando env; "sudo>/dev/null" e 'sudo""' são o sudo
+_ENVOLTORIOS = r"(?:sudo|doas|nohup|time|env|nice|ionice|xargs|command|builtin|exec|stdbuf|timeout)\b(?!/)"
 _P = (_PREFIXO + _LEAD + r"(?:(?:[^\s;&|]{0,%d}/)?" % CAMINHO_MAX + _ENVOLTORIOS + r"[^;&|\n]{0,%d}?\s)?" % ENVOLTORIO_MAX +
       r"(?:!\s*)?\\?(?:[^\s;&|]{0,%d}/)?" % CAMINHO_MAX)
 _RM = _P + r"rm\b(?=[^;&|]*(?:\s-\w*r|--recursive))(?=[^;&|]*(?:\s-\w*f|--force))[^;&|]*\s[\"']?"

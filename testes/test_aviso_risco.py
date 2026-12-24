@@ -1156,6 +1156,15 @@ class TestCaminhoAntesDoEnvoltorio(unittest.TestCase):
             with self.subTest(cmd):
                 self.assertEqual(classificar(cmd), PASSA, cmd)
 
+    def test_envoltorio_colado_em_redirecionamento_ou_aspas_continua_envoltorio(self):
+        # "sudo>/dev/null cmd" e 'sudo"" cmd' rodam o sudo do mesmo jeito que "sudo cmd"
+        for cmd, solto in (("sudo>/dev/null rm -rf /etc", "sudo rm -rf /etc"), ("sudo>/dev/null reboot", "sudo reboot"),
+                           ("nohup</dev/null cat .env", "nohup cat .env"), ('sudo"" reboot', "sudo reboot"),
+                           ("env>/dev/null reboot", "env reboot"), ("/usr/bin/sudo>/dev/null reboot", "sudo reboot")):
+            with self.subTest(cmd):
+                self.assertEqual(classificar(cmd), classificar(solto), cmd)
+                self.assertEqual(classificar(cmd), BLOQUEIA, cmd)
+
     def test_env_de_verdade_continua_envoltorio(self):
         for cmd in ("env reboot", "/usr/bin/env reboot", "env FOO=1 reboot", "FOO=1 env reboot"):
             with self.subTest(cmd):
