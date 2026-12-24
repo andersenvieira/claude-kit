@@ -134,6 +134,10 @@ def mascarar(texto):
     return MSG_OCULTO if _tem_credencial(texto) else texto
 
 
+class _PrazoDoLog(BaseException):
+    """Estouro do prazo total do registro (BaseException: um `except Exception` do caminho não a engole)."""
+
+
 def registrar(motivo, comando):
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -141,8 +145,12 @@ def registrar(motivo, comando):
         c = mascarar(comando)[:200].replace("\n", " ")
         motivo = mascarar(motivo).replace("\n", " ")[:300]
         # 0600 já na criação (sem chmod depois: entre criar e fechar a permissão outro usuário podia abrir o arquivo)
-        with os.fdopen(os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as f:
+        # O_NONBLOCK: se o log for um cano (FIFO) sem leitor, abrir falha na hora em vez de esperar para sempre
+        fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NONBLOCK", 0), 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\t" + motivo + "\t" + c + "\n")
+    except _PrazoDoLog:
+        raise  # o alarme de gravar_pendentes vale para todos os registros juntos: nada aqui pode engoli-lo
     except Exception:
         pass  # o registro nunca pode travar a sessão
 
@@ -168,17 +176,20 @@ def gravar_pendentes():
             return
         if hasattr(signal, "setitimer"):
             def _alarme(signum, frame):
-                raise TimeoutError()
+                raise _PrazoDoLog()
             antigo = signal.signal(signal.SIGALRM, _alarme)
-            signal.setitimer(signal.ITIMER_REAL, LOG_S)
+            signal.setitimer(signal.ITIMER_REAL, LOG_S)  # um prazo só, para todos os pendentes juntos
             try:
                 for motivo, comando in pendentes:
                     registrar(motivo, comando)
             finally:
                 signal.setitimer(signal.ITIMER_REAL, 0)
                 signal.signal(signal.SIGALRM, antigo)
-        else:
+        else:  # sem alarme (Windows): o mesmo prazo total, conferido entre um registro e outro
+            fim = time.monotonic() + LOG_S
             for motivo, comando in pendentes:
+                if time.monotonic() >= fim:
+                    break
                 registrar(motivo, comando)
     except BaseException:
         pass

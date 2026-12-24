@@ -920,6 +920,66 @@ class TestRegistroEmTempoLinear(unittest.TestCase):
             self.assertLess(time.monotonic() - t0, 1.0)
 
 
+class TestPrazoTotalDosRegistrosPendentes(unittest.TestCase):
+    """O alarme de LOG_S vale para TODOS os pendentes juntos; o registro não pode engoli-lo."""
+
+    def setUp(self):
+        if not hasattr(os, "mkfifo") or not hasattr(__import__("signal"), "setitimer"):
+            self.skipTest("sem fifo ou alarme")
+
+    CODIGO = (
+        "import importlib.util,sys,time\n"
+        "s=importlib.util.spec_from_file_location('h',sys.argv[1]);h=importlib.util.module_from_spec(s);s.loader.exec_module(h)\n"
+        "h.registrar_depois('um','rm -rf /');h.registrar_depois('dois','rm -rf /x')\n"
+        "t=time.monotonic();h.gravar_pendentes();print(time.monotonic()-t)\n")
+
+    def _gasto(self, home, fifo):
+        roteiro = Path(home) / "roteiro.py"
+        roteiro.write_text(self.CODIGO, encoding="utf-8")
+        r = rodar(roteiro, str(HOOKS / "aviso-risco.py"), home=home, timeout=8, AVISO_RISCO_LOG=str(fifo),
+                  AVISO_RISCO_ESTADO=str(Path(home) / "e.json"))  # se prender, estoura o timeout e o teste falha
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return float(r.stdout.strip())
+
+    def test_dois_pendentes_com_cano_cheio_terminam_em_menos_de_1s(self):
+        with casa_falsa() as (home, _):
+            fifo = Path(home) / "log-fifo"
+            os.mkfifo(fifo)
+            leitor = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)  # há leitor, que nunca lê
+            enchimento = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            try:
+                try:
+                    while True:  # enche o cano: a próxima escrita bloquearia
+                        os.write(enchimento, b"x" * 4096)
+                except BlockingIOError:
+                    pass
+                self.assertLess(self._gasto(home, fifo), 1.0)
+            finally:
+                os.close(enchimento)
+                os.close(leitor)
+
+    def test_dois_pendentes_com_fifo_sem_leitor_terminam_em_menos_de_1s(self):
+        with casa_falsa() as (home, _):
+            fifo = Path(home) / "log-fifo"
+            os.mkfifo(fifo)
+            self.assertLess(self._gasto(home, fifo), 1.0)
+
+    def test_abre_sem_esperar_leitor(self):
+        # a abertura em si não pode esperar leitor (O_NONBLOCK): sem leitor, falha na hora, sem depender do alarme
+        with casa_falsa() as (home, _):
+            fifo = Path(home) / "log-fifo"
+            os.mkfifo(fifo)
+            roteiro = Path(home) / "abre.py"
+            roteiro.write_text(
+                "import importlib.util,sys,time\n"
+                "s=importlib.util.spec_from_file_location('h',sys.argv[1]);h=importlib.util.module_from_spec(s);s.loader.exec_module(h)\n"
+                "t=time.monotonic();h.registrar('m','c');print(time.monotonic()-t)\n", encoding="utf-8")
+            r = rodar(roteiro, str(HOOKS / "aviso-risco.py"), home=home, timeout=8, AVISO_RISCO_LOG=str(fifo),
+                      AVISO_RISCO_ESTADO=str(Path(home) / "e.json"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertLess(float(r.stdout.strip()), 0.1)
+
+
 class TestCredencialNaoVaiParaOLog(unittest.TestCase):
     """Achou forma de credencial: o comando inteiro sai do registro. Só valores fictícios."""
     S = "Zq9-fict1cia"
