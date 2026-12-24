@@ -58,10 +58,31 @@ ENVOLTORIO_MAX = 300
 ARTISAN_CAMINHO_MAX = 200
 
 
+# Comando que recebe a senha por texto (no próprio comando, num cano ou num heredoc): sudo -S/--stdin, sshpass,
+# docker login --password-stdin, chpasswd. Nesses, o comando INTEIRO sai do log: a senha pode estar em qualquer
+# lugar (echo, printf com formato, <<<, heredoc, variável, antes de um ";"), então não se tenta achar onde.
+_SUDO = re.compile(r"\bsudo\b")
+_FLAG_STDIN = re.compile(r"(?<![\w-])(?:-[A-Za-z]*S[A-Za-z]*|--stdin)(?![\w-])")  # duas buscas simples: tempo linear
+_OUTRO_LE_SENHA = re.compile(r"\bsshpass\b|\bchpasswd\b|--password-stdin\b")
+MSG_OCULTO = "[comando oculto: leva senha no texto]"
+
+
+def mascarar(texto):
+    """O texto que pode ir para o log: o único filtro de segredo do kit. Tem sudo -S e parentes: só o aviso de que foi
+    ocultado. Senão, esconde o valor de senha/token/chave que aparece em `chave=valor`, `chave valor` e `-pVALOR`."""
+    if not isinstance(texto, str):
+        texto = str(texto)
+    if (_SUDO.search(texto) and _FLAG_STDIN.search(texto)) or _OUTRO_LE_SENHA.search(texto):
+        return MSG_OCULTO
+    return _SEGREDO.sub(r"\1=[oculto]", texto)
+
+
 def registrar(motivo, comando):
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
-        c = _SEGREDO.sub(r"\1=[oculto]", comando[:1000]).replace("\n", " ")[:200]
+        # o filtro olha o texto INTEIRO, antes de cortar: o sudo -S pode estar depois do corte e a senha antes dele
+        c = mascarar(comando)[:200].replace("\n", " ")
+        motivo = mascarar(motivo).replace("\n", " ")[:300]
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\t" + motivo + "\t" + c + "\n")
         os.chmod(LOG, 0o600)

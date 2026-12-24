@@ -729,6 +729,95 @@ class TestEntrada(unittest.TestCase):
             self.assertNotIn(palavra, fonte)
 
 
+class TestSenhaNaoVaiParaOLog(unittest.TestCase):
+    """Senha passada ao sudo -S (e parentes) nunca chega ao log nem ao texto do aviso. Só senhas fictícias."""
+    SENHA = "Zq9-fict1cia"
+    # cada comando casa uma pergunta/bloqueio (reboot) para que o hook grave no log
+    FORMAS = (
+        "echo {s} | sudo -S reboot",
+        "printf '{s}\\n' | sudo -S reboot",
+        "sudo -S reboot <<< {s}",
+        "echo '{s}' | sudo -S reboot",
+        'echo "{s}" | sudo -S reboot',
+        "printf '%s\\n' {s} | sudo -S reboot",
+        "sudo -S reboot <<EOF\n{s}\nEOF",
+        "sudo -S reboot <<'EOF'\n{s}\nEOF",
+        "sudo --stdin reboot <<< {s}",
+        "echo {s} | sudo -nS reboot",
+        "echo {s} | sudo -k -S -p '' reboot",
+        "echo {s} | sudo -u root -S reboot",
+        "P={s}; echo $P | sudo -S reboot",
+        "P={s} sh -c 'echo $P | sudo -S reboot'",
+        "cd /tmp && echo {s} | sudo -S reboot; ls",
+        "ls && sudo -S reboot < <(echo {s})",
+        "sshpass -p {s} ssh host reboot",
+        "sshpass -p'{s}' ssh host reboot",
+        "echo {s} | docker login --password-stdin; reboot",
+        "echo {s} | chpasswd; reboot",
+    )
+
+    def rodar_hook(self, home, cmd):
+        return rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(
+            {"tool_name": "Bash", "tool_input": {"command": cmd}}), AVISO_RISCO_LOG=str(Path(home) / "log.txt"),
+            AVISO_RISCO_ESTADO=str(Path(home) / "estado.json"))
+
+    def confere(self, cmd):
+        with casa_falsa() as (home, _):
+            r = self.rodar_hook(home, cmd)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            log = Path(home) / "log.txt"
+            conteudo = log.read_text(encoding="utf-8") if log.exists() else ""
+            for onde, texto in (("log", conteudo), ("saida", r.stdout), ("erro", r.stderr)):
+                self.assertNotIn(self.SENHA, texto, f"{onde}: {cmd!r}")
+                self.assertNotIn("fict1cia", texto, f"{onde}: {cmd!r}")
+            return conteudo
+
+    def test_nenhuma_forma_deixa_a_senha_no_log_nem_no_aviso(self):
+        for forma in self.FORMAS:
+            cmd = forma.replace("{s}", self.SENHA)
+            conteudo = self.confere(cmd)
+            self.assertTrue(conteudo, f"o comando deveria ter sido registrado (e mascarado): {cmd!r}")
+            self.assertIn("oculto", conteudo, cmd)
+
+    def test_sudo_com_caminho_completo(self):
+        # este formato o hook nem registra hoje; se passar a registrar, a senha continua fora
+        self.confere(f"echo {self.SENHA} | /usr/bin/sudo -S reboot")
+
+    def test_senha_antes_do_corte_com_sudo_depois(self):
+        # o log corta o comando; o sudo -S fica bem depois do corte e a senha antes dele
+        self.confere(f"echo {self.SENHA} > /dev/null; " + "true; " * 400 + "sudo -S reboot")
+
+    def test_comando_grande_demais_com_senha(self):
+        self.confere(f"echo {self.SENHA} | sudo -S true; " + "a" * hook.LIMITE_COMANDO)
+
+    def test_aviso_so_de_sudo_nao_vaza(self):
+        # só avisa (não grava), mas a mensagem também não pode ter a senha
+        self.confere(f"echo {self.SENHA} | sudo -S apt update")
+
+    def test_registrar_direto_mascara(self):
+        with casa_falsa() as (home, _):
+            antigo = hook.LOG
+            hook.LOG = Path(home) / "direto.log"
+            try:
+                hook.registrar("teste", f"echo {self.SENHA} | sudo -S true")
+                hook.registrar("ERRO no hook: " + repr(Exception(f"echo {self.SENHA} | sudo -S true")), "")
+                texto = hook.LOG.read_text(encoding="utf-8")
+            finally:
+                hook.LOG = antigo
+            self.assertNotIn(self.SENHA, texto)
+
+    def test_comando_comum_continua_legivel_no_log(self):
+        with casa_falsa() as (home, _):
+            self.rodar_hook(home, "echo oi; sudo reboot")
+            self.assertIn("sudo reboot", (Path(home) / "log.txt").read_text(encoding="utf-8"))
+
+    def test_so_o_aviso_risco_grava_comando_em_log(self):
+        # os outros hooks não têm registro de bloqueios: o filtro de `registrar` é o único lugar
+        for arq in sorted(HOOKS.glob("*.py")):
+            if arq.name != "aviso-risco.py":
+                self.assertNotIn("AVISO_RISCO_LOG", arq.read_text(encoding="utf-8"), arq.name)
+
+
 class TestTetoEstouradoPedeRevisao(unittest.TestCase):
     """Rodada 4 (achado medio do revisor-seg): os tetos das regex (TRECHO_MAX, valor, caminho, sudo) nao podem deixar o
     comando passar sem aviso. Estourou o teto: "revisar" (deny curto), como no limite de 16 KB. Texto de verdade
