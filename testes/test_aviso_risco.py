@@ -865,6 +865,9 @@ class TestRmNaPastaDaSessao(unittest.TestCase):
         if sessao:
             dados["session_id"] = sessao
         env.setdefault("TMPDIR", self.tmp)
+        # estado novo a cada chamada: aqui se testa a pasta da sessão, não o aviso de rm uma vez por sessão
+        self.chamadas = getattr(self, "chamadas", 0) + 1
+        env.setdefault("AVISO_RISCO_ESTADO", self.home / f"estado-{self.chamadas}.json")
         r = rodar(HOOKS / "aviso-risco.py", home=self.home, entrada=json.dumps(dados), **env)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
