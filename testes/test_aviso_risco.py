@@ -971,6 +971,60 @@ class TestCredencialNaoVaiParaOLog(unittest.TestCase):
                 self.assertNotIn(self.S, r.stdout + r.stderr + (log.read_text(encoding="utf-8") if log.exists() else ""), cmd)
 
 
+class TestArquivosNascemPrivados(unittest.TestCase):
+    """Revisao de seguranca (baixo): o registro e o estado nascem 0600 e a pasta 0700, ja na criacao: sem chmod depois
+    (entre criar e fechar a permissao outro usuario podia abrir o arquivo). O teste zera a mascara e proibe o chmod."""
+
+    def setUp(self):
+        self.umask = os.umask(0)
+        self.addCleanup(os.umask, self.umask)
+        self.antes = (hook.LOG, hook.ESTADO)
+        self.addCleanup(lambda: setattr(hook, "LOG", self.antes[0]) or setattr(hook, "ESTADO", self.antes[1]))
+        self.chmod = hook.os.chmod
+
+        def sem_chmod(*a, **k):
+            raise AssertionError("chmod depois de criar: " + repr(a))
+        hook.os.chmod = sem_chmod
+        self.addCleanup(setattr, hook.os, "chmod", self.chmod)
+
+    def modo(self, caminho):
+        return os.stat(caminho).st_mode & 0o777
+
+    def test_registro_nasce_0600_e_a_pasta_0700(self):
+        with casa_falsa() as (home, _):
+            hook.LOG = Path(home) / "novo" / "estado" / "bloqueios.log"
+            hook.registrar("motivo", "reboot")
+            self.assertIn("reboot", hook.LOG.read_text(encoding="utf-8"))
+            self.assertEqual(self.modo(hook.LOG), 0o600)
+            self.assertEqual(self.modo(hook.LOG.parent), 0o700)
+
+    def test_segundo_registro_acrescenta_no_mesmo_arquivo(self):
+        with casa_falsa() as (home, _):
+            hook.LOG = Path(home) / "novo" / "bloqueios.log"
+            hook.registrar("a", "reboot")
+            hook.registrar("b", "halt")
+            self.assertEqual(len(hook.LOG.read_text(encoding="utf-8").splitlines()), 2)
+            self.assertEqual(self.modo(hook.LOG), 0o600)
+
+    def test_estado_nasce_0600_e_a_pasta_0700(self):
+        with casa_falsa() as (home, _):
+            hook.ESTADO = Path(home) / "novo" / "estado" / "sudo.json"
+            self.assertFalse(hook._avisou_sudo_agora("sessao-1"))
+            self.assertTrue(hook._avisou_sudo_agora("sessao-1"))  # o arquivo gravado e lido de volta
+            self.assertEqual(self.modo(hook.ESTADO), 0o600)
+            self.assertEqual(self.modo(hook.ESTADO.parent), 0o700)
+            self.assertEqual([p.name for p in hook.ESTADO.parent.iterdir()], ["sudo.json"])  # sem .tmp esquecido
+
+    def test_tmp_velho_e_largo_do_estado_nao_vaza_o_modo(self):
+        with casa_falsa() as (home, _):
+            hook.ESTADO = Path(home) / "sudo.json"
+            velho = Path(home) / "sudo.json.tmp"
+            velho.write_text("{}", encoding="utf-8")
+            self.chmod(velho, 0o666)  # so para preparar o arquivo velho
+            hook._avisou_sudo_agora("s")
+            self.assertEqual(self.modo(hook.ESTADO), 0o600)
+
+
 class TestCaminhoAntesDoEnvoltorio(unittest.TestCase):
     """Revisao de seguranca: "/usr/bin/sudo reboot" so avisava, e "sudo reboot" bloqueia. O caminho antes de sudo (e
     de doas, nohup, env...) vale como o nome solto; texto que so cita o caminho continua como antes."""

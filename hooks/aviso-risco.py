@@ -136,13 +136,13 @@ def mascarar(texto):
 
 def registrar(motivo, comando):
     try:
-        LOG.parent.mkdir(parents=True, exist_ok=True)
+        LOG.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         # o filtro olha o texto INTEIRO, antes de cortar: o sudo -S pode estar depois do corte e a senha antes dele
         c = mascarar(comando)[:200].replace("\n", " ")
         motivo = mascarar(motivo).replace("\n", " ")[:300]
-        with open(LOG, "a", encoding="utf-8") as f:
+        # 0600 já na criação (sem chmod depois: entre criar e fechar a permissão outro usuário podia abrir o arquivo)
+        with os.fdopen(os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\t" + motivo + "\t" + c + "\n")
-        os.chmod(LOG, 0o600)
     except Exception:
         pass  # o registro nunca pode travar a sessão
 
@@ -1401,10 +1401,11 @@ def _avisou_sudo_agora(sessao, tipo=""):
         return True
     estado[chave] = agora
     try:
-        ESTADO.parent.mkdir(parents=True, exist_ok=True)
+        ESTADO.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         tmp = ESTADO.with_name(ESTADO.name + ".tmp")
-        tmp.write_text(json.dumps(estado), encoding="utf-8")
-        os.chmod(tmp, 0o600)
+        tmp.unlink(missing_ok=True)  # um .tmp antigo, com outro modo, não pode ser reaproveitado
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+            f.write(json.dumps(estado))
         os.replace(tmp, ESTADO)
     except Exception:
         pass  # sem estado, só avisa de novo
