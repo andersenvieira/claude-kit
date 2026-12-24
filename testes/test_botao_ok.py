@@ -210,6 +210,51 @@ class TestNaoGrava(Base):
         self.chamar(self.dados("PostToolUse", p, {"questions": p, "answers": {PERGUNTA: "Aprovar"}}))
         self.assertEqual(len(self.linhas()), 1)
 
+    def test_chaves_das_opcoes_em_outra_ordem_na_resposta_ainda_grava(self):
+        """A tela devolve as opções com as chaves em outra ordem (description antes de label): é a mesma pergunta."""
+        self.n += 1
+        self.chamar(self.dados("PreToolUse", [pergunta()]))
+        p = pergunta()
+        p["options"] = [dict(reversed(list(o.items()))) for o in p["options"]]
+        p = dict(reversed(list(p.items())))
+        self.assertEqual(list(p["options"][0]), ["description", "label"])
+        self.chamar(self.dados("PostToolUse", [p], {"questions": [p], "answers": {PERGUNTA: "Aprovar"}}))
+        self.assertEqual(len(self.linhas()), 1)
+
+    def test_ordem_das_opcoes_texto_alterado_acrescentada_ou_retirada_continuam_recusados(self):
+        def trocada(p):
+            p["options"].reverse()
+
+        def texto(p):
+            p["options"][0]["description"] = "d."
+
+        def rotulo(p):
+            p["options"][1]["label"] = "Nao aprovar"
+
+        def acrescentada(p):
+            p["options"].append({"label": "Depois", "description": "d"})
+
+        def retirada(p):
+            p["options"].pop()
+
+        def previa(p):
+            p["options"][1]["preview"] = "x"
+
+        def chave_nova(p):
+            p["options"][0]["extra"] = "x"
+
+        def pergunta_trocada(p):
+            p["question"] = PERGUNTA + " "
+
+        for muda in (trocada, texto, rotulo, acrescentada, retirada, previa, chave_nova, pergunta_trocada):
+            with self.subTest(muda=muda.__name__):
+                self.n += 1
+                self.chamar(self.dados("PreToolUse", [pergunta()]))
+                p = pergunta()
+                muda(p)
+                self.chamar(self.dados("PostToolUse", [p], {"questions": [p], "answers": {p["question"]: "Aprovar"}}))
+                self.assertEqual(self.linhas(), [])
+
     def test_pergunta_diferente_da_que_passou_no_pretooluse(self):
         self.n += 1
         self.chamar(self.dados("PreToolUse", [pergunta("Ler o log?")]))

@@ -64,7 +64,7 @@ def textos(valor):
 
 def resumo(ps):
     base = [[p.get("question"), p.get("header"), p.get("options")] for p in ps]  # rótulo, descrição e prévia
-    return hashlib.sha256(json.dumps(base).encode("ascii")).hexdigest()
+    return hashlib.sha256(json.dumps(base, sort_keys=True).encode("ascii")).hexdigest()  # ordem das chaves não conta
 
 
 def arquivo_da_anotacao(dados):
