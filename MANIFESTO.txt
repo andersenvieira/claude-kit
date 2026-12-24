@@ -60,6 +60,7 @@ kit/COMANDOS.md kit/COMANDOS.md
 kit/GLOSSARIO.md kit/GLOSSARIO.md
 kit/coletar.py kit/coletar.py
 kit/kit.py kit/kit.py
+kit/kit_diario.py kit/kit_diario.py
 kit/kit_projetos.py kit/kit_projetos.py
 kit/kit_situacao.py kit/kit_situacao.py
 kit/perfil.py kit/perfil.py
