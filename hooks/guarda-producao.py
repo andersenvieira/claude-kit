@@ -119,9 +119,41 @@ def grava(cmd):
     return False
 
 
+# Programas que rodam o texto entre aspas como comando (su -c, ssh, watch...): ali o ">" entre aspas pode ser redirecionamento de verdade.
+RX_RODA_TEXTO = re.compile(r"(?:^|[\s;&|(])(?:su|runuser|ssh|watch|parallel|script|flock|nsenter|doas|at|sg|eval|xargs|find|docker|podman|kubectl)\b"
+                           r"|\s-[A-Za-z]*c\s")
+
+
+def _sem_maior_entre_aspas(cmd):
+    """O comando com o ">" que é só texto trocado por um espaço: dentro de aspas simples ("$e->id", "a >= b") ou de aspas duplas sem
+    "$(" nem crase. Nada muda se o comando roda o texto como comando (su -c, ssh...). Aspas sem fechar: o resto vale como texto."""
+    if ">" not in cmd or RX_RODA_TEXTO.search(cmd):
+        return cmd
+    saida, i, n = [], 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if c == "\\" and i + 1 < n:
+            saida.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if c in "'\"":
+            fim = i + 1
+            while fim < n and cmd[fim] != c:
+                fim += 2 if c == '"' and cmd[fim] == "\\" else 1
+            texto = cmd[i + 1:fim]
+            if c == "'" or ("$(" not in texto and "`" not in texto):
+                texto = texto.replace(">", " ")
+            saida.append(c + texto + (c if fim < n else ""))
+            i = fim + 1
+            continue
+        saida.append(c)
+        i += 1
+    return "".join(saida)
+
+
 def redirecoes(cmd):
     alvos = []
-    for m in RX_REDIR.finditer(cmd):
+    for m in RX_REDIR.finditer(_sem_maior_entre_aspas(cmd)):
         alvo = (m.group(1) or m.group(2) or "").strip("'\"")
         if alvo and alvo != "/dev/null" and not alvo.startswith("&"):
             alvos.append(alvo)

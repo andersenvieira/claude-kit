@@ -396,6 +396,38 @@ class TestGuardaProducaoEStaging(Ambiente):
     def bash(self, comando, cwd):
         return self.pergunta("Bash", {"command": comando}, cwd)
 
+    def motivo(self, comando, cwd):
+        """O motivo da pergunta do guarda-producao ("" se não perguntou)."""
+        dados = {"tool_name": "Bash", "tool_input": {"command": comando}, "cwd": str(cwd)}
+        with casa_falsa() as (home, _):
+            r = rodar(HOOKS / "guarda-producao.py", home=home, entrada=json.dumps(dados), KIT_CONFIG=os.environ["KIT_CONFIG"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if r.stdout.strip() else ""
+
+    def test_seta_e_comparacao_dentro_de_aspas_nao_e_redirecionamento(self):
+        for comando in ("php artisan tinker --execute='echo $e->id;'", 'php artisan tinker --execute="echo \\$e->id;"',
+                        "php artisan tinker --execute='$a = [1 => 2]; echo $a->b;'",
+                        "php artisan tinker --execute='echo 3 >= 2;'", "php artisan tinker --execute='echo 3 > 2;'",
+                        "cd ../meuapp && php artisan tinker --execute='echo $e->id;'"):
+            with self.subTest(comando=comando):
+                m = self.motivo(comando, self.site if "cd " not in comando else self.stg)
+                self.assertIn("comando que grava na produção", m, comando)
+                self.assertNotIn("redireciona", m, comando)
+
+    def test_redirecionamento_de_verdade_continua_detectado_junto_do_tinker(self):
+        P = self.prod
+        for comando in ("php artisan tinker --execute='echo $e->id;' > saida.txt",
+                        "php artisan tinker --execute='echo $e->id;' >> .env", "php artisan tinker --execute='echo 1;'>.env",
+                        "echo $e->id > .env", "echo x > a.txt", "echo x>a.txt", "cat a >> b.log",
+                        f"php artisan tinker --execute='echo $e->id;' > {P}/meuapp/x.txt",
+                        'echo "$(echo $e->id > a.txt)"', 'echo "`echo x > a.txt`"', "echo $(echo x > a.txt)",
+                        "bash -c 'echo x > a.txt'", "sh -c \"echo $e->id > .env\"", "su -c 'echo x > a.txt' www-data",
+                        "echo '->' > a.txt", 'echo "a->b" > .env'):
+            with self.subTest(comando=comando):
+                self.assertIn("redireciona saída", self.motivo(comando, self.site), comando)
+        self.assertIn("redireciona saída", self.motivo("echo x > ../meuapp/a.txt", self.stg))
+        self.assertEqual(self.motivo("php artisan tinker --execute='echo $e->id;' > ../meuapp-staging/a.txt", self.stg), "")
+
     def test_pasta_de_staging_nao_pergunta(self):
         s = self.stg
         for comando in ("composer install --no-dev", "npm run build", "php artisan migrate --force",
