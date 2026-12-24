@@ -125,3 +125,12 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
     - Não garante: outro hook ou programa (Agent SDK, `--permission-prompt-tool`, `claude -p` aberto pelo agente) que
       responda no lugar da tela, nem agente que disfarce o comando no shell (curinga, variável, cópia com outro nome).
       É proteção contra engano, não contra quem controla a máquina.
+15. Avisos mais quietos (4.1), sem mudar nenhuma pergunta ou negação.
+    - `aviso-risco`: o aviso de `rm` recursivo some só quando o comando é um `rm` e todo alvo é caminho completo dentro da
+      pasta temporária desta sessão (`<tmp>/claude-<uid>/<pasta>/<sessão>/...`), sem variável, `..`, atalho para fora ou outro
+      comando junto. Na dúvida, avisa.
+    - `guarda-docs`: o aviso de arquivo acima de 12 KB sai uma vez por arquivo e sessão (estado em
+      `~/.claude/state/guarda-docs-avisos.json`: sessão some em 1 dia, até 50 arquivos por sessão).
+    - Agentes `dev` e `devops` têm lista `tools:` (sem ela herdam tudo). Conector de MCP que o `devops` use (por exemplo, o
+      da hospedagem) entra só na configuração local: acrescente `mcp__<conector>__<ferramenta>` à linha `tools:` do
+      `~/.claude/agents/devops.md`; o nome varia por máquina e não vai no kit distribuído.

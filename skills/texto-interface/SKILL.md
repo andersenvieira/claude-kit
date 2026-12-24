@@ -59,7 +59,7 @@ Um arquivo por projeto, com **todos** os textos públicos (o que o cliente final
 | Reservas > erro de conflito | Erro | Este horário já foi reservado. Escolha outro. |
 ```
 - O `dev` cria ou atualiza as linhas da tela que mexeu e entrega a lista junto com o código. Texto novo na tela que não está na lista = falha.
-- O `analista` valida a lista antes de ir para staging (termos exatos, botão único por ação, nada proibido, nenhum número inventado).
+- Antes do staging, o `analista` valida na lista só regra, preço, prazo e promessa (nenhum número inventado); termo exato, botão único por ação e nada proibido são do `qa`.
 - Mudou um termo: troque em todas as telas, e-mails e na lista, num só passo.
 
 ## Conferir (qa e dev)
