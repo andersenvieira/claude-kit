@@ -173,6 +173,12 @@ class TestVariavelDeSegredoComValor(unittest.TestCase):
         'DB_PASSWORD="x1"', "DB_PASSWORD=senha", "PGPASSWORD=abc", "SECRET_KEY=abc", "ACCESS_KEY=abc", "PRIVATE_KEY=abc",
         "ENCRYPTION_KEY=abc", "JWT_SECRET=abc", "ADMIN_TOKEN=abc", "DB_PASSWORD=123456", "TOKEN=abc123",
         "STRIPE_API_KEY=abc", "AWS_ACCESS_KEY=abc", "- DB_PASSWORD=x1", "env: DB_PASSWORD=x1",
+        # _KEY: nega todos, menos os que a lista de isentos justifica
+        "SUPABASE_SERVICE_ROLE_KEY=abc", "STRIPE_KEY=abc", "PUSHER_KEY=abc", "AWS_KEY=abc", "SSH_KEY=abc", "SECRET_KEY: abc",
+        "MAILGUN_KEY=abc", "SESSION_KEY=abc", "export SSH_KEY=abc",
+        # limite so isenta com valor numerico; modelo so isenta sem digito
+        "MAX_TOKEN=abc123", "MAX_TOKEN=abc", "MIN_PASSWORD=hunter", "LIMIT_TOKEN=x1", "API_KEY=sua-chave-123",
+        "API_KEY=changeme1", "DB_PASSWORD=your-password2", "TOKEN: string2", "API_KEY=example123",
     )
     PASSA = (
         "DB_PASSWORD", "A variável DB_PASSWORD guarda a senha do banco.", "DB_PASSWORD=", "`DB_PASSWORD=`",
@@ -189,6 +195,9 @@ class TestVariavelDeSegredoComValor(unittest.TestCase):
         "CSRF_TOKEN: obrigatório", "PASSWORD: obrigatório", "TOKEN: string", "TOKEN: opcional", "PASSWORD: required",
         "API_KEY=sua-chave-aqui", "API_KEY=changeme", "API_KEY=seu-token", "DB_PASSWORD=your-password",
         "DB_PASSWORD=(vazio)", "DB_PASSWORD=(sem senha)", "PARTITION_KEY=id",
+        "PUBLIC_KEY=abc", "SSH_PUBLIC_KEY=ssh-rsa", "HASH_KEY=id", "RANGE_KEY=ts", "SHARD_KEY=tenant", "INDEX_KEY=name",
+        "UNIQUE_KEY=email", "LOOKUP_KEY=slug", "KEY=value", "MAX_TOKEN=100", "MAX_TOKEN=1.5", "LIMIT_TOKEN=4000",
+        "COUNT_PASSWORD=3", "MAX_TOKEN: 100", "API_KEY=seu-token-aqui", "TOKEN: string", "API_KEY=Changeme",
     )
 
     def decisao(self, texto):

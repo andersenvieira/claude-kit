@@ -27,23 +27,40 @@ LIMITE = 12 * 1024
 ESTADO = Path(os.environ.get("GUARDA_DOCS_ESTADO") or (Path.home() / ".claude/state/guarda-docs-avisos.json"))
 ESTADO_TTL_S = 24 * 3600
 ESTADO_MAX_ARQUIVOS = 50
+# Chaves que não são segredo: de índice/partição/ordenação/busca ou pública. Cada uma vira um (?<!X) de largura fixa.
+CHAVES_QUE_NAO_SAO_SEGREDO = ("PRIMARY", "FOREIGN", "CACHE", "SORT", "PARTITION", "PUBLIC", "HASH", "RANGE", "SHARD",
+                              "INDEX", "UNIQUE", "LOOKUP", "COMPOSITE", "SURROGATE")
+_SEM_CHAVE = "".join(f"(?<!{c})" for c in CHAVES_QUE_NAO_SAO_SEGREDO)
+_LIMITE = re.compile(r"(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|COUNT)_")
+_MODELO = re.compile(r"(?:sua|seu|your|changeme|change-me|example|exemplo|placeholder|obrigat[óo]ri[oa]|opcional|string|texto"
+                     r"|n[úu]mero|inteiro|required|optional|boolean|bool|integer|number|text|vazio|empty)(?![A-Za-z0-9])",
+                     re.IGNORECASE)
+
+
+def _isento(m):
+    """True se o achado de variável é limite numérico ou texto de modelo sem dígito (então não é segredo)."""
+    nome, valor = m.group("nome"), m.group("v")
+    if _LIMITE.match(nome):
+        return re.fullmatch(r"\d[\d.,]*", valor) is not None
+    if _MODELO.match(valor):
+        return re.search(r"\d", valor) is None
+    return False
+
+
 SEGREDOS = [
     (r"-----BEGIN [A-Z ]*PRIVATE KEY-----", "chave privada"),
     (r"\b(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|re_[A-Za-z0-9]{20,})", "chave de API"),
     (r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?=[^\s`'\"]*\d)(?=[^\s`'\"]*[A-Za-z])[^\s`'\"]{12,}", "senha/token com valor"),
     # Variável de ambiente (MAIUSCULAS) cujo nome termina em senha/segredo/chave, com valor de qualquer tamanho:
-    # DB_PASSWORD=valor, APP_SECRET=x, GITHUB_TOKEN=x, APP_KEY=x. Só `=` (ou `:` + espaço) na mesma linha. Passa: nome sem
-    # valor, `=` vazio, e modelo: <...>, [...], {...}, (...), ${VAR}, $VAR, ***, ..., xxxx, sua-/seu-/your-..., changeme,
-    # e a palavra que descreve o campo (obrigatório, string, opcional...). "_KEY" só vale na lista do que é segredo
-    # (API/APP/SECRET/ACCESS/PRIVATE/ENCRYPTION/SIGNING/MASTER/AUTH/JWT/HMAC): PRIMARY_KEY, CACHE_KEY,
-    # SORT_KEY passam. NOPASSWD (sudoers) não é senha; MAX_/MIN_/LIMIT_/COUNT_ no começo do nome é limite, não segredo.
-    (r"\b(?!(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|COUNT)_)[A-Z0-9_]*"
-     r"(?:PASSWORD|(?<!NO)PASSWD|SENHA|SECRET|TOKEN|(?:API|APP|SECRET|ACCESS|PRIVATE|ENCRYPTION|SIGNING|MASTER|AUTH|JWT|HMAC)_?KEY)"
-     r"[ \t]*(?:=|:(?=[ \t]))[ \t]*[`'\"]?"
-     r"(?![xX]+(?:[`'\"\s]|\Z))"
-     r"(?i:(?!(?:sua|seu|your|changeme|change-me|example|exemplo|placeholder|obrigat[óo]ri[oa]|opcional|string|texto"
-     r"|n[úu]mero|inteiro|required|optional|boolean|bool|integer|number|text|vazio|empty)(?![A-Za-z0-9])))"
-     r"[^\s`'\"<\[{($*.…]", "variável de segredo com valor"),
+    # DB_PASSWORD=valor, APP_SECRET=x, GITHUB_TOKEN=x, STRIPE_KEY=x. Só `=` (ou `:` + espaço) na mesma linha. Passa: nome sem
+    # valor, `=` vazio e modelo: <...>, [...], {...}, (...), ${VAR}, $VAR, ***, ..., xxxx. Mais três isenções, decididas em
+    # _isento(): palavra de modelo ou de descrição de campo (sua-, changeme, obrigatório, string...) só sem dígito; nome com
+    # MAX_/MIN_/LIMIT_/COUNT_ (limite) só com valor numérico; e as chaves que não são segredo.
+    # "_KEY": nega todas, menos as que a lista justifica (chave de índice/banco ou chave pública, nunca senha).
+    # NOPASSWD (sudoers) não é senha.
+    (r"\b(?P<nome>[A-Z0-9_]*(?:PASSWORD|(?<!NO)PASSWD|SENHA|SECRET|TOKEN|API_?KEY|" + _SEM_CHAVE + r"_KEY))"
+     r"[ \t]*(?:=|:(?=[ \t]))[ \t]*[`'\"]?(?![xX]+(?:[`'\"\s]|\Z))(?P<v>[^\s`'\"<\[{($*.…][^\s`'\"]*)",
+     "variável de segredo com valor", lambda m: _isento(m)),
 ]
 # Valor curto demais para ser negado sozinho; junto de dado pessoal, a pergunta esconderia a senha
 SENHA_CURTA = r"(?i)\b(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[`'\"]?(?=[^\s`'\"]*\d)[^\s`'\"]{4,}"
@@ -153,8 +170,8 @@ def avaliar(dados, hoje=None):
     if "/docs/" not in caminho.replace("\\", "/"):
         return None
     novo = "\n".join(textos(ti, nome))
-    for padrao, rotulo in SEGREDOS:
-        if re.search(padrao, novo):
+    for padrao, rotulo, *isento in SEGREDOS:
+        if any(not (isento and isento[0](m)) for m in re.finditer(padrao, novo)):
             return ("deny", rotulo + " no texto novo de " + Path(caminho).name + ". Tire do documento; segredo vai pro cofre.")
     pessoal = next((rotulo for padrao, rotulo in PII if re.search(padrao, novo)), None)
     if pessoal and re.search(SENHA_CURTA, novo):
