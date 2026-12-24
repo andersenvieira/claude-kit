@@ -21,7 +21,8 @@ LIMITE_PROJETO = 40
 LIMITE_FRENTE = 80
 # Palavras comuns demais para servir de apelido sozinhas (dariam alarme falso em qualquer pedido).
 GENERICAS = {"api", "app", "site", "web", "docs", "doc", "teste", "test", "testes", "backup", "admin", "painel",
-             "sistema", "projeto", "dev", "prod", "login", "front", "back", "novo", "nova", "kit", "dados"}
+             "sistema", "projeto", "dev", "prod", "login", "front", "back", "novo", "nova", "kit", "dados",
+             "ponto", "card", "fila", "home", "v2", "central"}
 RX_FM = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 # Separador do índice: ": " ou " — " (travessão). Na frente o separador é opcional; no documento é obrigatório.
 RX_ITEM_FRENTE = re.compile(r"^-\s+([a-z0-9][a-z0-9-]*)\s+\(([^)]+)\)\s*(?::|[—–])?\s*(.*)$")
@@ -34,6 +35,23 @@ def norm(s):
     """minúsculo, sem acento: 'Situação' -> 'situacao'."""
     s = unicodedata.normalize("NFD", str(s or "").lower())
     return "".join(c for c in s if unicodedata.category(c) != "Mn")
+
+
+def apelido_invalido(palavra):
+    """Motivo (texto curto) de a palavra não servir de apelido, ou None se serve. Só a palavra inteira comum
+    é recusada: 'central da lfa' vale, 'central' sozinha não."""
+    p = " ".join(str(palavra or "").split())
+    if not p:
+        return "apelido vazio"
+    if "," in p or any(ord(c) < 32 for c in str(palavra)):
+        return "apelido sem vírgula nem quebra de linha"
+    if len(p) > 40:
+        return "apelido com mais de 40 caracteres"
+    if len(re.sub(r"[^a-z0-9]", "", norm(p))) < 3:
+        return f"apelido '{p}' curto demais (mínimo 3 letras)"
+    if norm(p) in GENERICAS:
+        return f"apelido '{p}' comum demais (daria alarme falso)"
+    return None
 
 
 def lista(valor):
@@ -59,14 +77,15 @@ def ler(caminho):
                 campos[k.strip()] = v.strip()
                 ordem.append(k.strip())
         inicio_corpo = m.group(0).count("\n")
+    # Título repetido: vale a primeira seção, a mesma onde `kit` grava (a repetida fica de fora).
     secoes, atual, ini = {}, None, 0
     for i in range(inicio_corpo, len(linhas)):
         if linhas[i].startswith("## "):
             if atual:
-                secoes[atual] = (ini, i)
+                secoes.setdefault(atual, (ini, i))
             atual, ini = linhas[i][3:].strip(), i + 2
     if atual:
-        secoes[atual] = (ini, len(linhas))
+        secoes.setdefault(atual, (ini, len(linhas)))
     # tira linhas vazias do fim de cada seção
     for nome, (a, b) in list(secoes.items()):
         while b >= a and b > 0 and not linhas[b - 1].strip():

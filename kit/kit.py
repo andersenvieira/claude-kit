@@ -7,6 +7,8 @@ Lista de comandos com exemplos: COMANDOS.md na raiz do kit.
   kit pendencias         o que falta em cada frente em andamento, uma linha por frente
   kit conferir [pasta]   confere os arquivos de situação (campos, tamanho, nomes, documentos)
   kit iniciar [pasta]    cria docs/situacao.md no projeto (não sobrescreve)
+  kit apelido <projeto> "<palavra>"
+                         acrescenta um apelido em docs/situacao.md (recusa palavra curta ou comum demais)
   kit frente <nome>      cria docs/frentes/<nome>.md e põe no índice
   kit concluir <nome>    arquiva a frente e grava uma linha em docs/historico.md
   kit migrar [--aplicar] converte os ESTADO_*.md antigos em frentes (sem --aplicar só mostra)
@@ -31,8 +33,9 @@ from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kit_projetos import chave, citados, config, curto, linha, projetos  # noqa: E402
-from kit_situacao import (FORMATO_DOC, FORMATO_FRENTE, GENERICAS, documentos_do_indice, frentes_do_indice, ler,  # noqa: E402
-                          linhas_da_secao, linhas_fora_do_formato, lista, norm, validar)
+from kit_situacao import (FORMATO_DOC, FORMATO_FRENTE, GENERICAS, RX_FM, apelido_invalido,  # noqa: E402
+                          documentos_do_indice, frentes_do_indice, ler, linhas_da_secao, linhas_fora_do_formato, lista,
+                          norm, validar)
 
 for _f in (sys.stdout, sys.stderr):
     try:
@@ -280,6 +283,68 @@ def cmd_iniciar(args):
     sit.write_text(MODELO_PROJETO.format(nome=base.name, apelidos=ap, hoje=HOJE,
                                          resumo="(1 linha: o que é o projeto)"), encoding="utf-8")
     print(f"Criado {curto(sit)}. Preencha resumo e apelidos.")
+    return 0
+
+
+def _projeto_pelo_nome(nome, lp):
+    """(projeto, mensagem de erro): primeiro pelo nome exato da pasta, depois por apelido (só se for um)."""
+    for p in lp:
+        if chave(p["nome"]) == chave(nome):
+            return p, None
+    achados, ambiguos = citados(nome, lp)
+    if len(achados) == 1 and not ambiguos:
+        return achados[0][0], None
+    if achados or ambiguos:
+        nomes = sorted({p["nome"] for p, _ in achados} | {n for ns in ambiguos.values() for n in ns})
+        return None, f"'{nome}' serve para {' e '.join(nomes)}: diga o nome da pasta."
+    return None, f"Nenhum projeto com o nome ou apelido '{nome}'."
+
+
+def cmd_apelido(args):
+    if len(args) < 2:
+        print('uso: kit apelido <projeto> "<palavra>"')
+        return 2
+    motivo = apelido_invalido(" ".join(args[1:]))
+    if motivo:
+        print(f"Recusado: {motivo}.")
+        return 1
+    palavra = " ".join(" ".join(args[1:]).split())
+    lp = projetos()
+    p, erro = _projeto_pelo_nome(args[0], lp)
+    if erro:
+        print(erro)
+        return 1
+    if not p["dev"]:
+        print(f"{p['nome']} só existe em produção ({curto(p['prod'])}): o kit não grava lá.")
+        return 1
+    if recusa_producao(p["dev"]):
+        return 1
+    sit = p["dev"] / "docs/situacao.md"
+    texto = sit.read_text(encoding="utf-8") if sit.is_file() else ""
+    m = RX_FM.match(texto if texto.endswith("\n") else texto + "\n")
+    if not m:
+        print(f"{p['nome']} sem docs/situacao.md com cabeçalho: rode `kit iniciar` antes.")
+        return 1
+    fm = m.group(1).split("\n")
+    pos = next((i for i, ln in enumerate(fm) if ln.split(":", 1)[0].strip() == "apelidos" and ":" in ln), None)
+    atuais = lista(fm[pos].split(":", 1)[1]) if pos is not None else []
+    if any(chave(a) == chave(palavra) for a in atuais) or chave(p["nome"]) == chave(palavra):
+        print(f"{p['nome']} já atende por '{palavra}'.")
+        return 0
+    novo = "apelidos: " + ", ".join(atuais + [palavra])
+    if pos is None:
+        fm.insert(1 if fm and fm[0].startswith("projeto:") else 0, novo)
+    else:
+        fm[pos] = novo
+    corpo = "---\n" + "\n".join(fm) + "\n---\n" + texto[m.end():]
+    tmp = sit.with_name(sit.name + ".tmp")
+    tmp.write_text(corpo, encoding="utf-8")
+    os.replace(tmp, sit)
+    outros = [q["nome"] for q in lp if q is not p and any(chave(a) == chave(palavra) for a in q["apelidos"])]
+    print(f"Apelido '{palavra}' gravado em {curto(sit)}.")
+    if outros:
+        n = "dois" if len(outros) == 1 else str(len(outros) + 1)
+        print(f"Atenção: agora serve para {n}, vou perguntar ({', '.join(sorted(outros + [p['nome']]))}).")
     return 0
 
 
@@ -864,7 +929,7 @@ def cmd_env(args):
 
 
 COMANDOS = {"onde": cmd_onde, "projetos": cmd_projetos, "pendencias": cmd_pendencias, "conferir": cmd_conferir,
-            "iniciar": cmd_iniciar, "frente": cmd_frente, "concluir": cmd_concluir, "migrar": cmd_migrar, "shot": cmd_shot,
+            "iniciar": cmd_iniciar, "apelido": cmd_apelido, "frente": cmd_frente, "concluir": cmd_concluir, "migrar": cmd_migrar, "shot": cmd_shot,
             "env": cmd_env}
 
 

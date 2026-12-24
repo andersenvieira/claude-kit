@@ -13,6 +13,7 @@ Como rodar: `python3 ~/.claude/kit/kit.py <comando>`. Atalho opcional no termina
 | `kit pendencias` | O que falta em cada frente em andamento, uma linha por frente. Se houver frente em andamento fora dos projetos mapeados (só confere `~/docs` e a pasta atual), avisa em 1 linha: "há frentes fora de ~/dev: <caminho>" | `kit pendencias` |
 | `kit conferir` | Confere os arquivos de situação: campos, tamanho, frente renomeada, documento novo sem registro. No índice, aceita `: ` ou ` — ` (travessão) depois de `- nome (status)` e de `- caminho.md`; linha fora disso aparece com o formato esperado | `kit conferir` |
 | `kit iniciar` | Cria `docs/situacao.md` no projeto da pasta atual (não sobrescreve) | `kit iniciar` |
+| `kit apelido <projeto> "<palavra>"` | Acrescenta um apelido no `apelidos:` de `docs/situacao.md` (sem repetir). Recusa palavra com menos de 3 letras e palavra comum sozinha (ponto, card, fila, home, v2, central...); "central da lfa" vale. Se outro projeto já usa o apelido, grava e avisa que agora serve para dois | `kit apelido meuprojeto "meu app"` |
 | `kit frente <nome>` | Cria `docs/frentes/<nome>.md` e põe no índice | `kit frente login "refazer a tela de login"` |
 | `kit concluir <nome>` | Frente terminada: arquiva e grava uma linha em `docs/historico.md` | `kit concluir login` |
 | `kit shot <url> [largura] [saida.png]` | Captura a tela com o chromium (largura padrão 390; compare também 1280) e mede: **reprova** (saída 1) se a página tiver rolagem lateral, texto cortado com "…" ou alvo de toque menor que 44 px (esta última só até 768 px de largura). Saída 2 uso errado, 3 sem chromium ou captura falhou. Sem o pipe de depuração do chromium, só captura e avisa "MEDIDA: indisponível". `<url>` só aceita `http://localhost`, `127.0.0.1`, domínio de staging (veja abaixo) ou arquivo da pasta do projeto atual (nunca `.env*`); o resto sai com 2 e a explicação | `kit shot https://reservas-staging.exemplo.test/ 390` |
@@ -41,7 +42,7 @@ O kit não agenda a coleta; veja o README (agendar exige o ok do dono da máquin
 <projeto>/docs/plano-<nome>.md        plano aprovado de uma frente
 ```
 O nome do projeto é o nome da pasta, e o da frente é o nome do arquivo. O texto de dentro nunca muda a identidade.
-Apelidos (`apelidos:` no cabeçalho) são outros jeitos de chamar: "fila card", "cartões da fila".
+Apelidos (`apelidos:` no cabeçalho) são outros jeitos de chamar: "fila card", "cartões da fila". Cópia de trabalho do git (`.git` é arquivo) só atende pelo próprio nome. Dois clones do mesmo repositório aparecem na linha como "mesmo repositório: <outro>" (o endereço nunca é mostrado).
 
 ## Configuração (uma vez por máquina)
 `~/.config/kit/config.json`, criado na instalação com as suas respostas:

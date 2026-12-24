@@ -2,6 +2,7 @@
 """Mapa dos projetos: pasta de desenvolvimento, pasta de produção, site (nginx) e apelidos.
 Configuração em ~/.config/kit/config.json (ou na variável KIT_CONFIG). Sem arquivo, usa os padrões.
 Nada é guardado em cache: o mapa é montado de novo a cada chamada (são poucas pastas)."""
+import hashlib
 import json
 import os
 import re
@@ -76,8 +77,44 @@ def _sites(cfg, prods):
     return out
 
 
+def _chave_repositorio(url):
+    """Resumo (hash) do endereço do repositório, sem esquema, usuário, senha, porta nem '.git'. O endereço em si
+    nunca sai desta função: pode ter credencial."""
+    u = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url.strip().lower())
+    u = re.sub(r"^[^@/]*@", "", u)
+    u = re.sub(r":\d+(?=/)", "", u).replace(":", "/", 1)
+    u = re.sub(r"(\.git)?/*$", "", u)
+    return hashlib.sha256(u.encode("utf-8", "replace")).hexdigest() if u else None
+
+
+def _git_da_pasta(pasta):
+    """(copia, chave do repositório): copia = '.git' é arquivo (cópia de trabalho do git). A chave vem do
+    endereço do remoto em .git/config, ou None se não houver."""
+    git = Path(pasta) / ".git"
+    if git.is_file():
+        return True, None
+    try:
+        with open(git / "config", encoding="utf-8", errors="replace") as f:
+            linhas = f.read(65536).splitlines()
+    except OSError:
+        return False, None
+    secao, urls = "", {}
+    for ln in linhas:
+        m = re.match(r"\s*\[\s*(.*?)\s*\]\s*$", ln)
+        if m:
+            secao = m.group(1)
+            continue
+        m = re.match(r"\s*url\s*=\s*(\S.*?)\s*$", ln, re.I)
+        if m and secao.lower().startswith("remote "):
+            urls.setdefault(secao, m.group(1))
+    if not urls:
+        return False, None
+    return False, _chave_repositorio(urls.get('remote "origin"') or urls[sorted(urls)[0]])
+
+
 def projetos(cfg=None):
-    """Lista de projetos: dict com nome, dev, prod, sites, situacao (caminho ou None), info, apelidos, frentes."""
+    """Lista de projetos: dict com nome, dev, prod, sites, situacao (caminho ou None), info, apelidos, frentes,
+    copia (cópia de trabalho do git) e mesmo_repo (nomes de outros clones do mesmo repositório)."""
     cfg = cfg or config()
     devs = {chave(p.name): p for p in _subpastas(cfg.get("dev"))}
     for extra in cfg.get("extras") or []:
@@ -86,14 +123,15 @@ def projetos(cfg=None):
             devs.setdefault(chave(p.name), p)
     prods = {chave(p.name): p for p in _subpastas(cfg.get("prod"))}
     sites = _sites(cfg, prods) if prods else {}
-    out = []
+    out, repos = [], {}
     for k in sorted(set(devs) | set(prods)):
         dev, prod = devs.get(k), prods.get(k)
         base = dev or prod
         sit = base / "docs/situacao.md"
         info = ler(sit) if sit.is_file() else None
+        copia, repo = _git_da_pasta(dev) if dev else (False, None)
         apelidos = {base.name, base.name.replace("-", " ").replace("_", " ")}
-        if info:
+        if info and not copia:  # a cópia de trabalho herdaria os apelidos do original: só atende pelo próprio nome
             apelidos |= set(lista(info["campos"].get("apelidos")))
         frentes = []
         if info:
@@ -106,7 +144,13 @@ def projetos(cfg=None):
                 frentes.append({"nome": nome, "status": status, "resumo": resumo, "arquivo": arq,
                                 "info": finfo, "apelidos": ap})
         out.append({"nome": base.name, "dev": dev, "prod": prod, "sites": sites.get(k, []),
-                    "situacao": sit if info else None, "info": info, "apelidos": apelidos, "frentes": frentes})
+                    "situacao": sit if info else None, "info": info, "apelidos": apelidos, "frentes": frentes,
+                    "copia": copia, "mesmo_repo": []})
+        if repo:
+            repos.setdefault(repo, []).append(out[-1])
+    for grupo in repos.values():
+        for p in grupo:
+            p["mesmo_repo"] = [q["nome"] for q in grupo if q is not p]
     return out
 
 
@@ -123,26 +167,29 @@ def citados(texto, lista_projetos):
     """Projetos citados no texto pelo nome da pasta ou por um apelido (palavra inteira, sem acento).
     Palavras comuns demais (GENERICAS) não contam como apelido de projeto.
     Devolve (achados, ambiguos): achados = [(projeto, [frentes citadas])];
-    ambiguos = {apelido: [nomes]} quando o único apelido que casou serve para mais de um projeto."""
+    ambiguos = {apelido: [nomes]} quando o apelido que casou serve para mais de um projeto e nenhum deles foi
+    decidido por outro apelido só seu. Apelidos que só diferem em espaço ou hífen ('consultafila' e
+    'consulta fila') contam como o mesmo."""
     t = norm(texto)
     casou = {}
     for p in lista_projetos:
         aps = {norm(a) for a in p["apelidos"] if norm(a) not in GENERICAS and _casa(a, t)}
         if aps:
             casou[p["nome"]] = (p, aps)
-    contagem = {}
-    for _, aps in casou.values():
+    donos, escrito = {}, {}
+    for nome, (_, aps) in casou.items():
         for a in aps:
-            contagem[a] = contagem.get(a, 0) + 1
-    achados, ambiguos = [], {}
-    for nome, (p, aps) in casou.items():
-        unicos = [a for a in aps if contagem[a] == 1]
-        if unicos:
+            k = chave(a)
+            donos.setdefault(k, set()).add(nome)
+            if k not in escrito or (len(a), a) < (len(escrito[k]), escrito[k]):
+                escrito[k] = a
+    decididos = {nome for nome, (_, aps) in casou.items() if any(len(donos[chave(a)]) == 1 for a in aps)}
+    achados = []
+    for nome, (p, _) in casou.items():
+        if nome in decididos:
             fr = [f for f in p["frentes"] if any(_casa(a, t) for a in f["apelidos"])]
             achados.append((p, fr))
-        else:
-            for a in aps:
-                ambiguos.setdefault(a, []).append(nome)
+    ambiguos = {escrito[k]: sorted(ns) for k, ns in donos.items() if len(ns) > 1 and not (ns & decididos)}
     return achados, ambiguos
 
 
@@ -173,4 +220,6 @@ def linha(p, frentes_citadas=()):
                                                    for f in mostrar))
     else:
         partes.append("sem docs/situacao.md")
+    if p.get("mesmo_repo"):
+        partes.append("mesmo repositório: " + ", ".join(p["mesmo_repo"]))
     return " · ".join(partes)

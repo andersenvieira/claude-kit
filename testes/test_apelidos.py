@@ -1,0 +1,281 @@
+"""Apelidos e leitura dos projetos (kit 4.1): o apelido único decide, versões e cópias não se confundem,
+seção repetida é lida e gravada na mesma, `kit apelido` e o endereço do repositório que nunca aparece.
+Nomes fictícios; tudo em pasta temporária (nada toca o ~/.claude nem os projetos reais)."""
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from testes.ajuda import KIT, casa_falsa
+from testes.test_kit import frente, kit, projeto, situacao
+
+sys.path.insert(0, str(KIT))
+import kit_projetos  # noqa: E402
+import kit_situacao  # noqa: E402
+
+
+def cria(dev, nome, apelidos="", extra_git=None, git_arquivo=False, frentes=""):
+    """Projeto com docs/situacao.md e apelidos. extra_git: texto do .git/config; git_arquivo: .git vira arquivo."""
+    p = dev / nome
+    (p / "docs").mkdir(parents=True)
+    (p / "docs/situacao.md").write_text(
+        f"---\nprojeto: {nome}\napelidos: {apelidos}\nstatus: em andamento\natualizado: 2026-12-16\nresumo: r\n---\n"
+        f"## Frentes\n{frentes}\n## Documentos\n## Decisões gerais\n", encoding="utf-8")
+    if git_arquivo:
+        (p / ".git").write_text("gitdir: /algum/lugar/.git/worktrees/x\n", encoding="utf-8")
+    elif extra_git is not None:
+        (p / ".git").mkdir()
+        (p / ".git/config").write_text(extra_git, encoding="utf-8")
+    return p
+
+
+def cfg_de(dev):
+    return {"dev": str(dev), "prod": "", "extras": [], "nginx": []}
+
+
+def nomes(achados):
+    return sorted(p["nome"] for p, _ in achados)
+
+
+class TestCitados(unittest.TestCase):
+    def citar(self, dev, texto):
+        return kit_projetos.citados(texto, kit_projetos.projetos(cfg_de(dev)))
+
+    def test_apelido_unico_decide_e_nao_manda_perguntar(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "central", "itsm, lfa")
+            cria(dev, "pombo", "lfa")
+            achados, ambiguos = self.citar(dev, "o itsm da lfa travou")
+            self.assertEqual(nomes(achados), ["central"])
+            self.assertEqual(ambiguos, {})
+
+    def test_apelido_repetido_sozinho_continua_ambiguo_com_todos_os_candidatos(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "central", "itsm, lfa")
+            cria(dev, "pombo", "lfa")
+            achados, ambiguos = self.citar(dev, "e a lfa?")
+            self.assertEqual(achados, [])
+            self.assertEqual({a: sorted(n) for a, n in ambiguos.items()}, {"lfa": ["central", "pombo"]})
+
+    def test_apelido_unico_de_outro_projeto_nao_resolve_o_ambiguo(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "central", "lfa")
+            cria(dev, "pombo", "lfa")
+            cria(dev, "carteira", "bolso")
+            achados, ambiguos = self.citar(dev, "o bolso e a lfa")
+            self.assertEqual(nomes(achados), ["carteira"])
+            self.assertEqual({a: sorted(n) for a, n in ambiguos.items()}, {"lfa": ["central", "pombo"]})
+
+    def test_versoes_com_a_mesma_chave_perguntam_qual(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "meuapp", "")
+            cria(dev, "meuappv2", "meu app")
+            achados, ambiguos = self.citar(dev, "ajusta o meuapp")
+            self.assertEqual(achados, [])
+            self.assertEqual({a: sorted(n) for a, n in ambiguos.items()}, {"meuapp": ["meuapp", "meuappv2"]})
+            achados, ambiguos = self.citar(dev, "ajusta o meuappv2")
+            self.assertEqual(nomes(achados), ["meuappv2"])
+            self.assertEqual(ambiguos, {})
+
+    def test_copia_de_trabalho_nao_herda_apelido(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "quadro", "psg", extra_git="")
+            cria(dev, "quadro-sinal", "psg", git_arquivo=True)
+            achados, ambiguos = self.citar(dev, "abre o psg")
+            self.assertEqual(nomes(achados), ["quadro"])
+            self.assertEqual(ambiguos, {})
+            achados, _ = self.citar(dev, "na quadro-sinal")
+            self.assertIn("quadro-sinal", nomes(achados))
+
+    def test_copia_de_trabalho_nao_perde_o_nome_nem_o_marcador(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "quadro", "psg", extra_git="")
+            cria(dev, "quadro-sinal", "psg", git_arquivo=True)
+            por_nome = {p["nome"]: p for p in kit_projetos.projetos(cfg_de(dev))}
+            self.assertTrue(por_nome["quadro-sinal"]["copia"])
+            self.assertFalse(por_nome["quadro"]["copia"])
+            self.assertIn("quadro sinal", por_nome["quadro-sinal"]["apelidos"])
+
+
+class TestMesmoRepositorio(unittest.TestCase):
+    URL = "https://usuario:segredo123@git.exemplo.test/org/produto.git"
+
+    def projetos(self, dev):
+        return {p["nome"]: p for p in kit_projetos.projetos(cfg_de(dev))}
+
+    def test_clone_do_mesmo_endereco_aparece_na_linha_sem_o_endereco(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "produto", "", extra_git=f'[remote "origin"]\n\turl = {self.URL}\n')
+            cria(dev, "produto-central", "", extra_git='[remote "origin"]\n\turl = git@git.exemplo.test:org/produto\n')
+            cria(dev, "outro", "", extra_git='[remote "origin"]\n\turl = https://git.exemplo.test/org/outro.git\n')
+            ps = self.projetos(dev)
+            self.assertIn("mesmo repositório: produto-central", kit_projetos.linha(ps["produto"]))
+            self.assertIn("mesmo repositório: produto", kit_projetos.linha(ps["produto-central"]))
+            self.assertNotIn("mesmo repositório", kit_projetos.linha(ps["outro"]))
+            for p in ps.values():
+                saida = kit_projetos.linha(p)
+                for pedaco in ("segredo123", "git.exemplo.test", "org/produto", "usuario"):
+                    self.assertNotIn(pedaco, saida)
+                for valor in p.values():  # nada que o chamador possa imprimir guarda o endereço
+                    self.assertNotIn("segredo123", repr(valor))
+
+    def test_comando_onde_nao_imprime_o_endereco(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "produto", "", extra_git=f'[remote "origin"]\n\turl = {self.URL}\n')
+            cria(dev, "produto-central", "", extra_git=f'[remote "origin"]\n\turl = {self.URL}\n')
+            r = kit(home, "onde", "produto-central")
+            self.assertIn("mesmo repositório: produto", r.stdout)
+            self.assertNotIn("segredo123", r.stdout + r.stderr)
+            self.assertNotIn("git.exemplo.test", r.stdout + r.stderr)
+
+    def test_sem_git_ou_config_ilegivel_nao_quebra(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "a", "")
+            cria(dev, "b", "", extra_git="\x00lixo [remote\n")
+            ps = self.projetos(dev)
+            self.assertNotIn("mesmo repositório", kit_projetos.linha(ps["a"]))
+            self.assertNotIn("mesmo repositório", kit_projetos.linha(ps["b"]))
+
+
+class TestSecaoRepetida(unittest.TestCase):
+    TEXTO = ("---\nfrente: x\napelidos: \nstatus: em andamento\natualizado: 2026-12-16\nresumo: r\n---\n"
+             "## Objetivo\nx\n## Feito\n## Falta\n## Decisões\n## Em aberto\n## Falta (migrado)\n## Falta\n- velho\n")
+
+    def test_leitura_usa_a_primeira_como_a_gravacao(self):
+        with casa_falsa() as (home, _):
+            arq = home / "x.md"
+            arq.write_text(self.TEXTO.replace("## Falta (migrado)\n", ""), encoding="utf-8")
+            info = kit_situacao.ler(arq)
+            # a primeira seção "Falta" é a vazia (antes de Decisões); a repetida, com "- velho", fica de fora
+            self.assertIsNone(kit_situacao.secao(info, "Falta"))
+            self.assertEqual(kit_situacao.linhas_da_secao(info, "Falta"), [])
+
+    def test_gravacao_cai_na_mesma_seccao_que_a_leitura(self):
+        sys.path.insert(0, str(KIT))
+        import kit as kit_py
+        with casa_falsa() as (home, _):
+            arq = home / "x.md"
+            arq.write_text(self.TEXTO.replace("## Falta (migrado)\n", ""), encoding="utf-8")
+            kit_py._acrescenta_na_secao(arq, "Falta", "- novo")
+            info = kit_situacao.ler(arq)
+            self.assertEqual(kit_situacao.linhas_da_secao(info, "Falta"), ["- novo"])
+
+
+def ler_apelidos(base):
+    info = kit_situacao.ler(Path(base) / "docs/situacao.md")
+    return kit_situacao.lista(info["campos"].get("apelidos"))
+
+
+class TestComandoApelido(unittest.TestCase):
+    def monta(self, home):
+        dev = home / "dev"
+        dev.mkdir()
+        a = projeto(dev, "alfa")
+        b = projeto(dev, "beta")
+        return a, b
+
+    def test_grava_no_campo_apelidos_e_nao_duplica(self):
+        with casa_falsa() as (home, _):
+            a, _b = self.monta(home)
+            r = kit(home, "apelido", "alfa", "Meu Atalho")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(ler_apelidos(a), ["Meu Atalho"])
+            r = kit(home, "apelido", "alfa", "meu atalho")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("já", r.stdout)
+            r = kit(home, "apelido", "alfa", "outro")
+            self.assertEqual(ler_apelidos(a), ["Meu Atalho", "outro"])
+            self.assertEqual(kit_situacao.validar(kit_situacao.ler(a / "docs/situacao.md"), "projeto", "alfa"), [])
+
+    def test_recusa_curta_e_generica(self):
+        with casa_falsa() as (home, _):
+            a, _b = self.monta(home)
+            for palavra in ("ab", "x", "  ", "ponto", "Card", "fila", "home", "v2", "central", "API", "Cêntral",
+                            "uma,duas", "linha\nnova"):
+                r = kit(home, "apelido", "alfa", palavra)
+                self.assertEqual(r.returncode, 1, f"{palavra!r}: {r.stdout}{r.stderr}")
+            self.assertEqual(ler_apelidos(a), [])
+
+    def test_expressao_com_palavra_generica_vale(self):
+        with casa_falsa() as (home, _):
+            a, _b = self.monta(home)
+            r = kit(home, "apelido", "alfa", "central da lfa")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(ler_apelidos(a), ["central da lfa"])
+
+    def test_apelido_de_outro_projeto_grava_e_avisa(self):
+        with casa_falsa() as (home, _):
+            a, b = self.monta(home)
+            kit(home, "apelido", "alfa", "compartilhado")
+            r = kit(home, "apelido", "beta", "compartilhado")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("agora serve para dois, vou perguntar", r.stdout)
+            self.assertEqual(ler_apelidos(b), ["compartilhado"])
+
+    def test_projeto_inexistente_ambiguo_ou_sem_situacao(self):
+        with casa_falsa() as (home, _):
+            a, _b = self.monta(home)
+            (home / "dev/seminfo").mkdir()
+            self.assertEqual(kit(home, "apelido", "naoexiste", "algo").returncode, 1)
+            self.assertEqual(kit(home, "apelido", "seminfo", "algo").returncode, 1)
+            self.assertEqual(kit(home, "apelido", "alfa").returncode, 2)
+            self.assertEqual(kit(home, "apelido").returncode, 2)
+
+    def test_so_producao_nao_grava(self):
+        with casa_falsa() as (home, _):
+            self.monta(home)
+            prod = home / "www"
+            projeto(prod, "soprod")
+            cfg = home / "cfg.json"
+            import json
+            cfg.write_text(json.dumps({"dev": str(home / "dev"), "prod": str(prod), "nginx": []}), encoding="utf-8")
+            from testes.ajuda import rodar
+            from testes.test_kit import KIT_PY
+            antes = (prod / "soprod/docs/situacao.md").read_text(encoding="utf-8")
+            r = rodar(KIT_PY, "apelido", "soprod", "algum", home=home, KIT_CONFIG=cfg)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertEqual((prod / "soprod/docs/situacao.md").read_text(encoding="utf-8"), antes)
+
+    def test_cabecalho_sem_a_linha_apelidos(self):
+        with casa_falsa() as (home, _):
+            a, _b = self.monta(home)
+            arq = a / "docs/situacao.md"
+            arq.write_text(arq.read_text(encoding="utf-8").replace("apelidos: \n", ""), encoding="utf-8")
+            r = kit(home, "apelido", "alfa", "novidade")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(ler_apelidos(a), ["novidade"])
+
+
+class TestFrasesDaPeneira(unittest.TestCase):
+    """As 3 frases-problema da peneira, com nomes fictícios no lugar dos reais."""
+
+    def test_tres_casos_juntos(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "central", "itsm, tsm, central da lfa, gerador de os, lfa")
+            cria(dev, "pombo", "lfa, chat pombo")
+            cria(dev, "consultafila", "consulta fila, fila consulta")
+            cria(dev, "consultafilav2", "consulta fila, fila consulta")
+            cria(dev, "quadras", "psg, psg academy", extra_git="")
+            cria(dev, "quadras-sinal", "psg, psg academy", git_arquivo=True)
+            lp = kit_projetos.projetos(cfg_de(dev))
+            self.assertEqual(nomes(kit_projetos.citados("itsm da lfa", lp)[0]), ["central"])
+            self.assertEqual(kit_projetos.citados("itsm da lfa", lp)[1], {})
+            achados, ambiguos = kit_projetos.citados("consulta fila", lp)
+            self.assertEqual(achados, [])
+            self.assertEqual(sorted(sum(ambiguos.values(), [])), ["consultafila", "consultafilav2"])
+            self.assertEqual(nomes(kit_projetos.citados("psg", lp)[0]), ["quadras"])
+            self.assertEqual(nomes(kit_projetos.citados("central da lfa", lp)[0]), ["central"])
+
+
+if __name__ == "__main__":
+    unittest.main()
