@@ -1,4 +1,5 @@
 """Testes do pacote: manifesto fechado, varredura de nomes/segredos, skills, freio, portabilidade Windows e git."""
+import fnmatch
 import ipaddress
 import os
 import re
@@ -14,19 +15,50 @@ RAIZ_ARQUIVOS = {"README.md", "CHANGELOG.md", "LEIA-PRIMEIRO.md", "MANIFESTO.txt
 PASTAS_FORA = {".git", "testes", "__pycache__", "arquivo"}  # arquivo/: peças aposentadas, fora do pacote
 
 
-def arquivos_do_repo():
+def fora_do_pacote(rel):
+    """.git (pasta, ou arquivo numa cópia de trabalho) e os planos internos docs/PLANO_*.md não são do pacote."""
+    partes = rel.split("/")
+    return ".git" in partes or (len(partes) == 2 and partes[0] == "docs" and fnmatch.fnmatch(partes[1], "PLANO_*.md"))
+
+
+def arquivos_do_repo(raiz=RAIZ):
     achados = []
-    for raiz, dirs, arqs in os.walk(RAIZ):
+    for pasta, dirs, arqs in os.walk(raiz):
         dirs[:] = sorted(d for d in dirs if d not in PASTAS_FORA)
         for n in sorted(arqs):
             if n.endswith(".pyc"):
                 continue
-            achados.append((Path(raiz) / n).relative_to(RAIZ).as_posix())
+            rel = (Path(pasta) / n).relative_to(raiz).as_posix()
+            if not fora_do_pacote(rel):
+                achados.append(rel)
     return achados
 
 
 def texto(rel):
     return (RAIZ / rel).read_text(encoding="utf-8", errors="replace")
+
+
+class TestVarreduraDoRepo(unittest.TestCase):
+    def test_git_como_arquivo_e_plano_interno_ficam_fora(self):
+        with casa_falsa() as (home, _):
+            raiz = home / "r"
+            (raiz / "docs").mkdir(parents=True)
+            (raiz / "kit").mkdir()
+            (raiz / ".git").write_text("gitdir: /algum/lugar\n", encoding="utf-8")
+            (raiz / "docs" / "PLANO_X.md").write_text("interno", encoding="utf-8")
+            (raiz / "docs" / "guia.md").write_text("do pacote", encoding="utf-8")
+            (raiz / "kit" / "kit.py").write_text("", encoding="utf-8")
+            self.assertEqual(arquivos_do_repo(raiz), ["docs/guia.md", "kit/kit.py"])
+
+    def test_git_como_pasta_continua_fora(self):
+        with casa_falsa() as (home, _):
+            (home / "r" / ".git").mkdir(parents=True)
+            (home / "r" / ".git" / "HEAD").write_text("ref", encoding="utf-8")
+            (home / "r" / "a.md").write_text("x", encoding="utf-8")
+            self.assertEqual(arquivos_do_repo(home / "r"), ["a.md"])
+
+    def test_gitignore_cobre_os_planos_internos(self):
+        self.assertIn("docs/PLANO_*.md", {l.strip() for l in texto(".gitignore").splitlines()})
 
 
 class TestManifesto(unittest.TestCase):
@@ -68,7 +100,7 @@ class TestManifesto(unittest.TestCase):
                 self.skipTest("sem git")
             (repo / ".gitignore").write_text(texto(".gitignore"), encoding="utf-8")
             for rel in ("local/perfil.md", "rules/maquina.md", "perfil-proposto.md", "x.md.bak-1", "memory/a.md",
-                        "memory-x/a.md", "agents/a.md"):
+                        "memory-x/a.md", "agents/a.md", "docs/PLANO_Y.md"):
                 (repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 (repo / rel).write_text("x", encoding="utf-8")
             ignorados = {l for rel in ("local/perfil.md", "rules/maquina.md", "perfil-proposto.md", "x.md.bak-1",
@@ -76,6 +108,7 @@ class TestManifesto(unittest.TestCase):
                          for l in [rel] if git("check-ignore", rel).returncode == 0}
             self.assertEqual(len(ignorados), 6, ignorados)
             self.assertNotEqual(git("check-ignore", "agents/a.md").returncode, 0)
+            self.assertEqual(git("check-ignore", "docs/PLANO_Y.md").returncode, 0)
 
 
 def nomes_proibidos():

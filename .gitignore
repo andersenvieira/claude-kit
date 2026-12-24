@@ -11,3 +11,5 @@ __pycache__/
 backups/
 # O ok do dono é da máquina dele, não do repositório público
 docs/aprovacoes.md
+# Planos internos do desenho: citam projetos e máquinas, não vão para o repositório
+docs/PLANO_*.md
