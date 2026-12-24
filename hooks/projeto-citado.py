@@ -45,9 +45,6 @@ def registrar_pedidos(achados, texto, sessao, cfg):
         if not p["dev"]:
             continue  # só em produção: nunca no diário
         campos = {}
-        imp = kit_diario.impressao(p["dev"])
-        if imp:
-            campos["i"] = imp["i"]
         if cfg.get("diario_pedido_texto") is True:
             campos["t"] = kit_diario.trecho(texto)
         kit_diario.registrar(p["nome"], "pedido", sessao, **campos)

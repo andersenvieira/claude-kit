@@ -24,6 +24,8 @@ LIMITE_TEXTO = 160             # pedido e motivo
 LIMITE_CAMPO = 200             # qualquer outro texto
 MAX_LISTA = 5
 TEMPO_GIT = 2                  # segundos
+RECUO_S = 300                  # git lento num projeto: não tenta de novo por 5 minutos
+MAX_RECUOS = 50
 LIMITE_ARQUIVOS = 2000
 OMITIDO = "[omitido]"
 RESERVADOS = ("q", "s", "e")
@@ -169,8 +171,8 @@ def ultima_impressao(projeto):
     return None
 
 
-def da_sessao(sessao, dias=3):
-    """[(projeto, último evento da sessão)] dos diários mexidos nos últimos `dias`, o mais recente primeiro."""
+def eventos_da_sessao(sessao, dias=3):
+    """[(projeto, eventos da sessão)] dos diários mexidos nos últimos `dias`, o mais recente primeiro."""
     achados = []
     try:
         limite = time.time() - dias * 86400
@@ -179,22 +181,51 @@ def da_sessao(sessao, dias=3):
                 continue
             meus = [e for e in _eventos_do_arquivo(arq) if e.get("s") == sessao]
             if meus:
-                achados.append((arq.stem, meus[-1]))
+                achados.append((arq.stem, meus))
     except Exception:
         pass
-    return sorted(achados, key=lambda x: x[1]["q"], reverse=True)
+    return sorted(achados, key=lambda x: x[1][-1]["q"], reverse=True)
+
+
+def da_sessao(sessao, dias=3):
+    """[(projeto, último evento da sessão)], o mais recente primeiro."""
+    return [(projeto, evs[-1]) for projeto, evs in eventos_da_sessao(sessao, dias)]
+
+
+class GitLento(Exception):
+    pass
+
+
+def _rodar_git(args, tempo):
+    """Saída do git. Estourou o tempo: mata o git e os filhos dele (grupo próprio) e levanta GitLento, sem esperar o
+    cano fechar (um filho solto manteria o `subprocess.run` preso até ele acabar)."""
+    kw = {"start_new_session": True} if os.name == "posix" else {}
+    proc = subprocess.Popen(["git", "--no-optional-locks", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            stdin=subprocess.DEVNULL, **kw)
+    try:
+        saida, _ = proc.communicate(timeout=tempo)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, 9) if os.name == "posix" else proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.communicate(timeout=0.2)
+        except Exception:
+            pass
+        raise GitLento()
+    return proc.returncode, saida
 
 
 def _arquivos_do_status(pasta, tempo):
-    """Caminhos (relativos) do `git status`, sem renomeação dupla. None se o git falhou ou demorou."""
+    """Caminhos (relativos) do `git status`, sem renomeação dupla. None se o git falhou; GitLento se demorou."""
     try:
-        r = subprocess.run(["git", "--no-optional-locks", "-C", str(pasta), "status", "--porcelain", "-z",
-                            "--untracked-files=all"], capture_output=True, timeout=tempo, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+        codigo, saida = _rodar_git(["-C", str(pasta), "status", "--porcelain", "-z", "--untracked-files=all"], tempo)
+    except OSError:
         return None
-    if r.returncode != 0:
+    if codigo != 0:
         return None
-    entradas, achados, i = r.stdout.split(b"\0"), [], 0
+    entradas, achados, i = saida.split(b"\0"), [], 0
     while i < len(entradas):
         e = entradas[i]
         i += 1
@@ -206,16 +237,73 @@ def _arquivos_do_status(pasta, tempo):
     return achados
 
 
-def impressao(pasta, tempo=TEMPO_GIT, limite=LIMITE_ARQUIVOS):
+def conta_como_mudanca(relativo):
+    """False para o que não é mudança de código: o Falta (situacao, historico e frentes)."""
+    r = str(relativo).replace("\\", "/")
+    return r not in SEM_IMPRESSAO and not r.startswith(PREFIXO_SEM_IMPRESSAO)
+
+
+def _arquivo_recuo():
+    return pasta_do_diario() / ".recuo.json"
+
+
+def _recuos():
+    try:
+        with open(_arquivo_recuo(), encoding="utf-8") as f:
+            dados = json.load(f)
+        return {k: v for k, v in dados.items() if isinstance(k, str) and isinstance(v, (int, float))}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def em_recuo(projeto, agora=None):
+    """True se o git deste projeto estourou o tempo há pouco (RECUO_S): nem tenta de novo até passar."""
+    try:
+        return _recuos().get(str(projeto), 0) > (time.time() if agora is None else agora)
+    except Exception:
+        return False
+
+
+def marcar_recuo(projeto, agora=None):
+    """Põe o projeto em recuo por RECUO_S. O arquivo guarda no máximo MAX_RECUOS projetos e só o que ainda vale."""
+    try:
+        agora = time.time() if agora is None else agora
+        dados = {k: v for k, v in _recuos().items() if v > agora}
+        dados[str(projeto)] = agora + RECUO_S
+        for k in sorted(dados, key=dados.get)[:max(0, len(dados) - MAX_RECUOS)]:
+            del dados[k]
+        k = _ctx()
+        pasta = pasta_do_diario()
+        k.pasta_privada(pasta)
+        tmp = pasta / f".recuo.{os.getpid()}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, json.dumps(dados).encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, _arquivo_recuo())
+    except Exception:
+        pass
+
+
+def impressao(pasta, tempo=TEMPO_GIT, limite=LIMITE_ARQUIVOS, projeto=None):
     """Resumo do que está mudado no git de `pasta`: {"i": hash curto, "n": total, "a": até 5 nomes (os mais recentes)}.
     Conta caminho, data e tamanho de cada arquivo do `git status`, então editar de novo um arquivo já modificado muda
     o "i". Fora: docs/situacao.md, docs/frentes/ e docs/historico.md (atualizar o Falta não é mudar código).
-    None quando não dá para calcular (sem git, pasta sem repositório, git lento ou mais de `limite` arquivos)."""
+    None quando não dá para calcular (sem git, pasta sem repositório, git lento ou mais de `limite` arquivos).
+    Com `projeto`: git que estoura o tempo põe o projeto em recuo (RECUO_S) e, em recuo, nem tenta."""
     try:
-        nomes = _arquivos_do_status(pasta, tempo)
+        if projeto is not None and em_recuo(projeto):
+            return None
+        try:
+            nomes = _arquivos_do_status(pasta, tempo)
+        except GitLento:
+            if projeto is not None:
+                marcar_recuo(projeto)
+            return None
         if nomes is None:
             return None
-        nomes = [n for n in nomes if n not in SEM_IMPRESSAO and not n.startswith(PREFIXO_SEM_IMPRESSAO)]
+        nomes = [n for n in nomes if conta_como_mudanca(n)]
         if len(nomes) > limite:
             return None
         marcas = []

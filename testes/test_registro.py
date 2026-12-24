@@ -111,32 +111,37 @@ class TestGravacao(Base):
         self.depois("NotebookEdit", {"notebook_path": str(f), "new_source": "x"})
         self.assertEqual(self.eventos()[0]["a"], ["analise.ipynb"])
 
+    def mudancas(self, projeto="balcao"):
+        return [e for e in self.eventos(projeto) if e["e"] == "mudou"]
+
     def test_bash_que_nao_muda_nada_nao_grava(self):
         p = self.projeto()
         self.depois("Bash", {"command": f"git -C {p} status"})
         self.depois("Bash", {"command": f"ls {p}"}, cwd=p)
-        self.assertFalse(self.diario().exists(), "pasta limpa e sem registro anterior: nem cria o arquivo")
+        self.assertEqual(self.mudancas(), [], "pasta limpa: só a base, nenhuma mudança")
         f = self.arquivo(p, "novo.py")
         self.depois("Bash", {"command": f"touch {f}"})
         self.depois("Bash", {"command": f"cat {f}"})  # leitura: a impressão é a mesma
         self.depois("Bash", {"command": "git status"}, cwd=p)
-        self.assertEqual(len(self.eventos()), 1)
+        self.assertEqual(len(self.mudancas()), 1)
         self.arquivo(p, "outro.py")
         self.depois("Bash", {"command": f"cp a {p}/outro.py"})
-        self.assertEqual(self.eventos()[-1]["n"], 2)
+        self.assertEqual(self.mudancas()[-1]["n"], 2)
 
     def test_bash_acha_o_projeto_pela_pasta_da_sessao(self):
         p = self.projeto()
+        self.depois("PowerShell", {"command": "ls"}, cwd=p)  # primeiro contato: só a base
         self.arquivo(p)
         self.depois("PowerShell", {"command": "Set-Content app.py x"}, cwd=p)
-        self.assertEqual(len(self.eventos()), 1)
+        self.assertEqual(len(self.mudancas()), 1)
 
     def test_nome_de_projeto_dentro_do_nome_de_outro_nao_confunde(self):
         p, q = self.projeto("balcao"), self.projeto("balcao-novo")
+        self.depois("Bash", {"command": f"ls {q}"})
         self.arquivo(q)
         self.depois("Bash", {"command": f"touch {q}/app.py"})
         self.assertEqual(self.eventos("balcao"), [])
-        self.assertEqual(len(self.eventos("balcao-novo")), 1)
+        self.assertEqual(len(self.mudancas("balcao-novo")), 1)
         self.assertTrue(p.exists())
 
     def test_tratamento_de_caminho_fora_de_qualquer_projeto(self):
@@ -187,7 +192,147 @@ class TestGravacao(Base):
         self.arquivo(p, "docs/situacao.md")
         self.arquivo(p, "docs/frentes/a.md")
         self.depois("Edit", {"file_path": str(p / "docs/situacao.md")})
-        self.assertFalse(self.diario().exists())
+        self.assertEqual(self.mudancas(), [])
+
+    def test_sem_git_atualizar_o_falta_tambem_nao_conta(self):
+        p = self.projeto("simples", repo=False)
+        for rel in ("docs/situacao.md", "docs/historico.md", "docs/frentes/a.md"):
+            self.depois("Edit", {"file_path": str(self.arquivo(p, rel))})
+        self.assertEqual(self.mudancas("simples"), [])
+        self.depois("Edit", {"file_path": str(self.arquivo(p, "app/x.py"))})
+        (ev,) = self.mudancas("simples")
+        self.assertEqual(ev["a"], ["app/x.py"])
+
+
+@unittest.skipUnless(GIT, "precisa do git")
+class TestPrimeiroContato(Base):
+    """Repositório que já estava sujo: o primeiro contato guarda só a base, sem dizer que algo mudou."""
+
+    def sujo(self, nome="balcao", arquivos=("a.py", "b.py")):
+        p = self.projeto(nome)
+        for a in arquivos:
+            self.arquivo(p, a)
+        return p
+
+    def test_bash_no_primeiro_contato_guarda_so_a_base(self):
+        p = self.sujo()
+        self.depois("Bash", {"command": "ls"}, cwd=p)
+        (ev,) = self.eventos()
+        self.assertEqual((ev["e"], ev["n"]), ("base", 2))
+        self.assertEqual(len(ev["i"]), 8)
+        self.depois("Bash", {"command": "git status"}, cwd=p)
+        self.assertEqual(len(self.eventos()), 1)
+
+    def test_mudanca_depois_da_base_grava(self):
+        p = self.sujo()
+        self.depois("Bash", {"command": "ls"}, cwd=p)
+        self.arquivo(p, "c.py")
+        self.depois("Bash", {"command": "touch c.py"}, cwd=p)
+        self.assertEqual([e["e"] for e in self.eventos()], ["base", "mudou"])
+        self.assertEqual(self.eventos()[-1]["n"], 3)
+
+    def test_edicao_real_no_primeiro_contato_ainda_grava(self):
+        p = self.sujo()
+        self.depois("Edit", {"file_path": str(p / "a.py")})
+        (ev,) = self.eventos()
+        self.assertEqual((ev["e"], ev["n"]), ("mudou", 2))
+        self.assertIn("a.py", ev["a"])
+
+    def test_edicao_so_de_situacao_no_primeiro_contato_guarda_so_a_base(self):
+        p = self.sujo()
+        self.depois("Edit", {"file_path": str(self.arquivo(p, "docs/situacao.md"))})
+        self.assertEqual([e["e"] for e in self.eventos()], ["base"])
+
+    def test_pedido_antigo_com_impressao_tambem_vale_como_base(self):
+        p = self.sujo()
+        os.environ["KIT_DIR"] = str(self.kitdir)
+        try:
+            kit_diario.registrar("balcao", "pedido", SESSAO, i=kit_diario.impressao(p)["i"])
+        finally:
+            del os.environ["KIT_DIR"]
+        self.depois("Bash", {"command": "ls"}, cwd=p)
+        self.assertEqual([e["e"] for e in self.eventos()], ["pedido"])
+
+    def test_parou_nao_enxerga_a_base_como_trabalho_aberto(self):
+        p = self.sujo()
+        self.depois("Bash", {"command": "ls"}, cwd=p)
+        self.hook({"hook_event_name": "SessionEnd", "session_id": SESSAO, "reason": "other"})
+        self.assertEqual([e["e"] for e in self.eventos()], ["base"])
+
+
+@unittest.skipUnless(GIT, "precisa do git")
+class TestGitTravado(Base):
+    """Git que não responde: o hook inteiro respeita o prazo, o projeto entra em recuo e o pedido nem chama o git."""
+
+    def travado(self, marca=None):
+        d = self.home / "travado"
+        d.mkdir(exist_ok=True)
+        g = d / "git"
+        # sem `exec`: o sleep é filho do script e segura o cano aberto depois que o script morre
+        g.write_text("#!/bin/sh\n" + (f"echo x >> {marca}\n" if marca else "") + "sleep 30\n")
+        g.chmod(g.stat().st_mode | stat.S_IXUSR)
+        return f"{d}{os.pathsep}{os.environ['PATH']}"
+
+    def test_prazo_total_vale_para_todos_os_projetos(self):
+        projetos = [self.projeto(f"proj{j}") for j in range(6)]
+        arqs = [self.arquivo(p) for p in projetos]
+        comando = " ".join(f"touch {a}" for a in arqs)
+        t = time.monotonic()
+        self.depois("Bash", {"command": comando, "description": "x"}, PATH=self.travado())
+        self.assertLess(time.monotonic() - t, 1.0)
+
+    def test_editor_com_git_travado_grava_o_arquivo_e_recua(self):
+        p = self.projeto()
+        f = self.arquivo(p)
+        marca = self.home / "chamadas.txt"
+        path = self.travado(marca)
+        t = time.monotonic()
+        self.depois("Edit", {"file_path": str(f)}, PATH=path)
+        self.assertLess(time.monotonic() - t, 1.0)
+        n = len(marca.read_text().splitlines())
+        self.assertEqual(n, 1)
+        t = time.monotonic()
+        self.depois("Edit", {"file_path": str(f)}, PATH=path)
+        self.depois("Bash", {"command": "ls"}, cwd=p, PATH=path)
+        self.assertLess(time.monotonic() - t, 0.6, "em recuo nem chama o git")
+        self.assertEqual(len(marca.read_text().splitlines()), n)
+        self.assertEqual([e["a"] for e in self.eventos()], [["app.py"], ["app.py"]])
+
+    def test_recuo_acaba_e_o_git_volta_a_ser_chamado(self):
+        os.environ["KIT_DIR"] = str(self.kitdir)
+        try:
+            kit_diario.marcar_recuo("balcao")
+            self.assertTrue(kit_diario.em_recuo("balcao"))
+            self.assertFalse(kit_diario.em_recuo("outro"))
+            self.assertFalse(kit_diario.em_recuo("balcao", agora=time.time() + kit_diario.RECUO_S + 1))
+            self.assertGreaterEqual(kit_diario.RECUO_S, 120)
+            self.assertLessEqual(kit_diario.RECUO_S, 900)
+        finally:
+            del os.environ["KIT_DIR"]
+
+    def test_arquivo_de_recuo_nao_cresce_sem_limite(self):
+        os.environ["KIT_DIR"] = str(self.kitdir)
+        try:
+            for j in range(200):
+                kit_diario.marcar_recuo(f"proj{j}")
+            dados = json.loads((self.kitdir / "diario/.recuo.json").read_text())
+            self.assertLessEqual(len(dados), 50)
+            self.assertEqual(stat.S_IMODE((self.kitdir / "diario/.recuo.json").stat().st_mode), 0o600)
+        finally:
+            del os.environ["KIT_DIR"]
+
+    def test_pedido_nao_chama_o_git(self):
+        p = self.projeto("balcao")
+        self.arquivo(p)
+        marca = self.home / "chamadas.txt"
+        t = time.monotonic()
+        r = self.hook({"hook_event_name": "UserPromptSubmit", "session_id": SESSAO, "prompt": "ajuste o balcao",
+                       "cwd": str(self.fora)}, script="projeto-citado", PATH=self.travado(marca))
+        self.assertLess(time.monotonic() - t, 0.8)
+        self.assertFalse(marca.exists(), "o pedido não pode chamar o git")
+        self.assertIn("balcao", r.stdout)
+        (ev,) = self.eventos()
+        self.assertEqual(ev["e"], "pedido")
 
 
 @unittest.skipUnless(GIT, "precisa do git")
@@ -292,6 +437,41 @@ class TestParada(Base):
         self.fim("SessionEnd", reason="other")
         self.assertEqual([e["e"] for e in self.eventos()], ["mudou", "fechou"])
 
+    def pedido(self, projeto="balcao", sessao=SESSAO):
+        self.projeto(projeto)
+        os.environ["KIT_DIR"] = str(self.kitdir)
+        try:
+            kit_diario.registrar(projeto, "pedido", sessao)
+        finally:
+            del os.environ["KIT_DIR"]
+
+    def test_fim_da_sessao_so_com_pedido_nao_grava_parou(self):
+        self.pedido()
+        self.fim("SessionEnd", reason="prompt_input_exit")
+        self.assertEqual([e["e"] for e in self.eventos()], ["pedido"])
+
+    def test_erro_de_api_com_o_pedido_aberto_grava_parou(self):
+        self.pedido()
+        self.fim("StopFailure", error="rate_limit")
+        self.assertEqual([e["e"] for e in self.eventos()], ["pedido", "parou"])
+
+    def test_pedido_novo_depois_de_mudar_ainda_conta_a_mudanca_da_sessao(self):
+        self.trabalho()
+        os.environ["KIT_DIR"] = str(self.kitdir)
+        try:
+            kit_diario.registrar("balcao", "pedido", SESSAO)
+        finally:
+            del os.environ["KIT_DIR"]
+        self.fim("SessionEnd", reason="other")
+        self.assertEqual([e["e"] for e in self.eventos()], ["mudou", "pedido", "parou"])
+
+    def test_so_a_base_nao_e_trabalho(self):
+        p = self.projeto()
+        self.arquivo(p)
+        self.depois("Bash", {"command": "ls"}, cwd=p)
+        self.fim("StopFailure", error="server_error")
+        self.assertEqual([e["e"] for e in self.eventos()], ["base"])
+
     def test_atravessa_varios_projetos_da_mesma_sessao(self):
         for nome in ("balcao", "vitrine"):
             p = self.projeto(nome)
@@ -315,7 +495,7 @@ class TestPedido(Base):
         (ev,) = self.eventos()
         self.assertEqual((ev["e"], ev["s"], ev["n"] if "n" in ev else None), ("pedido", SESSAO, None))
         self.assertNotIn("t", ev)
-        self.assertEqual(len(ev["i"]), 8)
+        self.assertNotIn("i", ev)
 
     def test_pedido_com_texto_so_quando_a_configuracao_manda(self):
         self.projeto("balcao")

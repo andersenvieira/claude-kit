@@ -63,8 +63,8 @@ Apelidos (`apelidos:` no cabeçalho) são outros jeitos de chamar: "fila card", 
   publicar pelo `deploy.sh` passam. O kit também não grava `docs/` na produção (`migrar`, `iniciar`, `frente`).
 - `projeto-citado`: você citou um projeto, ele acrescenta uma linha com pastas, situação e onde está o Falta.
 - `registro`: depois de editar arquivo ou rodar comando num projeto de desenvolvimento, grava no diário o que mudou
-  (arquivos e total). No fim da sessão ou em erro de API, grava `parou` se havia trabalho aberto. `KIT_REGISTRO=0` desliga.
-  O `projeto-citado` grava o `pedido`; o texto dele só entra com `"diario_pedido_texto": true` no `config.json`.
+  (arquivos e total; no primeiro contato só a base). Git lento: prazo de 0,5 s no total e recuo de 5 min no projeto. No fim da sessão ou em erro de API, grava `parou` se havia trabalho aberto. `KIT_REGISTRO=0` desliga.
+  O `projeto-citado` grava o `pedido` (sem chamar o git); o texto dele só entra com `"diario_pedido_texto": true` no `config.json`.
 - `situacao-em-dia`: no fim da resposta, se o código mudou e a frente não, ou se um documento mudou de nome
   ou apareceu sem registro, pede ao Claude para acertar antes de encerrar. Só cobra os arquivos de situação
   mexidos agora; pendência antiga aparece no `kit conferir`.
