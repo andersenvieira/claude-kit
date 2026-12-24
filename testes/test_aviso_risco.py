@@ -920,6 +920,57 @@ class TestRegistroEmTempoLinear(unittest.TestCase):
             self.assertLess(time.monotonic() - t0, 1.0)
 
 
+class TestCredencialNaoVaiParaOLog(unittest.TestCase):
+    """Achou forma de credencial: o comando inteiro sai do registro. Só valores fictícios."""
+    S = "Zq9-fict1cia"
+    CREDENCIAIS = (
+        "curl -u admin:{s} https://x.example/api", "curl --user admin:{s} https://x.example/api",
+        "curl -uadmin:{s} https://x.example/api", "curl --user=admin:{s} https://x.example/api",
+        "curl -H 'Authorization: Bearer {s}' https://x.example/api", 'curl -H "Authorization: Basic {s}QUJDREVGR0g=" https://x.example',
+        "curl --oauth2-bearer {s} https://x.example", "curl -H 'X-API-Key: {s}' https://x.example",
+        "curl -H 'Cookie: sessao={s}' https://x.example", "wget --password={s} https://x.example/f",
+        "wget --http-password {s} https://x.example/f",
+        "MYSQL_PWD={s} mysql -e 'select 1'", "DB_PASS={s} ./rodar.sh", "SECRET_KEY={s} ./rodar.sh", "APP_KEY=base64:{s} ./rodar.sh",
+        "AWS_SECRET_ACCESS_KEY={s} aws s3 ls", "export GITHUB_TOKEN={s}", "PGPASSWORD={s} psql -h h db",
+        "git clone https://user:{s}@git.example/r.git", "psql 'postgresql://u:{s}@h/db'",
+        "curl -d '{\"password\":\"{s}\"}' https://x.example", "curl -d '{\"password\": \"{s}\"}' https://x.example",
+        "redis-cli -a {s} ping", "docker login -u u -p {s}", "docker login -u u --password {s}",
+        "mysql -u root -p{s} -e 'select 1'", "mongosh -u u -p {s} db",
+        "mysql -e \"CREATE USER 'a' IDENTIFIED BY '{s}'\"", "mysql -e \"alter user a identified by '{s}'\"",
+        "mysql -e \"ALTER USER a IDENTIFIED WITH mysql_native_password BY '{s}'\"",
+        "echo {s} | su -", "echo {s} | su - root -c id", "echo {s} | sudo passwd root", "echo {s} | passwd --stdin root",
+        "su - root <<< {s}", "echo {s} | sudo --std reboot", "echo {s} | sudo --stdi reboot", "echo {s} | sudo --stdin reboot",
+        "password=\"uma senha com {s} e espaço\"", "senha='outra {s} com espaço'",
+        "openssl enc -aes-256-cbc -pass pass:{s} -in a", "gpg --passphrase {s} -d a.gpg", "ssh-keygen -N {s} -f k",
+    )
+    VISIVEIS = (
+        "systemctl restart nginx", "ssh -p 2222 host", "mkdir -pv /srv/x", "mkdir -p /srv/x", "grep -r \"password:\" docs",
+        "DEBUG=1 ./rodar.sh", "ls --sort=size", "curl -s https://x.example/api", "apt update", "git push origin feat",
+        "chmod -R 755 /srv/x", "export PATH=/usr/bin:$PATH", "DB_PASSWORD=$SENHA ./rodar.sh", "TOKEN=${TOKEN} ./x.sh",
+        "echo oi | grep x", "ps aux | grep nginx", "sudo -u www-data ls /srv", "sudo -n systemctl status x",
+        "ssh user@host 'uptime'", "curl https://x.example/a:b", "cp -p a b", "docker run -u 1000:1000 img",
+    )
+
+    def test_cada_forma_de_credencial_sai_do_registro(self):
+        for forma in self.CREDENCIAIS:
+            cmd = forma.replace("{s}", self.S)
+            self.assertEqual(hook.mascarar(cmd), hook.MSG_OCULTO, cmd)
+
+    def test_comando_comum_continua_legivel(self):
+        for cmd in self.VISIVEIS:
+            self.assertEqual(hook.mascarar(cmd), cmd, cmd)
+
+    def test_processo_nao_grava_a_credencial_nem_na_resposta(self):
+        with casa_falsa() as (home, _):
+            for forma in self.CREDENCIAIS[::3]:
+                cmd = forma.replace("{s}", self.S) + "; reboot"
+                r = rodar(HOOKS / "aviso-risco.py", home=home, entrada=json.dumps(
+                    {"tool_name": "Bash", "tool_input": {"command": cmd}}), AVISO_RISCO_LOG=str(Path(home) / "log.txt"),
+                    AVISO_RISCO_ESTADO=str(Path(home) / "e.json"))
+                log = Path(home) / "log.txt"
+                self.assertNotIn(self.S, r.stdout + r.stderr + (log.read_text(encoding="utf-8") if log.exists() else ""), cmd)
+
+
 class TestTetoEstouradoPedeRevisao(unittest.TestCase):
     """Rodada 4 (achado medio do revisor-seg): os tetos das regex (TRECHO_MAX, valor, caminho, sudo) nao podem deixar o
     comando passar sem aviso. Estourou o teto: "revisar" (deny curto), como no limite de 16 KB. Texto de verdade
@@ -950,6 +1001,7 @@ class TestTetoEstouradoPedeRevisao(unittest.TestCase):
         self.assertEqual(r[0], "deny")
         self.assertIn("longo demais", r[1])
         self.assertLess(len(r[1]), 220)
+        hook.gravar_pendentes()  # o registro sai depois da resposta
         self.assertIn("longo demais", _LOG.read_text(encoding="utf-8"))
 
     def test_logo_abaixo_dos_tetos_continua_como_antes(self):

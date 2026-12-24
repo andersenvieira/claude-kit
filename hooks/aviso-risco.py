@@ -35,7 +35,9 @@ LOG = Path(os.environ.get("AVISO_RISCO_LOG") or (Path.home() / ".claude/state/av
 ESTADO = Path(os.environ.get("AVISO_RISCO_ESTADO") or (Path.home() / ".claude/state/aviso-risco-sudo.json"))
 SUDO_TTL_S = 60 * 60
 MSG_SUDO = "comando com privilégio elevado — revise antes de rodar: sudo"
-_SEGREDO = re.compile(r"(?i)(senha|password|passwd|token|secret|api[_-]?key)(\s*[=:]\s*|\s+)\S+|(?<=\s-p)\S+")
+_SEGREDO = re.compile(
+    r"(?i)(?:senha|password|passwd|token|secret|api[_-]?key)\s*[=:]\s*(?!\$[\w{(])(?:[^\s\"']|[\"'][^\s\"'])"
+    r"|(?<![\w$])(?:senha|password|passwd|token|secret|api[_-]?key)\s+(?:[^\s\"']|[\"'][^\s\"'])")
 
 
 # Orcamento do hook inteiro: 2 s (o settings.json dá 5 s e estourar deixaria o comando passar sem conferência).
@@ -64,36 +66,72 @@ ARTISAN_CAMINHO_MAX = 200
 # Tempo: o filtro roda sobre o comando antes de qualquer decisão. Só buscas lineares (sem quantificador aninhado nem
 # "tudo até o fim" a cada partida) e, acima de LIMITE_COMANDO, o comando nem é lido: o log só diz que era grande.
 _SUDO = re.compile(r"\bsudo\b")
-# uma opção por vez ("-S", "-nS", "--stdin"): começa só depois de espaço/pontuação, então cada caractere é visto uma vez
+# uma opção por vez ("-S", "-nS", "--stdin", "--db-password=x"): começa só depois de espaço/pontuação, então cada caractere é visto uma vez
 _OPCAO = re.compile(r"(?<![\w-])(--?)([A-Za-z][\w-]*)")
+_PALAVRA = re.compile(r"(?<![\w.-])[A-Za-z][\w.-]*")
+# NOME=valor (valor que não é só uma referência a variável): MYSQL_PWD=x, DB_PASS=x, APP_KEY=x, AWS_SECRET_ACCESS_KEY=x
+_ATRIB_SEGREDO = re.compile(r"(?<![\w.-])([A-Za-z_]\w*)=(?![\s;&|]|\Z)(?![\"']?\$[\w{(])")
+_NOME_DE_SEGREDO = ("pass", "pwd", "secret", "token", "senha", "key", "cred", "bearer", "cookie")
+_OPCAO_DE_SEGREDO = _NOME_DE_SEGREDO + ("auth",)
+# cabeçalho de autenticação, usuário:senha@host numa URL, "campo":"valor" de JSON/YAML, SQL "identified by"
+_CREDENCIAL = re.compile(
+    r"(?:authorization|cookie)\s*:|(?<![\w-])bearer\s+\S|(?<![\w-])basic\s+[a-z0-9+/=]{16,}|x-(?:api-key|auth-token|access-token|token)\b"
+    r"|://[^\s/@:]*:[^\s/@]*@"
+    r"|(?:password|passwd|passphrase|secret|token|api[_-]?key|senha|pwd)[\"']?[ \t]*[:=][ \t]*(?!\$[\w{(])[\"']?[^\s\"']"
+    r"|(?<![\w-])identified\s+(?:with\s+\w+\s+)?by\b|(?<![\w-])pass:\S"
+    r"|(?<![\w-])(?:-u|--user)[ \t=]?[\"']?[A-Za-z_][^\s:\"'@]*:[^\s\"']", re.IGNORECASE)
+_BANCOS = frozenset(("redis-cli", "mysql", "mysqldump", "mysqladmin", "mariadb", "mongo", "mongosh", "mongodump",
+                     "mongorestore", "psql", "pg_dump", "cqlsh"))
 _OUTRO_LE_SENHA = re.compile(r"\bsshpass\b|\bchpasswd\b|--password-stdin\b")
+# "-pSENHA" colado, em comando que não é de banco: só vale se tiver algo além de letras minúsculas (senão é "-pv", "-pxf")
+_P_COLADO = re.compile(r"(?<![\w-])-p(?=\S*[^a-z\s])\S{4,}")
 MSG_OCULTO = "[comando oculto: leva senha no texto]"
 MSG_OCULTO_GRANDE = "[comando oculto: grande demais para o registro]"
 
 
-def _le_senha_do_teclado(texto):
-    """sudo com -S (sozinho ou junto de outras letras) ou --stdin (sudo aceita abreviar: --std, --stdi)."""
-    if not _SUDO.search(texto):
-        return False
-    for m in _OPCAO.finditer(texto):
-        traco, nome = m.groups()
-        if traco == "-" and "S" in nome:
+def _tem_credencial(texto):
+    """Achou forma de credencial: sudo -S/--stdin (sudo aceita abreviar: --std), sshpass, senha em cano para su/passwd,
+    opção ou variável com nome de segredo, cabeçalho, URL, JSON, SQL. Só buscas lineares: cada uma anda o texto uma vez."""
+    if _OUTRO_LE_SENHA.search(texto) or _CREDENCIAL.search(texto) or _P_COLADO.search(texto) or _SEGREDO.search(texto):
+        return True
+    minusculo = texto.lower()
+    palavras = set(_PALAVRA.findall(minusculo))
+    opcoes = [m.groups() for m in _OPCAO.finditer(texto)]
+    if "sudo" in palavras:
+        for traco, nome in opcoes:
+            if traco == "-" and "S" in nome:
+                return True
+            if traco == "--" and len(nome) >= 2 and "stdin".startswith(nome):
+                return True
+    if ("su" in palavras or "passwd" in palavras) and ("|" in texto or "<" in texto):
+        return True  # senha entrando por cano ou <<< em su/passwd
+    curtas = {nome for traco, nome in opcoes if traco == "-"}
+    if "login" in palavras and ("p" in curtas):
+        return True  # docker/podman login -p
+    if "ssh-keygen" in palavras and ("N" in {nome for traco, nome in opcoes if traco == "-"}):
+        return True  # ssh-keygen -N frase
+    if palavras & _BANCOS and ("a" in curtas or any(n.startswith("p") for n in curtas)):
+        return True  # redis-cli -a, mysql -pSENHA, mongosh -p
+    for traco, nome in opcoes:
+        n = nome.lower()
+        if any(h in n for h in _OPCAO_DE_SEGREDO):
             return True
-        if traco == "--" and len(nome) >= 2 and "stdin".startswith(nome):
+    for m in _ATRIB_SEGREDO.finditer(texto):
+        n = m.group(1).lower()
+        if any(h in n for h in _NOME_DE_SEGREDO):
             return True
     return False
 
 
 def mascarar(texto):
-    """O texto que pode ir para o log: o único filtro de segredo do kit. Tem sudo -S e parentes: só o aviso de que foi
-    ocultado. Senão, esconde o valor de senha/token/chave que aparece em `chave=valor`, `chave valor` e `-pVALOR`."""
+    """O texto que pode ir para o log: o único filtro de segredo do kit. Achou forma de credencial: só o aviso de que o
+    comando foi ocultado (o comando inteiro, não só o valor: a senha pode estar em qualquer lugar). Acima de LIMITE_COMANDO
+    nem lê. Comando comum fica como está, para o registro continuar servindo ao reprocessar casos reais."""
     if not isinstance(texto, str):
         texto = str(texto)
     if len(texto) > LIMITE_COMANDO:  # nem passa pelas buscas: o tempo não pode crescer com o tamanho
         return MSG_OCULTO_GRANDE
-    if _le_senha_do_teclado(texto) or _OUTRO_LE_SENHA.search(texto):
-        return MSG_OCULTO
-    return _SEGREDO.sub(r"\1=[oculto]", texto)
+    return MSG_OCULTO if _tem_credencial(texto) else texto
 
 
 def registrar(motivo, comando):
@@ -1723,6 +1761,7 @@ def decidir(dados):
         return None
     comando = comando_de(dados)
     _ORIGINAL[0] = comando
+    del _PENDENTES[:]  # cada decisão tem o seu registro pendente
     if len(comando) > LIMITE_COMANDO:
         registrar_depois(MSG_GRANDE, comando)
         return ("deny", MSG_GRANDE)
