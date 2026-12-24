@@ -356,7 +356,7 @@ class TestDecisoesSoVermelhas(unittest.TestCase):
             txt = inicio(home, url)
             for s in ("#1 ", "#3 ", "#5 ", "Decisões vermelhas no painel (2)"):
                 self.assertIn(s, txt)
-            for s in ("#2 ", "#4 ", "#6 ", "Erros no log", "Andersen"):
+            for s in ("#2 ", "#4 ", "#6 ", "Erros no log", "Rubens"):
                 self.assertNotIn(s, txt)
 
     def test_sem_vermelha_fica_calado(self):

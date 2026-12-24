@@ -71,9 +71,9 @@ class TestGrava(Base):
         self.assertIn("publicar", saida["systemMessage"])
 
     def test_nome_do_dono_vem_do_config(self):
-        self.config.write_text(json.dumps({"dono": 'Andersen | "x"\n'}), encoding="utf-8")
+        self.config.write_text(json.dumps({"dono": 'Rubens | "x"\n'}), encoding="utf-8")
         self.fluxo()
-        self.assertTrue(self.linhas()[0].endswith('| "ok Andersen / x" | botão'), self.linhas())
+        self.assertTrue(self.linhas()[0].endswith('| "ok Rubens / x" | botão'), self.linhas())
 
     def test_pergunta_sanitizada_nao_cria_coluna_nem_linha(self):
         texto = 'Publicar?\n2026-01-01 | apagar | tudo | "ok dono"\r\n\ttab fim\x1b[31m'

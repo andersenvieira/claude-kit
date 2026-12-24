@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -172,6 +173,8 @@ def cmd_onde(args):
         return 2
     lp = projetos()
     achados, ambiguos = citados(" ".join(args), lp)
+    if not achados and not ambiguos:  # nome da pasta escrito por inteiro acha mesmo sendo palavra comum
+        achados = [(p, []) for p in lp if norm(p["nome"]) == norm(" ".join(args))]
     for a, nomes in ambiguos.items():
         print(f"[kit] '{a}' serve para {' e '.join(nomes)}: diga qual.")
     for p, fr in achados:
@@ -323,26 +326,55 @@ def cmd_apelido(args):
         print(f"{p['nome']} é cópia de trabalho do git: só atende pelo próprio nome. Grave o apelido no projeto original.")
         return 1
     sit = p["dev"] / "docs/situacao.md"
-    texto = sit.read_text(encoding="utf-8") if sit.is_file() else ""
-    m = RX_FM.match(texto if texto.endswith("\n") else texto + "\n")
+    alvo = Path(os.path.realpath(sit))  # link simbólico: grava no destino
+    try:
+        texto = alvo.read_bytes().decode("utf-8") if alvo.is_file() else ""
+    except UnicodeDecodeError:
+        print(f"{curto(sit)} não está em UTF-8: não alterei nada.")
+        return 1
+    except OSError as e:
+        print(f"Não consegui ler {curto(sit)}: {e.strerror or e}.")
+        return 1
+    t = texto if texto.endswith("\n") else texto + "\n"
+    m = RX_FM.match(t)
     if not m:
         print(f"{p['nome']} sem docs/situacao.md com cabeçalho: rode `kit iniciar` antes.")
         return 1
-    fm = m.group(1).split("\n")
+    fm = t[m.start(1):m.end(1)].split("\n")
     pos = next((i for i, ln in enumerate(fm) if ln.split(":", 1)[0].strip() == "apelidos" and ":" in ln), None)
     atuais = lista(fm[pos].split(":", 1)[1]) if pos is not None else []
     if any(chave(a) == chave(palavra) for a in atuais) or chave(p["nome"]) == chave(palavra):
         print(f"{p['nome']} já atende por '{palavra}'.")
         return 0
-    novo = "apelidos: " + ", ".join(atuais + [palavra])
-    if pos is None:
-        fm.insert(1 if fm and fm[0].startswith("projeto:") else 0, novo)
+    # Troca só a linha `apelidos:` pelo deslocamento no texto: o resto do arquivo não é reescrito.
+    inicios, o = [], m.start(1)
+    for ln in fm:
+        inicios.append(o)
+        o += len(ln) + 1
+    if pos is not None:
+        base = fm[pos].rstrip()
+        resto = fm[pos][len(base):]  # espaços e \r do fim da linha
+        nova = base + (" " if base.endswith(":") else ", ") + palavra + resto
+        t = t[:inicios[pos]] + nova + t[inicios[pos] + len(fm[pos]):]
     else:
-        fm[pos] = novo
-    corpo = "---\n" + "\n".join(fm) + "\n---\n" + texto[m.end():]
-    tmp = sit.with_name(sit.name + ".tmp")
-    tmp.write_text(corpo, encoding="utf-8")
-    os.replace(tmp, sit)
+        eol = "\r\n" if "\r\n" in t[:m.end()] else "\n"
+        i = 1 if fm and fm[0].startswith("projeto:") else 0
+        if i < len(fm):
+            t = t[:inicios[i]] + "apelidos: " + palavra + eol + t[inicios[i]:]
+        else:
+            t = t[:m.end(1)] + eol + "apelidos: " + palavra + t[m.end(1):]
+    if not texto.endswith("\n"):
+        t = t[:-1]
+    tmp = alvo.with_name(alvo.name + ".tmp")
+    try:
+        modo = stat.S_IMODE(alvo.stat().st_mode)
+        tmp.write_bytes(t.encode("utf-8"))
+        os.chmod(tmp, modo)
+        os.replace(tmp, alvo)
+    except OSError as e:
+        tmp.unlink(missing_ok=True)
+        print(f"Não consegui gravar {curto(sit)}: {e.strerror or e}.")
+        return 1
     outros = [q["nome"] for q in lp if q is not p and any(chave(a) == chave(palavra) for a in q["apelidos"])]
     print(f"Apelido '{palavra}' gravado em {curto(sit)}.")
     if outros:

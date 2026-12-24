@@ -23,7 +23,7 @@ LIMITE_FRENTE = 80
 GENERICAS = {"api", "app", "site", "web", "docs", "doc", "teste", "test", "testes", "backup", "admin", "painel",
              "sistema", "projeto", "dev", "prod", "login", "front", "back", "novo", "nova", "kit", "dados",
              "ponto", "card", "fila", "home", "v2", "central"}
-RX_FM = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+RX_FM = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n", re.S)
 # Separador do índice: ": " ou " — " (travessão). Na frente o separador é opcional; no documento é obrigatório.
 RX_ITEM_FRENTE = re.compile(r"^-\s+([a-z0-9][a-z0-9-]*)\s+\(([^)]+)\)\s*(?::|[—–])?\s*(.*)$")
 RX_ITEM_DOC = re.compile(r"^-\s+`?([^`:\s]+\.[A-Za-z0-9]+)`?(?:\s*:|\s+[—–])\s*(.+)$")
@@ -79,8 +79,9 @@ def ler(caminho):
         for ln in m.group(1).splitlines():
             if ":" in ln:
                 k, v = ln.split(":", 1)
-                campos[k.strip()] = v.strip()
-                ordem.append(k.strip())
+                if k.strip() not in campos:  # campo repetido: vale o primeiro, o mesmo onde `kit apelido` grava
+                    campos[k.strip()] = v.strip()
+                    ordem.append(k.strip())
         inicio_corpo = m.group(0).count("\n")
     # Título repetido: vale a primeira seção, a mesma onde `kit` grava (a repetida fica de fora).
     secoes, atual, ini = {}, None, 0

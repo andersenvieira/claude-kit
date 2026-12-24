@@ -1,6 +1,8 @@
 """Apelidos e leitura dos projetos (kit 4.1): o apelido único decide, versões e cópias não se confundem,
 seção repetida é lida e gravada na mesma, `kit apelido` e o endereço do repositório que nunca aparece.
 Nomes fictícios; tudo em pasta temporária (nada toca o ~/.claude nem os projetos reais)."""
+import os
+import stat
 import subprocess
 import sys
 import unittest
@@ -80,6 +82,20 @@ class TestCitados(unittest.TestCase):
             achados, ambiguos = self.citar(dev, "ajusta o meuappv2")
             self.assertEqual(nomes(achados), ["meuappv2"])
             self.assertEqual(ambiguos, {})
+
+    def test_nome_de_pasta_e_o_da_versao_citados_juntos_devolve_os_dois(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "buscaprod", "busca prod, buscaprod")
+            cria(dev, "buscaprodv2", "busca prod, buscaprod")
+            for fala in ("buscaprodv2 e buscaprod", "o buscaprod e o buscaprodv2"):
+                achados, ambiguos = self.citar(dev, fala)
+                self.assertEqual(nomes(achados), ["buscaprod", "buscaprodv2"], fala)
+                self.assertEqual(ambiguos, {}, fala)
+            achados, ambiguos = self.citar(dev, "ajusta o buscaprod")
+            self.assertEqual(achados, [])
+            self.assertEqual({a: sorted(n) for a, n in ambiguos.items()},
+                             {"buscaprod": ["buscaprod", "buscaprodv2"]})
 
     def test_copia_de_trabalho_nao_herda_apelido(self):
         with casa_falsa() as (home, _):
@@ -262,6 +278,116 @@ class TestComandoApelido(unittest.TestCase):
             r = kit(home, "apelido", "primeiro", "novidade")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(ler_apelidos(a), ["novidade"])
+
+
+class TestOndePeloNomeExato(unittest.TestCase):
+    def test_pasta_com_nome_generico_se_acha_pelo_nome_inteiro(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            for n in ("ponto", "fila", "card", "home", "central", "v2"):
+                cria(dev, n, "")
+            cria(dev, "outro", "")
+            for n in ("ponto", "fila", "card", "home", "central", "v2"):
+                r = kit(home, "onde", n)
+                self.assertEqual(r.returncode, 0, f"{n}: {r.stdout}{r.stderr}")
+                self.assertIn(f"[kit] {n} ", r.stdout)
+            r = kit(home, "onde", "Central")
+            self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_palavra_generica_no_meio_de_frase_continua_sem_casar(self):
+        with casa_falsa() as (home, _):
+            dev = home / "dev"
+            cria(dev, "central", "")
+            r = kit(home, "onde", "abre a central de ajuda")
+            self.assertEqual(r.returncode, 1, r.stdout)
+            achados, _ = kit_projetos.citados("abre a central de ajuda", kit_projetos.projetos(cfg_de(dev)))
+            self.assertEqual(achados, [])
+
+
+class TestApelidoPreservaOArquivo(unittest.TestCase):
+    """`kit apelido` mexe só na linha `apelidos:`: o resto do arquivo fica byte a byte como estava."""
+
+    def monta(self, home, conteudo):
+        dev = home / "dev"
+        dev.mkdir()
+        p = dev / "primeiro"
+        (p / "docs").mkdir(parents=True)
+        arq = p / "docs/situacao.md"
+        arq.write_bytes(conteudo)
+        return p, arq
+
+    CAB = "---\nprojeto: primeiro\napelidos: a1,  b2 ,c3\nstatus: em andamento\natualizado: 2026-12-16\nresumo: r\n---\n## Frentes\n"
+
+    def test_duas_linhas_apelidos_leitura_e_gravacao_usam_a_primeira(self):
+        with casa_falsa() as (home, _):
+            txt = self.CAB.replace("status:", "apelidos: segundo\nstatus:")
+            p, arq = self.monta(home, txt.encode())
+            self.assertEqual(ler_apelidos(p), ["a1", "b2", "c3"])
+            r = kit(home, "apelido", "primeiro", "novidade")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(ler_apelidos(p), ["a1", "b2", "c3", "novidade"])
+            self.assertEqual(arq.read_text(encoding="utf-8"), txt.replace("c3\n", "c3, novidade\n"))
+
+    def test_espacamento_dos_outros_apelidos_fica(self):
+        with casa_falsa() as (home, _):
+            p, arq = self.monta(home, self.CAB.encode())
+            kit(home, "apelido", "primeiro", "novidade")
+            self.assertIn("apelidos: a1,  b2 ,c3, novidade\n", arq.read_text(encoding="utf-8"))
+
+    def test_crlf_fica_e_apelido_e_lido(self):
+        with casa_falsa() as (home, _):
+            bruto = self.CAB.replace("\n", "\r\n").encode()
+            p, arq = self.monta(home, bruto)
+            self.assertEqual(ler_apelidos(p), ["a1", "b2", "c3"])
+            r = kit(home, "apelido", "primeiro", "novidade")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(arq.read_bytes(), bruto.replace(b"c3\r\n", b"c3, novidade\r\n"))
+
+    def test_crlf_sem_a_linha_apelidos_insere_com_crlf(self):
+        with casa_falsa() as (home, _):
+            bruto = self.CAB.replace("apelidos: a1,  b2 ,c3\n", "").replace("\n", "\r\n").encode()
+            p, arq = self.monta(home, bruto)
+            r = kit(home, "apelido", "primeiro", "novidade")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(arq.read_bytes(), bruto.replace(b"projeto: primeiro\r\n",
+                                                             b"projeto: primeiro\r\napelidos: novidade\r\n"))
+
+    def test_sem_quebra_final_continua_sem(self):
+        with casa_falsa() as (home, _):
+            bruto = (self.CAB + "ultima linha").encode()
+            p, arq = self.monta(home, bruto)
+            kit(home, "apelido", "primeiro", "novidade")
+            self.assertEqual(arq.read_bytes(), bruto.replace(b"c3\n", b"c3, novidade\n"))
+
+    def test_permissao_do_arquivo_fica(self):
+        with casa_falsa() as (home, _):
+            p, arq = self.monta(home, self.CAB.encode())
+            os.chmod(arq, 0o640)
+            kit(home, "apelido", "primeiro", "novidade")
+            self.assertEqual(stat.S_IMODE(arq.stat().st_mode), 0o640)
+
+    def test_link_simbolico_grava_no_destino(self):
+        with casa_falsa() as (home, _):
+            p, arq = self.monta(home, b"")
+            arq.unlink()
+            destino = home / "guardado.md"
+            destino.write_bytes(self.CAB.encode())
+            arq.symlink_to(destino)
+            r = kit(home, "apelido", "primeiro", "novidade")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(arq.is_symlink())
+            self.assertIn("c3, novidade", destino.read_text(encoding="utf-8"))
+
+    def test_arquivo_que_nao_e_utf8_da_erro_curto_e_nao_altera(self):
+        with casa_falsa() as (home, _):
+            bruto = self.CAB.encode() + b"caf\xe9 em latin-1\n"
+            p, arq = self.monta(home, bruto)
+            r = kit(home, "apelido", "primeiro", "novidade")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertNotIn("Traceback", r.stdout + r.stderr)
+            self.assertLess(len((r.stdout + r.stderr).splitlines()), 4)
+            self.assertEqual(arq.read_bytes(), bruto)
+            self.assertEqual([f.name for f in arq.parent.iterdir()], ["situacao.md"])
 
 
 class TestFrasesDaPeneira(unittest.TestCase):

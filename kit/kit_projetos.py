@@ -205,6 +205,14 @@ def citados(texto, lista_projetos):
             if k not in escrito or (len(a), a) < (len(escrito[k]), escrito[k]):
                 escrito[k] = a
     decididos = {nome for nome, (_, aps) in casou.items() if any(len(donos[chave(a)]) == 1 for a in aps)}
+    # 'x' e 'xv2' no mesmo pedido: o nome da pasta de um já foi dito por inteiro e é só dele, então o 'x'
+    # que sobrou é o outro (sozinho, 'x' continua ambíguo).
+    pelo_nome = {nome for nome, (_, aps) in casou.items()
+                 if any(norm(a) == norm(nome) and len(donos[chave(a)]) == 1 for a in aps)}
+    for nome, (_, aps) in casou.items():
+        if nome not in decididos and any(norm(a) == norm(nome) for a in aps):
+            if donos[chave(nome)] - {nome} <= pelo_nome:
+                decididos.add(nome)
     achados = []
     for nome, (p, _) in casou.items():
         if nome in decididos:
