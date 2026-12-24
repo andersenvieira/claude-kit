@@ -103,8 +103,10 @@ def conferir_anotacao(dados):
     return anotado == resumo(perguntas(dados))
 
 
-def aprovada(p, resposta):
-    texto, respostas, notas = p.get("question"), resposta.get("answers"), resposta.get("annotations") or {}
+def aprovada(p, resposta, entrada=None):
+    """`entrada` é o tool_input do PostToolUse: a tela também pode pôr ali a observação (annotations)."""
+    texto, respostas = p.get("question"), resposta.get("answers")
+    anotacoes = (resposta.get("annotations"), entrada.get("annotations") if isinstance(entrada, dict) else None)
     if not (marcada(p) and limpar(p["header"][len(MARCA):]) and isinstance(texto, str) and limpar(texto)):
         return False
     if any(map(_BIDI.search, textos(p))) or p.get("multiSelect") or p.get("kind", "choice") != "choice":
@@ -118,9 +120,12 @@ def aprovada(p, resposta):
         return False
     if not isinstance(respostas, dict) or respostas.get(texto) != APROVAR:
         return False
-    nota = notas.get(texto) if isinstance(notas, dict) else notas
-    # "Aprovar" com observação ("mas só amanhã") ou com prévia não é um ok
-    return not nota or (isinstance(nota, dict) and not any(nota.values()))
+    # "Aprovar" com observação ("mas só amanhã") ou com prévia não é um ok, venha ela do tool_response ou do tool_input
+    for notas in anotacoes:
+        nota = (notas.get(texto) if isinstance(notas, dict) else notas) if notas else None
+        if nota and not (isinstance(nota, dict) and not any(nota.values())):
+            return False
+    return True
 
 
 def o_que(p):
@@ -205,7 +210,7 @@ def depois(dados):
     ok = []
     if (conferida and isinstance(resposta, dict)
             and not any(resposta.get(c) for c in ("response", "followUp", "afkTimeoutMs"))):
-        ok = [p for p in ps if aprovada(p, resposta)]
+        ok = [p for p in ps if aprovada(p, resposta, dados.get("tool_input"))]
     if not ok:
         return aviso("botão: nenhuma linha gravada em docs/aprovacoes.md (sem um 'Aprovar' limpo a uma pergunta "
                      "'Ok:' desta chamada). Isso não é um ok.")

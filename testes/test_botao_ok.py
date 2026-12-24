@@ -196,6 +196,37 @@ class TestNaoGrava(Base):
         self.fluxo([p])
         self.assertEqual(len(self.linhas()), 1)
 
+    def test_observacao_no_aprovar_nao_vira_ok_venha_de_onde_vier(self):
+        """"Aprovar" com observacao ("mas so amanha") nao e um ok: vale a annotations do tool_response e a do tool_input."""
+        notas = ({PERGUNTA: {"notes": "mas só amanhã"}}, {PERGUNTA: {"preview": "resumo"}}, {PERGUNTA: "mas só amanhã"},
+                 {PERGUNTA: {"notes": "x", "preview": ""}}, "mas só amanhã", ["x"])
+        for nota in notas:
+            for onde in ("tool_response", "tool_input", "os dois"):
+                with self.subTest(nota=nota, onde=onde):
+                    self.n += 1
+                    ps = [pergunta()]
+                    self.chamar(self.dados("PreToolUse", ps))
+                    resposta = {"questions": ps, "answers": {PERGUNTA: "Aprovar"}}
+                    entrada = {"answers": {PERGUNTA: "Aprovar"}}
+                    if onde != "tool_input":
+                        resposta["annotations"] = nota
+                    if onde != "tool_response":
+                        entrada["annotations"] = nota
+                    self.chamar(self.dados("PostToolUse", ps, resposta, entrada=entrada))
+                    self.assertEqual(self.linhas(), [])
+
+    def test_annotations_vazia_nos_dois_lugares_ainda_grava(self):
+        for vazia in ({}, {PERGUNTA: {}}, {PERGUNTA: {"notes": "", "preview": None}}):
+            with self.subTest(vazia=vazia):
+                self.n += 1
+                ps = [pergunta()]
+                self.chamar(self.dados("PreToolUse", ps))
+                self.chamar(self.dados("PostToolUse", ps, {"questions": ps, "answers": {PERGUNTA: "Aprovar"},
+                                                           "annotations": vazia},
+                                       entrada={"answers": {PERGUNTA: "Aprovar"}, "annotations": vazia}))
+                self.assertEqual(len(self.linhas()), 1)
+                self.arq.unlink()
+
     def test_inversao_de_texto_em_qualquer_campo_de_qualquer_opcao(self):
         for i in (0, 1):
             for campo in ("description", "preview", "label", "outro"):
