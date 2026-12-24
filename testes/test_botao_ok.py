@@ -378,6 +378,122 @@ class TestNaoGrava(Base):
         self.assertIn("não", saida["systemMessage"])
 
 
+class TestForaDoFormatoNegadaAntesDeAparecer(Base):
+    """Pergunta "Ok:" fora do formato e negada no PreToolUse (o dono nem ve), com o que ajustar; pergunta comum nao muda."""
+
+    def pre(self, p, entrada=None):
+        self.n += 1
+        return self.chamar(self.dados("PreToolUse", [p], entrada=entrada))
+
+    def defeitos(self):
+        def opcao(i, **kw):
+            def f(p):
+                p["options"][i].update(kw)
+            return f
+        return {
+            "cabecalho acima de 12": lambda p: p.update(header="Ok: publicar a"),
+            "previa no aprovar": opcao(0, preview="x"),
+            "previa no nao aprovar": opcao(1, preview="x"),
+            "previa vazia": opcao(1, preview=""),
+            "campo novo na pergunta": lambda p: p.update(extra="x"),
+            "campo novo na opcao": opcao(0, extra="x"),
+            "varias opcoes": lambda p: p["options"].append({"label": "Depois", "description": "d"}),
+            "opcao trocada": lambda p: p["options"][1].update(label="Depois"),
+            "so uma opcao": lambda p: p["options"].pop(),
+            "multiSelect": lambda p: p.update(multiSelect=True),
+            "kind": lambda p: p.update(kind="text"),
+        }
+
+    def test_cada_defeito_e_negado_com_o_que_ajustar(self):
+        for nome, muda in self.defeitos().items():
+            with self.subTest(nome):
+                p = pergunta()
+                muda(p)
+                r = self.pre(p)
+                self.assertEqual(r["hookSpecificOutput"]["permissionDecision"], "deny")
+                motivo = r["hookSpecificOutput"]["permissionDecisionReason"]
+                self.assertIn("Ajuste", motivo)
+                self.assertIn("12", motivo)
+                self.assertIn("Aprovar", motivo)
+
+    def test_campo_novo_no_topo_do_tool_input_e_negado(self):
+        for entrada in ({"extra": "x"}, {"preview": True}, {"answers": {}, "outro": 1}):
+            with self.subTest(entrada):
+                r = self.pre(pergunta(), entrada)
+                self.assertEqual(r["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_metadata_e_answers_e_annotations_vazios_passam(self):
+        for entrada in ({"metadata": {"source": "x"}}, {"answers": {}, "annotations": {}}, {"metadata": {}}):
+            with self.subTest(entrada):
+                self.assertIsNone(self.pre(pergunta(), entrada))
+
+    def test_pergunta_comum_sem_ok_nao_e_afetada(self):
+        for nome, muda in self.defeitos().items():
+            with self.subTest(nome):
+                p = pergunta("Qual cor?", header="Cor muito comprida")
+                muda(p)
+                p["header"] = "Cor muito comprida"
+                self.assertIsNone(self.pre(p, {"extra": "x"}))
+
+    def test_forma_real_segue_passando_e_grava(self):
+        p = {"question": PERGUNTA, "header": "Ok: publicar",
+             "options": [{"label": "Aprovar", "description": "d"}, {"label": "Não aprovar", "description": "d"}],
+             "multiSelect": False}
+        self.assertIsNone(self.pre(p))
+        self.fluxo([pergunta()])
+        self.assertEqual(len(self.linhas()), 1)
+
+    def test_o_formato_vale_tambem_para_subagente(self):
+        p = pergunta(header="Ok: publicar a")
+        self.n += 1
+        r = self.chamar(self.dados("PreToolUse", [p], agent_id="a1"))
+        self.assertEqual(r["hookSpecificOutput"]["permissionDecision"], "deny")
+
+
+class TestRecusaDepoisDoCliqueAvisaODono(Base):
+    """Se a recusa vier depois do clique em Aprovar, o dono ve na tela que o ok nao foi gravado e por que."""
+
+    def depois(self, p, resposta="Aprovar", na_resposta=None, antes=True):
+        self.n += 1
+        if antes:
+            self.chamar(self.dados("PreToolUse", [p]))
+        resp = {"questions": [p], "answers": {p["question"]: resposta}, **(na_resposta or {})}
+        return self.chamar(self.dados("PostToolUse", [p], resp, entrada={"answers": resp["answers"]}))
+
+    def test_aprovar_recusado_mostra_mensagem_de_tela_com_o_motivo(self):
+        casos = {
+            "observacao": (pergunta(), {"annotations": {PERGUNTA: {"notes": "só amanhã"}}}, "observação"),
+            "cabecalho": (pergunta(header="Ok: publicar a"), None, "12"),
+            "previa": (self.com(pergunta(), 0, preview="x"), None, "prévia"),
+            "campo novo": (self.com(pergunta(), 1, extra="x"), None, "campo"),
+        }
+        for nome, (p, extra, trecho) in casos.items():
+            with self.subTest(nome):
+                r = self.depois(p, na_resposta=extra)
+                tela = r["systemMessage"]
+                self.assertIn("não foi gravado", tela)
+                self.assertIn(trecho, tela)
+                self.assertEqual(self.linhas(), [])
+
+    def com(self, p, i, **kw):
+        p["options"][i].update(kw)
+        return p
+
+    def test_sem_passar_pelo_pretooluse_tambem_avisa(self):
+        r = self.depois(pergunta(), antes=False)
+        self.assertIn("não foi gravado", r["systemMessage"])
+
+    def test_nao_aprovar_nao_gera_mensagem_de_tela(self):
+        r = self.depois(pergunta(), resposta="Não aprovar")
+        self.assertNotIn("systemMessage", r)
+        self.assertEqual(self.linhas(), [])
+
+    def test_aprovar_limpo_continua_gravando(self):
+        r = self.depois(pergunta())
+        self.assertIn("ok registrado", r["systemMessage"])
+        self.assertEqual(len(self.linhas()), 1)
+
+
 class TestRespostaPreenchidaPeloAgente(Base):
     def pre(self, **entrada):
         self.n += 1

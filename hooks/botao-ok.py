@@ -30,6 +30,9 @@ VALIDADE_S = 86400
 CAMPOS_DA_PERGUNTA = frozenset(("question", "header", "options", "multiSelect"))
 CAMPOS_DA_OPCAO = frozenset(("label", "description"))  # "preview" fica de fora: não vai para a linha e muda o que o dono vê
 LIMITE_CABECALHO = 12  # a tela corta o cabeçalho em 12 caracteres, contando o "Ok: "
+CAMPOS_DO_TOPO = frozenset(("questions", "metadata", "answers", "annotations"))  # answers/annotations: tratados à parte
+AJUSTE = (f"Ajuste: cabeçalho `Ok: <ação>` com até {LIMITE_CABECALHO} caracteres (contando o `Ok: `), escolha única, só as "
+          f"opções `{APROVAR}` e `{NEGAR}` (rótulo e descrição, sem prévia), nenhum campo extra, e pergunte de novo.")
 
 
 def limpar(texto):
@@ -103,29 +106,58 @@ def conferir_anotacao(dados):
     return anotado == resumo(perguntas(dados))
 
 
-def aprovada(p, resposta, entrada=None):
-    """`entrada` é o tool_input do PostToolUse: a tela também pode pôr ali a observação (annotations)."""
-    texto, respostas = p.get("question"), resposta.get("answers")
-    anotacoes = (resposta.get("annotations"), entrada.get("annotations") if isinstance(entrada, dict) else None)
-    if not (marcada(p) and limpar(p["header"][len(MARCA):]) and isinstance(texto, str) and limpar(texto)):
-        return False
-    if any(map(_BIDI.search, textos(p))) or p.get("multiSelect") or p.get("kind", "choice") != "choice":
-        return False
+def _nome(chave):
+    return limpar(str(chave))[:30]
+
+
+def defeito_de_formato(p):
+    """Por que a pergunta "Ok:" está fora do formato (frase curta, sem dado do agente além de nomes de campo) ou None."""
+    texto = p.get("question")
+    if not (isinstance(texto, str) and limpar(texto)):
+        return "pergunta vazia"
+    if not limpar(p["header"][len(MARCA):]):
+        return "sem a ação depois de `Ok:` no cabeçalho"
+    if any(map(_BIDI.search, textos(p))):
+        return "texto com marca de direção (mostraria uma coisa e gravaria outra)"
+    if p.get("multiSelect"):
+        return "escolha múltipla"
+    if len(p["header"]) > LIMITE_CABECALHO:
+        return f"cabeçalho com mais de {LIMITE_CABECALHO} caracteres"
+    fora = sorted(map(_nome, set(p) - CAMPOS_DA_PERGUNTA))
+    if fora:
+        return "campo fora da lista na pergunta: " + ", ".join(fora)
     opcoes = p.get("options")
+    if not isinstance(opcoes, list) or not all(isinstance(o, dict) for o in opcoes):
+        return "opções fora do formato"
     if sorted(map(str, rotulos(p))) != sorted((APROVAR, NEGAR)) or len(opcoes) != 2:
-        return False
-    if len(p["header"]) > LIMITE_CABECALHO or not set(p) <= CAMPOS_DA_PERGUNTA:
-        return False
-    if any(not set(o) <= CAMPOS_DA_OPCAO for o in opcoes):  # inclui qualquer prévia, em qualquer opção, mesmo vazia
-        return False
-    if not isinstance(respostas, dict) or respostas.get(texto) != APROVAR:
-        return False
+        return f"opções diferentes de `{APROVAR}` e `{NEGAR}`"
+    if any("preview" in o for o in opcoes):  # em qualquer opção, mesmo vazia
+        return "prévia numa opção"
+    fora = sorted({_nome(c) for o in opcoes for c in set(o) - CAMPOS_DA_OPCAO})
+    if fora:
+        return "campo fora da lista na opção: " + ", ".join(fora)
+    return None
+
+
+def respondeu_aprovar(p, resposta):
+    respostas = resposta.get("answers") if isinstance(resposta, dict) else None
+    return isinstance(respostas, dict) and respostas.get(p.get("question")) == APROVAR
+
+
+def recusa(p, resposta, entrada=None):
+    """Por que o "Aprovar" dado a uma pergunta "Ok:" não vira ok (None = vira). `entrada` é o tool_input do
+    PostToolUse: a tela também pode pôr ali a observação (annotations)."""
+    defeito = defeito_de_formato(p)
+    if defeito:
+        return defeito
+    texto = p["question"]
+    anotacoes = (resposta.get("annotations"), entrada.get("annotations") if isinstance(entrada, dict) else None)
     # "Aprovar" com observação ("mas só amanhã") ou com prévia não é um ok, venha ela do tool_response ou do tool_input
     for notas in anotacoes:
         nota = (notas.get(texto) if isinstance(notas, dict) else notas) if notas else None
         if nota and not (isinstance(nota, dict) and not any(nota.values())):
-            return False
-    return True
+            return "observação junto do Aprovar"
+    return None
 
 
 def o_que(p):
@@ -188,8 +220,17 @@ def antes(dados):
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": "Bloqueado pelo botao-ok: a pergunta chegou com a resposta preenchida. "
                 "Quem responde é o dono, na tela: pergunte só com `questions`."}}
-    if not (dados.get("agent_id") or dados.get("agent_type")) and any(map(marcada, perguntas(dados))):
-        anotar(dados)
+    marcadas = [p for p in perguntas(dados) if marcada(p)]
+    if marcadas:
+        defeito = next(filter(None, map(defeito_de_formato, marcadas)), None)
+        if not defeito and isinstance(ti, dict) and set(ti) - CAMPOS_DO_TOPO:
+            defeito = "campo fora da lista no tool_input: " + ", ".join(sorted(map(_nome, set(ti) - CAMPOS_DO_TOPO)))
+        if defeito:  # nega antes de aparecer ao dono: um ok que não pode ser gravado não deve nem ser pedido
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                    "permissionDecisionReason": f"Bloqueado pelo botao-ok: a pergunta `Ok:` está fora do formato ({defeito}). "
+                    + AJUSTE}}
+        if not (dados.get("agent_id") or dados.get("agent_type")):
+            anotar(dados)
     return None
 
 
@@ -207,13 +248,23 @@ def depois(dados):
     if not any(map(marcada, ps)):
         return None
     conferida, resposta = conferir_anotacao(dados), dados.get("tool_response")
-    ok = []
-    if (conferida and isinstance(resposta, dict)
-            and not any(resposta.get(c) for c in ("response", "followUp", "afkTimeoutMs"))):
-        ok = [p for p in ps if aprovada(p, resposta, dados.get("tool_input"))]
+    ok, motivos = [], []
+    limpa = (conferida and isinstance(resposta, dict)
+             and not any(resposta.get(c) for c in ("response", "followUp", "afkTimeoutMs")))
+    for p in filter(marcada, ps):
+        if not respondeu_aprovar(p, resposta):
+            continue  # "Não aprovar" ou sem resposta: nada a gravar e nada a explicar
+        motivo = defeito_de_formato(p) or (recusa(p, resposta, dados.get("tool_input")) if limpa else (
+            "a pergunta não passou pela conferência antes de aparecer, ou a resposta não veio de um clique limpo"))
+        if motivo:
+            motivos.append(motivo)
+        else:
+            ok.append(p)
+    recusado = ("o ok não foi gravado: " + "; ".join(dict.fromkeys(motivos)) + ". Pergunte de novo no formato certo."
+                if motivos else "")
     if not ok:
         return aviso("botão: nenhuma linha gravada em docs/aprovacoes.md (sem um 'Aprovar' limpo a uma pergunta "
-                     "'Ok:' desta chamada). Isso não é um ok.")
+                     "'Ok:' desta chamada). Isso não é um ok.", ("botão: " + recusado) if recusado else None)
     cfg = config_do_kit()
     raiz = raiz_do_projeto(dados.get("cwd"), cfg.get("prod"), cfg.get("dev") or "~/dev")
     if not raiz:
@@ -230,7 +281,7 @@ def depois(dados):
     except OSError as e:
         msg = f"botão: ok não registrado ({limpar(str(e))})."
         return aviso(msg, msg)
-    msg = f"botão: ok registrado ({', '.join(acoes)}) em {arq}"
+    msg = f"botão: ok registrado ({', '.join(acoes)}) em {arq}" + (f". Outra pergunta: {recusado}" if recusado else "")
     return aviso(msg, msg)
 
 
