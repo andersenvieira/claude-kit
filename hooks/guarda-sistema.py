@@ -769,23 +769,49 @@ def banco_de_teste(nome, conf):
     return bool(nome) and (nome.lower().endswith(SUFIXOS_TESTE) or nome in extras)
 
 
-def banco_do_artisan(pasta, args):
-    """(conexão, banco, ambiente) do .env que o artisan vai usar. Só essas três chaves são lidas."""
-    amb = next((a.split("=", 1)[1] for a in args if a.startswith("--env=")), "")
-    achado = {}
-    try:
-        with open(os.path.join(pasta, ".env" + (f".{amb}" if amb else "")), encoding="utf-8", errors="replace") as f:
-            for linha in f.read(MAX_SCRIPT).splitlines():
-                m = re.match(r"\s*(APP_ENV|DB_CONNECTION|DB_DATABASE)\s*=\s*['\"]?([^'\"#\s]*)", linha)
-                if m:
-                    achado[m.group(1)] = m.group(2)
-    except OSError:
+CHAVES_DO_BANCO = ("APP_ENV", "DB_CONNECTION", "DB_DATABASE")
+
+
+def banco_do_artisan(pasta, args, ambiente):
+    """(conexão, banco, ambiente) que o artisan vai usar. Como o Laravel: `--env=x` ou APP_ENV da linha escolhem `.env.x`
+    (se existir) e variável da linha ou do `export` vale mais que o arquivo. Do arquivo só essas três chaves são lidas."""
+    flag = next((a.split("=", 1)[1] for a in args if a.startswith("--env=")), "")
+    amb = flag or ambiente.get("APP_ENV", "")
+    achado, lido = {}, False
+    for nome in ([f".env.{amb}"] if amb else []) + [".env"]:
+        try:
+            with open(os.path.join(pasta, nome), encoding="utf-8", errors="replace") as f:
+                for linha in f.read(MAX_SCRIPT).splitlines():
+                    m = re.match(r"\s*(APP_ENV|DB_CONNECTION|DB_DATABASE)\s*=\s*['\"]?([^'\"#\s]*)", linha)
+                    if m:
+                        achado[m.group(1)] = m.group(2)
+            lido = True
+            break
+        except OSError:
+            continue
+    if not lido and not any(k in ambiente for k in CHAVES_DO_BANCO):
         return None
+    achado.update({k: ("" if "$" in v else v) for k, v in ambiente.items() if k in CHAVES_DO_BANCO})
+    if flag:
+        achado["APP_ENV"] = flag
     return achado.get("DB_CONNECTION", ""), achado.get("DB_DATABASE", ""), achado.get("APP_ENV", "")
 
 
-def motivo_artisan(verbo, args, base, conf):
-    toks = [verbo] + list(args)
+def atribuicoes(toks):
+    """VAR=valor da frente do comando (inclusive depois de `env`)."""
+    saida = {}
+    for t in toks:
+        m = re.fullmatch(r"([A-Za-z_]\w*)=(.*)", t)
+        if m:
+            saida[m.group(1)] = m.group(2)
+        elif t.rsplit("/", 1)[-1] not in PREFIXOS and not t.startswith("-") and t != "sudo":
+            break
+    return saida
+
+
+def motivo_artisan(toks, base, conf, ambiente):
+    """Pergunta se `artisan migrate`, `db:*` ou `tinker` vai gravar num banco que não é de teste. Vale `php artisan`,
+    `./artisan`, `../outro/artisan` e `php -d x=y ../outro/artisan`: o `.env` lido é o da pasta do arquivo artisan."""
     i = next((k for k, t in enumerate(toks) if t.rsplit("/", 1)[-1] == "artisan"), None)
     if i is None or i + 1 >= len(toks):
         return None
@@ -794,7 +820,8 @@ def motivo_artisan(verbo, args, base, conf):
             or sub in ("migrate:status", "db:show", "db:table", "db:monitor"):
         return None
     arquivo = resolver(toks[i], base)
-    alvo = banco_do_artisan(os.path.dirname(str(arquivo)), toks[i + 2:]) if arquivo else None
+    amb_total = {**ambiente, **atribuicoes(toks)}
+    alvo = banco_do_artisan(os.path.dirname(str(arquivo)), toks[i + 2:], amb_total) if arquivo else None
     if alvo is None:
         return f"`artisan {sub}` sem `.env` que eu consiga conferir: não sei em que banco ele grava"
     conexao, banco, amb = alvo
@@ -1030,6 +1057,7 @@ class Analise:
 
     def __init__(self, conf):
         self.conf, self.achadas, self.perguntas, self.nega, self.texto = conf, [], [], None, ""
+        self.ambiente = {}  # export VAR=valor (e VAR=valor sozinho) valem para os comandos seguintes
 
     def rodar(self, cmd, base, nivel=0):
         if nivel > 4 or self.nega:
@@ -1072,6 +1100,8 @@ class Analise:
         codigo = codigo_do_comando(verbo, args, s)
         self.achadas += escritas_do_codigo(verbo, codigo, base)
         self.perguntas_do_comando(s, sudo, opcoes, verbo, args, base, baixados)
+        if verbo in ("export", "") and toks:
+            self.ambiente.update(atribuicoes([t for t in toks if t != "export"]))
         if verbo in ("curl", "wget"):
             baixados.update(str(p) for v, p, _ in escritas_do_comando(verbo, args, base) if p)
         return novo_cwd(toks, base)
@@ -1099,7 +1129,7 @@ class Analise:
         instala = motivo_instalacao(verbo, args, base)
         if instala:
             perguntas.append(instala + ". Registre no changelog de infra: o quê, versão, por quê e como tirar")
-        banco = motivo_artisan(verbo, args, base, conf)
+        banco = motivo_artisan(palavras_do_comando(s), base, conf, self.ambiente)
         if banco:
             perguntas.append(banco)
         if not sudo and chama_sudo(verbo, args, base):

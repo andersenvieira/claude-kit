@@ -265,6 +265,9 @@ class TestReplayDoQa(Base):
     def test_falha5_settings_hooks_e_pasta_inteira_do_claude(self):
         self.conferir_falha("5")
 
+    def test_falha6_artisan_com_variavel_e_de_outra_pasta(self):
+        self.conferir_falha("6")
+
     def test_falha_leve_g_baixa_e_roda(self):
         self.conferir_falha("G")
 
