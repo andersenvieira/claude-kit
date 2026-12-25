@@ -21,12 +21,19 @@ MCP não é garantido: se não existir, diga "sem MCP oficial" e use o item 3. N
 - Versão estável atual e requisitos (CPU/RAM/PHP/banco).
 - Integração: MCP (oficial/comunidade/nenhum), API, o que lê, se escreve (somente leitura é o padrão).
 - Riscos: dado que o MCP expõe, falta de limite de requisições, autenticação.
-- Comparação com 1–2 alternativas, só se o dono pediu.
+- Comparação: se a ferramenta ficaria no servidor do dono, sempre com a alternativa gerenciada e gratuita (veja abaixo); outras 1–2 alternativas, só se o dono pediu.
 - Fontes: URL + data de leitura. Dúvida aberta listada no fim.
+
+## Menor superfície de ataque (antes de propor instalar)
+Tudo que roda no servidor do dono ele tem de manter: atualização, backup, porta aberta, senha, monitoramento. Antes de propor ou instalar:
+1. Procure a alternativa gerenciada e gratuita (Cloudflare, Google e afins) que faça o mesmo. Confira o plano gratuito e o limite na página oficial, com endereço e data.
+2. Ponha lado a lado: o que cada uma resolve, o que o servidor passa a manter, onde ficam os dados e o que acontece se o plano gratuito mudar.
+3. Recomende instalar só o que não tiver alternativa ou quando a alternativa não serve (dado que não pode sair, limite baixo, custo). Diga o motivo em 1 linha.
+O que já está instalado e tem alternativa gerenciada: liste como proposta de retirada; tirar pede ok do dono (skill `registro-de-sistema`).
 
 ## Modos
 - **Comparar na hora** (padrão, barato): uma lente, uma ficha, sem subagente.
-- **Duas lentes** (só sob demanda do dono, respeitando o limite de 2 agentes ao mesmo tempo): um subagente lê "o que é crítico/ruim", outro "o que é bom", com a mesma lista de fontes. O gerente junta as duas num quadro lado a lado e não decide pelo dono.
+- **Duas lentes** (só sob demanda do dono): um subagente lê "o que é crítico/ruim", outro "o que é bom", com a mesma lista de fontes. O gerente junta as duas num quadro lado a lado e não decide pelo dono.
 
 ## Índice central
 Mantenha `~/docs/ferramentas/INDEX.md`: uma linha por ferramenta (nome | função | licença | MCP | data da ficha | quem conversa com quem). É a "linguagem comum" entre as ferramentas e o time.

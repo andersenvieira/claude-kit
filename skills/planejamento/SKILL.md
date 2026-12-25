@@ -33,4 +33,5 @@ Não escreva mensagem para o cliente; o dono faz essa ponte. Não trave: siga co
 suposição, anote no plano em "Suposições em aberto" e corrija quando o dono trouxer a resposta.
 
 Pressionar a ideia mais a fundo antes do plano: skill `requisitos`.
+Ideia fora do pedido atual: 1 linha em `~/docs/ideias/CAIXA.md`. Na triagem semanal, só vira plano o que tem problema medido, tira algo equivalente e é testado por 2 semanas.
 Sinais de erro: escrever código antes do ok; listar opções sem recomendar; plano com "TBD"; travar esperando o cliente.
