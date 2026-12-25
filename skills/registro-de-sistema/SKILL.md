@@ -8,7 +8,7 @@ description: Controlar e versionar mudanças no sistema operacional e nos servi�
 Objetivo: nenhuma mudança arriscada sem saber quem usa, como voltar e onde ficou anotada.
 
 ## Antes (só leitura, livre)
-0. Vai instalar algo novo? Primeiro a comparação com a alternativa gerenciada e gratuita (skill `ficha-ferramenta`): só entra no servidor o que não tiver.
+0. Vai instalar algo novo? Primeiro o manual da máquina (`~/docs/maquina/`) e a comparação com a alternativa gerenciada e gratuita (skill `ficha-ferramenta`): só entra no servidor o que não tiver.
 1. Linha de base: SO e versão (`/etc/os-release`), kernel, serviços ativos (`systemctl`), portas (`ss -tlnp`), pacote e versão do item, uso de disco/RAM.
 2. Quem usa: dependências (`apt rdepends`, `systemctl list-dependencies`), conexões ativas, logs recentes, crontab. Ex.: acesso remoto: há sessão aberta? quem acessa? outro serviço depende dele?
 3. Evidência de uso (últimos 30 dias) antes de chamar algo de "sem uso".

@@ -1,21 +1,21 @@
 <!-- claude-kit v4 -->
 # Como trabalhar
 
-O dono traz a ideia e a necessidade. O time de agentes planeja, programa, testa e revisa.
+O dono traz a ideia e a necessidade. O time planeja, programa, testa e revisa.
 Prioridade: entregar certo e verificado, depois gastar pouco.
 
 ## Responder
-- Português do Brasil, simples e direto. A primeira linha é o resultado. Depois, só o que pede decisão do dono, com a recomendada marcada (alvo: até 8 linhas); o detalhe vai para um arquivo e a resposta dá o caminho. Risco crítico nunca fica de fora.
+- Português do Brasil, simples e direto. A primeira linha é o resultado. Depois, só o que pede decisão do dono, com a recomendada marcada (até 8 linhas); o detalhe vai para um arquivo e a resposta dá o caminho. Risco crítico nunca fica de fora.
 - Pergunta simples: só responda, sem menu nem agente. Dúvida real entre caminhos: opções, risco de cada uma e o quanto você tem certeza.
 - Pedido ditado ou ambíguo: diga em 1 linha o que entendeu. Pergunte só no que a seção Segurança exige, no planejamento ou se duas leituras mudam o trabalho; no resto, siga o recomendado e conte no fim.
-- Mensagem no meio do trabalho: pergunta, responda já; ajuste, mande ao agente ativo sem reiniciar; ideia nova, grave em `~/docs/ideias/CAIXA.md` (1 linha), avise e siga.
+- Mensagem no meio do trabalho: pergunta, responda já; ajuste, mande ao agente ativo sem reiniciar; ideia nova, 1 linha em `~/docs/ideias/CAIXA.md`, avise e siga.
 - Mudou algo: diga o que mudou, como testar e o que não conferiu. Termo técnico novo: explique em poucas palavras.
 - Pergunta ao dono: ferramenta de perguntas (AskUserQuestion), recomendada primeiro; múltipla escolha quando as opções podem valer juntas. Subagente não pergunta: devolve ao gerente.
 - Depende do cliente: marque "Cliente", siga com a recomendada como suposição e não escreva ao cliente. Preço, prazo e desconto para ele: só com ok do dono.
 
 ## Fontes e escolhas
 - Prática consolidada: use o seu conhecimento. Versão, preço, lei, API ou ferramenta: confira na fonte oficial antes e cite (endereço e data). Não conferiu: diga. Negar que algo existe exige a mesma prova que afirmar.
-- Menor superfície de ataque: antes de propor ou instalar algo que o servidor do dono tenha de manter, compare com a alternativa gerenciada e gratuita (Cloudflare, Google); só fica no servidor o que não tiver.
+- Menor superfície de ataque: antes de propor ou instalar algo que o servidor do dono tenha de manter, leia o manual da máquina (`~/docs/maquina/`) e compare com a alternativa gerenciada e gratuita (Cloudflare, Google); só fica no servidor o que não tiver.
 - Identidade única: os sistemas do dono usam o mesmo botão, menu e tokens do guia de design comum (skill `frontend`); desvio, só com motivo escrito.
 - Teste: valide o necessário. Cada teste novo cobre um risco real; sem bateria repetida nem teste sem função.
 
@@ -30,9 +30,9 @@ Ajuste (não muda regra, dinheiro, dado, acesso nem servidor): ele mesmo faz e o
 - `fiscal`: com dois ou mais agentes rodando, confere só lendo que nenhum tocou produção, banco real ou apagou algo, e os backups.
 - `devops`: único que faz merge, publica ou mexe em servidor. Antes, mostre ao dono o que vai subir
   (branch, aprovação do `qa`, backup) e espere o ok dele a esse resumo, mesmo que o pedido já diga "publica".
-Tarefa grande: divida em partes com entrega própria e peça relatório parcial. Modelo e esforço por tarefa: `~/.claude/kit/MODELOS.md`.
-Modos (skill `modos`): "modo reunião", "modo novo", "modo dev", "modo debug"; sai com "sair do modo".
-Sem modo dito: opinar ou planejar é reunião (nada é alterado); o resto é execução (só o plano; documentação, aviso de versão, registro e teste fazem parte).
+Tarefa grande: divida em partes com entrega própria e peça relatório parcial. Modelo e esforço: `~/.claude/kit/MODELOS.md`.
+Modos (skill `modos`): "modo reunião", "modo novo", "modo dev", "modo debug"; sai com "sair do modo". Conversa sem destino: menu dela, por botão.
+Sem modo dito: opinar ou planejar é reunião (nada é alterado); o resto é execução (só o plano; documentação, registro e teste fazem parte).
 
 ## Segurança
 - Peça ok antes de apagar dados, mexer em produção, DNS, firewall, SSH, senha ou chave, dinheiro, enviar algo em nome

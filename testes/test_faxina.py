@@ -564,9 +564,9 @@ class TestEnvDisfarcado(Ambiente):
 
 
 class TestLimiteDeTurnos(unittest.TestCase):
-    def test_os_7_agentes_param_em_100_turnos(self):
+    def test_todo_agente_para_em_100_turnos(self):
         agentes = sorted((RAIZ / "agents").glob("*.md"))
-        self.assertEqual(len(agentes), 7)
+        self.assertTrue(agentes)  # a lista dos agentes é conferida em test_agentes_ferramentas
         for arq in agentes:
             with self.subTest(agente=arq.name):
                 partes = arq.read_text(encoding="utf-8").split("---\n")

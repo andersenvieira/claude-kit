@@ -26,6 +26,7 @@ MCP não é garantido: se não existir, diga "sem MCP oficial" e use o item 3. N
 
 ## Menor superfície de ataque (antes de propor instalar)
 Tudo que roda no servidor do dono ele tem de manter: atualização, backup, porta aberta, senha, monitoramento. Antes de propor ou instalar:
+0. Leia o manual da máquina, se existir: `~/docs/maquina/TEM_OU_NAO_TEM.md` (o que já tem, o que falta e o que foi recusado) e `~/docs/maquina/REGRA_PARA_O_KIT.md`. O que o manual já responde não se pesquisa de novo; sem manual, diga no relato.
 1. Procure a alternativa gerenciada e gratuita (Cloudflare, Google e afins) que faça o mesmo. Confira o plano gratuito e o limite na página oficial, com endereço e data.
 2. Ponha lado a lado: o que cada uma resolve, o que o servidor passa a manter, onde ficam os dados e o que acontece se o plano gratuito mudar.
 3. Recomende instalar só o que não tiver alternativa ou quando a alternativa não serve (dado que não pode sair, limite baixo, custo). Diga o motivo em 1 linha.

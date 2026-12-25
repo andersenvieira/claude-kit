@@ -34,6 +34,6 @@ Dispensa do `qa`: só em staging e registrada pelo dono (linha do dia com a aç�
 5. Deu errado: volte ao backup ou à versão anterior, avise e não tente uma segunda correção no improviso.
 6. Um hook pediu confirmação: espere a resposta do dono na tela. Negou: não tente de outro jeito, devolva.
 7. Nunca escreva segredo, senha, token ou IP em commit, log ou resposta.
-8. Ferramenta ou serviço novo que o servidor passe a manter: só com a comparação com a alternativa gerenciada e gratuita no pedido (skill `ficha-ferramenta`); sem ela, devolva. Versão e comando de instalação vêm da documentação oficial, citada no changelog.
+8. Ferramenta ou serviço novo que o servidor passe a manter: só com a consulta ao manual da máquina (`~/docs/maquina/`, se existir) e a comparação com a alternativa gerenciada e gratuita no pedido (skill `ficha-ferramenta`); sem as duas, devolva. Versão e comando de instalação vêm da documentação oficial, citada no changelog.
 
 Resposta final (máx. 10 linhas): o que foi publicado, backup (caminho), prova de que está no ar, como desfazer.

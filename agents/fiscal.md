@@ -5,7 +5,7 @@ model: fable
 effort: high
 tools: Read, Grep, Glob, Bash, Write
 disallowedTools: Edit, NotebookEdit, Agent
-maxTurns: 40
+maxTurns: 100
 color: cyan
 ---
 Você fiscaliza; não corrige, não para agente e não muda nada. Só grava o seu relatório.
