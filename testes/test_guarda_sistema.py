@@ -250,11 +250,23 @@ class TestReplayDoQa(Base):
                 certo = d == {"PASSA": "passa", "DENY": "deny"}.get(esperado) or (esperado == "BLOQ" and d in ("ask", "deny"))
                 self.assertTrue(certo, f"[{falha}] esperado {esperado}, veio {d}: {m}")
 
+    def test_falha1_sudo_e_sql_que_muda_o_servidor_ou_outro_banco(self):
+        self.conferir_falha("1")
+
+    def test_falha2_journalctl_dmesg_e_find_que_gravam(self):
+        self.conferir_falha("2")
+
     def test_falha3_cd_dentro_de_parenteses(self):
         self.conferir_falha("3")
 
+    def test_falha4_cp_t_codigo_por_heredoc_at_e_systemd_run(self):
+        self.conferir_falha("4")
+
     def test_falha_leve_g_baixa_e_roda(self):
         self.conferir_falha("G")
+
+    def test_falha_leve_crontab_de_leitura_com_usuario(self):
+        self.conferir_falha("leve")
 
     def test_casos_que_ja_seguravam_continuam(self):
         for falha in ("A", "D", "F", "H"):

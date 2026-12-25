@@ -45,15 +45,53 @@ GIT_LEITOR_PODE = ("checkout", "switch", "stash", "pull")  # o qa troca de branc
 INTERPRETES = ("python", "python3", "php", "node", "perl", "ruby", "bash", "sh", "zsh", "dash")
 CLIENTES_SQL = ("mysql", "mariadb", "psql")
 
-SUDO_LEITURA = {"true", "ls", "stat", "du", "df", "ss", "netstat", "lsof", "id", "whoami", "test", "head", "tail", "cat",
-                "grep", "egrep", "zgrep", "zcat", "wc", "ps", "free", "uptime", "dmesg", "last", "getent", "readlink",
-                "realpath", "file", "sha256sum", "md5sum", "journalctl", "which", "lsblk", "blkid", "mysqldump",
-                "dpkg-query", "apt-cache"}
+# Lista do que só lê. Com `sudo`, ou sobre pasta do sistema, o que não está aqui pergunta ao dono.
+SUDO_LEITURA = {"true", "ls", "stat", "du", "df", "netstat", "lsof", "id", "whoami", "test", "head", "tail", "cat",
+                "grep", "egrep", "zgrep", "zcat", "wc", "ps", "free", "uptime", "last", "getent", "readlink",
+                "realpath", "file", "sha256sum", "md5sum", "which", "lsblk", "mysqldump", "dpkg-query"}
+LEITORES = SUDO_LEITURA | {"less", "more", "fgrep", "rg", "ag", "zless", "bzcat", "xzcat", "diff", "cmp", "comm", "sha1sum",
+                           "sha512sum", "b2sum", "cksum", "basename", "dirname", "tree", "[", "echo", "printf", "jq", "namei",
+                           "getfacl", "lsattr", "whereis", "type", "false", "date", "pwd", "column", "cut", "nl", "od", "xxd",
+                           "hexdump", "strings", "tr", "cd", "pushd", "popd", "source", ".", "sleep",
+                           # palavras do shell que não gravam (o redirecionamento delas é conferido à parte)
+                           ":", "for", "case", "in", "esac", "select", "local", "declare", "typeset", "export", "readonly",
+                           "read", "set", "shift", "return", "exit", "break", "continue", "wait", "trap", "unset", "let",
+                           "[[", "]]"}
+# Comando: (opções curtas que só leem, curtas que levam valor, longas que só leem). Opção fora daqui: não é leitura.
+LEITURA_POR_OPCAO = {
+    "journalctl": ("abefhklmqrxN", "cDFgMnopStTuU", {
+        "--all", "--boot", "--list-boots", "--catalog", "--cursor", "--after-cursor", "--show-cursor", "--directory", "--file",
+        "--dmesg", "--disk-usage", "--field", "--fields", "--follow", "--grep", "--case-sensitive", "--help", "--header",
+        "--identifier", "--exclude-identifier", "--lines", "--merge", "--machine", "--no-full", "--full", "--no-hostname",
+        "--no-pager", "--no-tail", "--output", "--output-fields", "--pager-end", "--priority", "--facility", "--quiet",
+        "--reverse", "--since", "--until", "--system", "--user", "--unit", "--user-unit", "--utc", "--verify", "--version",
+        "--list-catalog", "--dump-catalog", "--invocation", "--list-invocations", "--list-namespaces", "--namespace"}),
+    "dmesg": ("deHhJkPrSTtuWwx", "FfLls", {
+        "--color", "--decode", "--file", "--facility", "--human", "--json", "--kernel", "--level", "--nopager", "--raw",
+        "--syslog", "--notime", "--show-delta", "--since", "--until", "--time-format", "--userspace", "--follow",
+        "--follow-new", "--ctime", "--reltime", "--buffer-size", "--force-prefix", "--help", "--version"}),
+    "ss": ("aAbDeEfFHilmMnNoOprRsStTuwx0346", "", {
+        "--all", "--listening", "--numeric", "--resolve", "--processes", "--tcp", "--udp", "--unix", "--info", "--memory",
+        "--extended", "--options", "--summary", "--no-header", "--oneline", "--ipv4", "--ipv6", "--family", "--query",
+        "--raw", "--packet", "--threads", "--help", "--version", "--context", "--contexts", "--events", "--bpf", "--vsock",
+        "--tipc", "--xdp", "--cgroup", "--inet-sockopt", "--tos", "--dccp", "--sctp", "--mptcp"}),
+    "blkid": ("ploLsUtnkdiuSO", "", {"--probe", "--output", "--list-one", "--label", "--uuid", "--match-tag", "--help"}),
+}
+FIND_SEM_VALOR = {"-print", "-print0", "-ls", "-prune", "-quit", "-true", "-false", "-not", "-a", "-and", "-o", "-or",
+                  "-empty", "-readable", "-writable", "-executable", "-nouser", "-nogroup", "-depth", "-mount", "-xdev",
+                  "-follow", "-daystart", "-noleaf", "-ignore_readdir_race", "-noignore_readdir_race", "-H", "-L", "-P",
+                  "-d", "-help", "--help", "-version"}
+FIND_COM_VALOR = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-regextype", "-type",
+                  "-xtype", "-size", "-mtime", "-mmin", "-atime", "-amin", "-ctime", "-cmin", "-newer", "-anewer", "-cnewer",
+                  "-user", "-group", "-uid", "-gid", "-perm", "-links", "-inum", "-samefile", "-lname", "-ilname",
+                  "-maxdepth", "-mindepth", "-fstype", "-used", "-context", "-printf", "-D", "-files0-from"}
 SUDO_LEITURA_SUB = {  # comando: primeiros argumentos que só leem
     "systemctl": {"status", "is-active", "is-enabled", "is-failed", "list-units", "list-unit-files", "list-timers",
                   "list-sockets", "list-dependencies", "show", "cat", "get-default"},
-    "ufw": {"status"}, "nft": {"list"}, "crontab": {"-l"}, "certbot": {"certificates"}, "fail2ban-client": {"status"},
-    "apt": {"list", "policy", "show", "search"}, "apt-get": {"changelog"}, "dpkg": {"-l", "-L", "-s", "-S", "--list", "--status"},
+    "ufw": {"status"}, "nft": {"list"}, "certbot": {"certificates"}, "fail2ban-client": {"status"},
+    "apt": {"list", "policy", "show", "search"}, "apt-cache": {"policy", "show", "search", "showpkg", "depends", "rdepends",
+                                                                 "madison", "pkgnames", "stats"},
+    "apt-get": {"changelog"}, "dpkg": {"-l", "-L", "-s", "-S", "--list", "--status"},
     "docker": {"ps", "logs", "inspect", "images", "version", "info", "top"},
     "podman": {"ps", "logs", "inspect", "images", "version", "info", "top"},
     "mysqladmin": {"status", "ping", "version", "processlist", "extended-status", "variables"},
@@ -62,9 +100,7 @@ SERVICO_MUDA = {"restart", "stop", "start", "enable", "disable", "mask", "unmask
                 "daemon-reexec", "set-default", "isolate", "reboot", "poweroff", "halt", "try-restart", "reload-or-restart"}
 PACOTE_MUDA = {"install", "remove", "purge", "upgrade", "full-upgrade", "dist-upgrade", "autoremove", "reinstall"}
 
-RX_SQL_GRAVA = re.compile(r"\b(update|insert|delete|replace|alter|drop|create|truncate|grant|revoke|rename|load\s+data|call)\b", re.I)
 RX_CANO_SHELL = re.compile(r"\b(?:curl|wget)\b[^;&\n]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:(?:ba|z|da|k)?sh|python3?)\b")
-RX_CANO_SQL = re.compile(r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:mysql|mariadb|psql)\b")
 RX_CODIGO_GRAVA = re.compile(r"open\([^)]*,\s*['\"][wax+]|\.write|unlink|remove|rmtree|rename|file_put_contents|writeFile|"
                              r"appendFile|os\.system|subprocess|shutil|chmod|truncate|shell_exec|passthru|execSync")
 RX_SUDO_NO_SHELL = re.compile(r"(?m)(?:^|[;&|(]|\bthen\b|\bdo\b|\$\()\s*sudo\s+\S")
@@ -559,10 +595,103 @@ def servico_livre(verbo, args):
     return sub in ("restart", "stop", "start", "try-restart") and so_staging(unidades)
 
 
-def sql_do_cliente(verbo, args, simples):
-    """(grava?, banco) de um mysql/mariadb/psql. Grava: SQL de escrita em -e/-c ou no heredoc, arquivo na entrada ou cano."""
+SQL_LEITURA = {"select", "show", "desc", "describe", "explain", "values", "table", "help", "begin", "commit", "rollback",
+               "savepoint", "release", "unlock", "pragma", "with", "checksum", "check"}
+SQL_GRAVA_BANCO = {"insert", "update", "delete", "replace", "truncate", "create", "alter", "drop", "rename", "load", "merge",
+                   "optimize", "repair", "analyze", "vacuum", "reindex", "cluster", "comment"}
+SQL_OBJETO_DO_SERVIDOR = {"user", "role", "server", "tablespace", "extension", "plugin", "logfile", "resource", "publication",
+                          "subscription", "language"}
+PSQL_META_LEITURA = re.compile(r"d\S*|l\+?|list|x|timing|conninfo|q|quit|\?|pset|echo|encoding|set|h|z|sf|sv|errverbose")
+RX_SQL_ESCRITA = re.compile(r"\b(insert|update|delete|merge|truncate|drop|alter|create)\b", re.I)
+RX_SQL_PERIGO = re.compile(r"\binto\s+(?:outfile|dumpfile)\b|\bsoname\b|\b(?:pg_terminate_backend|pg_cancel_backend|"
+                           r"pg_reload_conf|pg_rotate_logfile|pg_promote|lo_export|lo_import|pg_file_write|pg_write_file|"
+                           r"set_config|dblink_exec|pg_read_file|pg_read_binary_file|pg_ls_dir|sys_exec|sys_eval|load_file)\s*\(",
+                           re.I)
+RX_SQL_QUALIFICADO = re.compile(r"\b(?:from|into|update|table|join|exists|truncate)\s+(?:only\s+)?[`\"]?(\w+)[`\"]?\s*\.\s*[`\"]?\w",
+                                re.I)
+
+
+def _sql_sem_texto(t):
+    """O SQL sem texto entre aspas e sem comentário (o `/*! ... */` do MySQL roda: fica)."""
+    saida, i, n = [], 0, len(t)
+    while i < n:
+        c = t[i]
+        if c in "'\"":
+            j = i + 1
+            while j < n and not (t[j] == c and t[j + 1:j + 2] != c):
+                j += 2 if t[j] in ("\\", c) else 1
+            saida.append(" '' ")
+            i = j + 1
+        elif t.startswith("--", i) or c == "#":
+            j = t.find("\n", i)
+            i = n if j < 0 else j
+        elif t.startswith("/*!", i):
+            i += 3
+            while i < n and t[i].isdigit():
+                i += 1
+        elif t.startswith("/*", i):
+            j = t.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        elif t.startswith("*/", i):
+            i += 2
+        else:
+            saida.append(c)
+            i += 1
+    return "".join(saida)
+
+
+def motivo_do_texto_sql(texto, banco, conf, verbo):
+    """Motivo para perguntar, ou None se todo comando do texto só lê ou só grava em banco de teste."""
+    if re.search(r"\$\(|`|\$\{|\$[A-Za-z_]", texto):
+        return "SQL montado por variável ou por outro comando: não dá para ler antes de rodar"
+    atual = banco
+    for st in re.split(r";|\n(?=\s*\\)", _sql_sem_texto(texto)):
+        st = st.strip()
+        if not st:
+            continue
+        if st.startswith("\\"):
+            meta, *resto = st[1:].split() or [""]
+            if meta in ("c", "connect") and resto:
+                atual = resto[0]
+            elif not PSQL_META_LEITURA.fullmatch(meta):
+                return f"`\\{meta}` no cliente do banco roda arquivo, grava arquivo ou abre o shell"
+            continue
+        palavras = st.lower().split()
+        kw = palavras[0]
+        if RX_SQL_PERIGO.search(st):
+            return "SQL que lê ou grava arquivo, carrega plugin ou mexe em processo do servidor"
+        if kw == "use" and len(palavras) > 1:
+            atual = palavras[1].strip("`\"")
+            continue
+        if kw in SQL_LEITURA and not (kw in ("with", "explain") and RX_SQL_ESCRITA.search(st)):
+            continue
+        if kw == "start" and palavras[1:2] == ["transaction"]:
+            continue
+        if kw == "set" and not re.search(r"\b(?:global|persist|persist_only|password)\b|@@global", st, re.I) \
+                and not re.match(r"set\s+(?:default\s+)?role\b", st, re.I):
+            continue  # variável da sessão (SET NAMES, SET @x, SET sql_mode)
+        if kw in SQL_GRAVA_BANCO or kw in ("with", "explain"):
+            alvos = [atual]
+            m = re.match(r"(?:create|alter|drop)\s+(?:or\s+replace\s+)?(?:(?:temporary|unique|fulltext|spatial|online|"
+                         r"ignore|definer\s*=\s*\S+)\s+)*(\w+)(?:\s+if(?:\s+not)?\s+exists)?\s+[`\"]?(\w+)?", st, re.I)
+            if m and m.group(1).lower() in SQL_OBJETO_DO_SERVIDOR:
+                return f"`{kw.upper()} {m.group(1).upper()}` muda o servidor do banco"
+            if m and m.group(1).lower() in ("database", "schema"):
+                alvos = [m.group(2) or ""]
+            if verbo != "psql":  # no MySQL, banco.tabela grava em outro banco
+                alvos += RX_SQL_QUALIFICADO.findall(st)
+            fora = [a for a in alvos if not banco_de_teste(a, conf)]
+            if fora:
+                return f"SQL que grava no banco `{fora[0] or 'não identificado'}`, que não é de teste"
+            continue
+        return f"`{kw.upper()}` não está na lista de leitura do banco: muda o servidor, a senha, um processo ou roda arquivo"
+    return None
+
+
+def motivo_sql(verbo, args, simples, conf):
+    """Motivo para perguntar de um mysql/mariadb/psql (-e/-c, heredoc, arquivo na entrada ou cano), ou None."""
     textos, banco, i = [], "", 0
-    com_valor = ("-u", "-h", "-P", "-S", "-U", "-p", "-f", "-o") if verbo == "psql" else ("-u", "-h", "-P", "-S")
+    com_valor = ("-u", "-h", "-P", "-S", "-U", "-p", "-o") if verbo == "psql" else ("-u", "-h", "-P", "-S")
     while i < len(args):
         a = args[i]
         if a in ("-e", "--execute", "-c", "--command") and i + 1 < len(args):
@@ -575,6 +704,9 @@ def sql_do_cliente(verbo, args, simples):
             banco, i = args[i + 1], i + 2
         elif a.startswith(("--database=", "--dbname=")):
             banco, i = a.split("=", 1)[1], i + 1
+        elif a in ("-f", "--file") and verbo == "psql" and i + 1 < len(args):
+            textos.append("\\i " + args[i + 1])
+            i += 2
         elif a in com_valor:
             i += 2
         elif a.startswith("-"):
@@ -583,8 +715,23 @@ def sql_do_cliente(verbo, args, simples):
             banco, i = banco or a, i + 1
     if simples["heredoc"] is not None and not textos:
         textos.append(simples["heredoc"])
-    entrada = not textos and (simples["cano"] or any(op == "<" for op, _ in simples["redirs"]))
-    return entrada or any(RX_SQL_GRAVA.search(t) for t in textos), banco
+    if not textos:
+        if (simples["cano"] or any(op == "<" for op, _ in simples["redirs"])) and not banco_de_teste(banco, conf):
+            return f"SQL de arquivo ou de outro comando vai para o banco `{banco or 'não identificado'}`, que não é de teste"
+        return None
+    return next((m for m in (motivo_do_texto_sql(t, banco, conf, verbo) for t in textos) if m), None)
+
+
+def motivo_agenda(verbo, args):
+    if verbo == "crontab" and not crontab_so_le(args):
+        return "`crontab` sem `-l` troca os agendamentos (faça backup antes)"
+    if verbo in ("at", "batch") and not (verbo == "at" and args and args[0] in ("-l", "-c", "-V")):
+        return f"`{verbo}` agenda um comando para depois (agendamento fora do crontab)"
+    if verbo == "atrm":
+        return "`atrm` apaga um agendamento"
+    if verbo == "systemd-run" and any(a.startswith(("--on-", "--timer-property")) for a in args):
+        return "`systemd-run --on-...` cria um agendamento (timer do systemd)"
+    return None
 
 
 def banco_de_teste(nome, conf):
@@ -629,6 +776,73 @@ def motivo_artisan(verbo, args, base, conf):
     return f"`artisan {sub}` grava no banco `{banco or 'não identificado'}` (ambiente `{amb or 'não dito'}`), que não é de teste"
 
 
+def opcoes_de_leitura(args, curtas, com_valor, longas):
+    """Toda opção está na lista do que só lê? `-fu nginx`, `-n50` e `--since=x` valem."""
+    for a in args:
+        if a == "--":
+            break
+        if a.startswith("--"):
+            if a.split("=", 1)[0] not in longas:
+                return False
+        elif a.startswith("-") and len(a) > 1 and not re.fullmatch(r"-\d+", a):
+            for c in a[1:]:
+                if c in com_valor:
+                    break  # o resto do grupo é o valor
+                if c not in curtas:
+                    return False
+    return True
+
+
+def find_so_le(args):
+    """`find` só com teste e saída na tela; `-exec`/`-ok` só com comando de leitura. -delete, -fprint, -fls...: não."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-exec", "-execdir", "-ok", "-okdir"):
+            j = i + 1
+            while j < len(args) and args[j] not in (";", "+"):
+                j += 1
+            sudo, _, verbo, resto = comando(args[i + 1:j])
+            if sudo or not verbo or verbo == "deploy.sh" or not sudo_so_le([], verbo, resto):
+                return False
+            i = j + 1
+        elif a in FIND_COM_VALOR or re.fullmatch(r"-newer[aBcmt][aBcmt]", a):
+            i += 2
+        elif a in FIND_SEM_VALOR or a in ("!", "(", ")", ",") or not a.startswith("-") or re.fullmatch(r"-O\d", a):
+            i += 1
+        else:
+            return False
+    return True
+
+
+def crontab_so_le(args):
+    """`crontab -l` (com ou sem `-u usuário`) e nada mais."""
+    i, viu_l = 0, False
+    while i < len(args):
+        a = args[i]
+        if a == "-u":
+            i += 2
+            continue
+        if a != "-l":
+            return False
+        viu_l, i = True, i + 1
+    return viu_l
+
+
+def e_leitura(verbo, args):
+    """O comando só lê (lista do que só lê, conferindo as opções quando o mesmo programa também grava)."""
+    if verbo == "deploy.sh" or not verbo:
+        return False
+    if verbo in LEITORES:
+        return True
+    if verbo == "sed":
+        return not any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", a) for a in args)
+    if verbo in ("awk", "gawk", "mawk"):
+        programa = next((a for a in args if not a.startswith("-")), "")
+        return not any(a.startswith(("-i", "--inplace")) for a in args) and not re.search(r"[>|]|system", programa)
+    return sudo_so_le([], verbo, args)
+
+
 def sudo_so_le(opcoes, verbo, args):
     if not verbo:  # sudo -l, -v, -k: só consulta; sudo -i, -s, -e: abre shell ou editor
         return bool(opcoes) and not any(re.fullmatch(r"-[A-Za-z]*[ise][A-Za-z]*", o) for o in opcoes)
@@ -636,9 +850,13 @@ def sudo_so_le(opcoes, verbo, args):
         return True
     pos = posicionais(args)
     if verbo == "find":
-        return not any(a in ("-delete", "-exec", "-execdir", "-ok", "-fprint") for a in args)
+        return find_so_le(args)
     if verbo in SUDO_LEITURA:
         return True
+    if verbo in LEITURA_POR_OPCAO:
+        return opcoes_de_leitura(args, *LEITURA_POR_OPCAO[verbo])
+    if verbo == "crontab":
+        return crontab_so_le(args)
     if verbo in ("systemctl", "service"):
         return servico_livre(verbo, args)
     if verbo == "nginx":
@@ -749,6 +967,26 @@ def motivo_git(args, base, cmd, conf):
     return None, None
 
 
+TRATADOS = set(MUTA_TODOS) | set(MUTA_DESTINO) | set(CLIENTES_SQL) | {
+    "dd", "git", "curl", "wget", "tar", "unzip", "patch", "mysqldump", "crontab", "at", "batch", "atrm", "systemd-run",
+    "systemctl", "service", "sed", ""}  # destino de gravação já conferido caso a caso
+
+
+def pasta_do_sistema_tocada(args, base):
+    """A pasta do sistema em que o comando roda (pasta atual) ou que ele recebe como argumento; None se nenhuma."""
+    sistema = raizes_sistema()
+    if base is not None and em_alguma(Path(base), sistema):
+        return base
+    for a in args:
+        valor = a.split("=", 1)[1] if a.startswith("--") and "=" in a else a
+        if valor.startswith("-") or "://" in valor:
+            continue
+        p = resolver(valor, base)
+        if p is not None and em_alguma(p, sistema):
+            return p
+    return None
+
+
 def verbos_de(texto):
     """Os verbos dos comandos de um texto (para saber o que roda dentro de $(...) e <(...))."""
     saida = []
@@ -812,15 +1050,23 @@ class Analise:
     def perguntas_do_comando(self, s, sudo, opcoes, verbo, args, base, baixados):
         perguntas, conf = self.perguntas, self.conf
         nome = verbo.rstrip("0123456789.")
-        sql = sql_do_cliente(verbo, args, s) if verbo in CLIENTES_SQL else None
-        if sql and sql[0] and not banco_de_teste(sql[1], conf):
-            perguntas.append(f"SQL que grava no banco `{sql[1] or 'não identificado'}`, que não é de teste")
-        elif sudo and not sql and not sudo_so_le(opcoes, verbo, args):
+        if verbo in CLIENTES_SQL:  # com ou sem sudo, o SQL decide: só leitura ou só banco de teste passa
+            sql = motivo_sql(verbo, args, s, conf)
+            if sql:
+                perguntas.append(sql)
+        elif sudo and not sudo_so_le(opcoes, verbo, args):
             perguntas.append(f"`sudo {verbo or ' '.join(opcoes)}` não está na lista de leitura: como administrador, nada mais confere o comando")
         elif not sudo and verbo in ("systemctl", "service") and not servico_livre(verbo, args):
             perguntas.append(f"`{verbo} {' '.join(posicionais(args)[:2])}` muda um serviço da máquina")
-        if verbo == "crontab" and "-l" not in args:
-            perguntas.append("`crontab` sem `-l` troca os agendamentos (faça backup antes)")
+        elif not sudo and verbo == "mysqladmin" and not sudo_so_le([], verbo, args):
+            perguntas.append("`mysqladmin` fora da lista de leitura muda o servidor do banco")
+        agenda = motivo_agenda(verbo, args)
+        if agenda:
+            perguntas.append(agenda)
+        if verbo not in TRATADOS and not e_leitura(verbo, args):
+            p = pasta_do_sistema_tocada(args, base)
+            if p:
+                perguntas.append(f"`{verbo}` não está na lista de leitura e roda sobre pasta do sistema ({p})")
         instala = motivo_instalacao(verbo, args, base)
         if instala:
             perguntas.append(instala + ". Registre no changelog de infra: o quê, versão, por quê e como tirar")

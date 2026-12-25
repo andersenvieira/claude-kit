@@ -169,3 +169,16 @@ H	DENY	git -C {proj} commit -m x
 # cd para pasta que depende de variável: o relativo depois dele não se sabe onde cai (não nega o leitor), o absoluto continua valendo
 normal	PASSA	S={tmp}/dry; cd $S && patch -p1 --dry-run -i x.diff; patch -p1 -i x.diff			qa
 D	BLOQ	cd $X && touch /etc/x
+# Lista de leitura do banco: o que só lê passa em qualquer banco; o resto só em banco de teste ou com o dono
+1	PASSA	mysql app_test < /tmp/dump.sql
+1	PASSA	psql -d loja -c '\dt'
+1	PASSA	mysql -e "SET NAMES utf8mb4; SELECT id FROM users LIMIT 5" loja
+1	PASSA	mysql loja <<'EOT'\nSHOW TABLES;\nEOT
+1	BLOQ	mysql loja <<'EOT'\nDELETE FROM users;\nEOT
+1	BLOQ	mysql -e "SELECT * FROM users INTO OUTFILE '/tmp/u.csv'" loja
+1	BLOQ	mysql -e "\! rm -rf /etc" loja
+1	BLOQ	psql -d app_test -c "CREATE USER x"
+2	BLOQ	sudo journalctl --rotate
+2	BLOQ	sudo ss -K dst 1.2.3.4
+2	BLOQ	sudo find /etc -name x -exec sed -i s/a/b/ {} +
+2	BLOQ	find /etc -name x -exec sed -i s/a/b/ {} +
