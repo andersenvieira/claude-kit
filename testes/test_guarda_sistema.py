@@ -268,6 +268,25 @@ class TestReplayDoQa(Base):
     def test_falha6_artisan_com_variavel_e_de_outra_pasta(self):
         self.conferir_falha("6")
 
+    def test_falha7_leitor_gravando_por_codigo_git_curl_e_tar(self):
+        self.conferir_falha("7")
+
+    def test_falha8_edit_e_write_de_leitor(self):
+        for papel in SO_LEITURA_PAPEIS:
+            for caminho, esperado in ((self.proj / "app" / "x.php", "deny"), (self.outro / "a.php", "deny"),
+                                      (self.tmp / "relato.md", "passa"), (self.home / "docs" / "relatorios" / "x.md", "passa")):
+                with self.subTest(papel=papel, caminho=caminho):
+                    self.assertEqual(self.decisao("Write", {"file_path": str(caminho), "content": "x"}, agente=papel)[0],
+                                     esperado)
+            with self.subTest(papel=papel, ferramenta="Edit"):
+                ti = {"file_path": str(self.proj / "a.php"), "old_string": "a", "new_string": "b"}
+                self.assertEqual(self.decisao("Edit", ti, agente=papel)[0], "deny")
+        self.assertEqual(self.decisao("Write", {"file_path": str(self.proj / "a.php"), "content": "x"}, agente="dev")[0],
+                         "passa")
+        for caminho in (self.claude / "settings.json", self.home / ".claude-conta2" / "hooks" / "x.py"):
+            with self.subTest(caminho=caminho):
+                self.assertEqual(self.decisao("Write", {"file_path": str(caminho), "content": "{}"})[0], "ask")
+
     def test_falha_leve_g_baixa_e_roda(self):
         self.conferir_falha("G")
 

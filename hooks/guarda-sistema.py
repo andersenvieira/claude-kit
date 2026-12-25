@@ -537,8 +537,30 @@ def escritas_do_comando(verbo, args, base):
                 pasta = str(resolver(resto[1], base) or base)
             resto = resto[2:]
         if resto and resto[0] in GIT_MUTA:
-            achadas.append(("git " + resto[0], resolver(".", pasta), False))
+            nome = "git " + resto[0] if git_so_troca_de_branch(resto, pasta) else "git " + " ".join(resto[:3]) + " (grava)"
+            achadas.append((nome, resolver(".", pasta), False))
     return achadas
+
+
+GIT_DESCARTA = {"-f", "--force", "-p", "--patch", "--ours", "--theirs", "--discard-changes", "-B", "-C", "-m", "--merge",
+                "--overwrite-ignore", "--pathspec-from-file", "-t", "--track", "--orphan"}
+
+
+def git_so_troca_de_branch(resto, pasta):
+    """O que o agente só leitura pode do git: trocar de branch (sem descartar nada), puxar, listar ou ver o stash."""
+    sub, args = resto[0], resto[1:]
+    if sub == "pull":
+        return True
+    if sub == "stash":
+        return bool(args) and args[0] in ("list", "show")
+    if sub not in ("checkout", "switch"):
+        return False
+    if any(a == "--" or a.split("=", 1)[0] in GIT_DESCARTA or re.fullmatch(r"-[a-zA-Z]*[fpBCm][a-zA-Z]*", a) for a in args):
+        return False
+    pos = [a for a in args if not a.startswith("-")]
+    if len(pos) > 1:
+        return False  # `checkout branch arquivo` traz o arquivo de outra branch por cima do atual
+    return not any(a in (".", "*") or os.path.exists(os.path.join(pasta or "/", a)) for a in pos)
 
 
 def valor_de_opcao(args, nomes):
@@ -1167,8 +1189,13 @@ def decidir(dados):
     nome, ti = dados.get("tool_name"), dados.get("tool_input") or {}
     cwd = os.path.abspath(os.path.expanduser(dados.get("cwd") or os.getcwd()))
     livres = areas_temporarias(dados)
+    agente = dados.get("agent_type")
+    relatorios = livres + [(Path.home() / "docs").resolve()]  # o relatório do qa e do revisor-seg vai em ~/docs
     if nome in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         p = resolver(ti.get("file_path") or ti.get("notebook_path") or "", cwd)
+        if agente in SO_LEITURA and (p is None or not em_alguma(p, relatorios)):
+            return "deny", (f"o agente `{agente}` é só leitura e não edita {p or 'arquivo'}. Devolva ao gerente o que precisa "
+                            "mudar; relatório, só na pasta temporária ou em ~/docs.")
         motivo = motivo_de_caminho(p, nome, False, livres, None) if p else None
         return ("ask", motivo) if motivo else (None, "")
     if nome != "Bash" or not isinstance(ti.get("command"), str) or not ti["command"].strip():
@@ -1177,9 +1204,7 @@ def decidir(dados):
     analise = Analise(conf)
     analise.rodar(cmd, cwd)
     achadas, perguntas = analise.achadas, analise.perguntas
-    agente = dados.get("agent_type")
     if agente in SO_LEITURA:
-        relatorios = livres + [(Path.home() / "docs").resolve()]  # o relatório do qa e do revisor-seg vai em ~/docs
         for verbo, p, _ in achadas:
             if verbo.startswith("git ") and verbo[4:] in GIT_LEITOR_PODE:
                 continue
