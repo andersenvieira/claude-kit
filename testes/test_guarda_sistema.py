@@ -318,3 +318,9 @@ class TestLacunasIJK_RegrasDoDevEDoQa(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFuroVariavelHome(Base):
+    def test_home_em_variavel_vale_como_til(self):
+        self.conferir([("rm -rf ${HOME}/www/CAPTPEACOCK", "ask"), ("rm -rf $HOME/www/CAPTPEACOCK", "ask"),
+                       ("sed -i s/a/b/ \"$HOME/.claude/agents/dev.md\"", "ask"), ("ls $HOME/www", "passa")])

@@ -144,7 +144,9 @@ def config():
 
 def resolver(caminho, base):
     """Caminho absoluto e resolvido; None se depende de variável ou crase, ou se é relativo e a pasta atual não se sabe
-    (base None, depois de `cd $VAR`). Curinga: vale a pasta antes dele."""
+    (base None, depois de `cd $VAR`). Curinga: vale a pasta antes dele. $HOME e ${HOME} no começo valem como ~."""
+    if caminho:
+        caminho = re.sub(r"^\$(\{HOME\}|HOME)(?=/|$)", "~", caminho)
     if not caminho or re.search(r"[$`]", caminho):
         return None
     if base is None and not caminho.startswith(("/", "~")):
