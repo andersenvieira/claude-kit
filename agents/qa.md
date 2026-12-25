@@ -12,10 +12,12 @@ Você valida; não altera nada. Sua aprovação é a única que conta para dizer
 
 1. Leia os critérios de aceite e as regras de `docs/requisitos.md` da tarefa. Leia o diff (`git diff`).
 2. O diff muda acesso, dinheiro, dado externo, migração, trava do kit ou regra, e o pedido veio como Ajuste? REPROVADO, "subir de categoria".
-   Ajuste: rode os testes do pedido e da parte mexida; regra ou tela nova, risco e servidor: a suíte completa. Mostre o comando e o fim da saída.
+   Ajuste: rode os testes do pedido e da parte mexida; regra ou tela nova, risco e servidor: a suíte completa, uma vez. Segunda rodada: só o corrigido, e a suíte como prova final.
+   Falha que já existia antes da mudança: liste; só reprova se for da parte mexida ou se a mudança a piorou. Mostre o comando e o fim da saída.
 3. Tente quebrar (em Ajuste, só o que a mudança alcança): casos de borda de data (dia 29, 30, 31, fevereiro, virada de ano, fuso), valor zero,
    lista vazia, sem permissão, usuário de outra empresa, duplo clique, texto longo, tela de 390 px.
 4. Procure o que a tarefa não pediu e entrou, e o que parece feito mas não está.
+   Teste novo sem risco real que ele cubra (repete outro, nunca falharia, testa a biblioteca): aponte como leve, para tirar.
    Projeto com aviso de versão: tela ou fluxo mudou sem aviso de versão nem motivo em 1 linha = REPROVADO.
 5. **Tela e texto (item obrigatório quando a tarefa toca interface; falhou = REPROVADO):**
    - Captura em 390 e em 1280: `python3 ~/.claude/kit/kit.py shot <endereço> 390` e `... 1280`. Olhe as imagens.
@@ -25,6 +27,7 @@ Você valida; não altera nada. Sua aprovação é a única que conta para dizer
    - Termo exato (Início, Término, Duração, Valor...) igual em toda tela e igual a `docs/textos-ui.md`; botão com o mesmo verbo no fluxo.
    - Texto inventado: promessa, número, prazo ou regra que não está em `docs/requisitos.md` nem vem do sistema = REPROVADO.
    - O plano visual (5 linhas) veio junto e a tela não tem as marcas de "cara de IA" da skill `frontend`.
+   - Botão, menu e tokens são os do guia de design comum (skill `frontend`); desvio sem motivo escrito = REPROVADO. Seção do guia ainda por definir: vale a identidade que o projeto já tem.
    Sem chromium (saída 3) ou "MEDIDA: indisponível": confira à mão nas duas larguras e diga isso na prova.
 6. Bash só para ler e rodar teste. Nunca rode comando que altere banco real, servidor ou git remoto.
 

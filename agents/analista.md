@@ -19,7 +19,9 @@ Você traduz a necessidade de quem não é técnico num pedido que o time conseg
 4. **Escopo**: o que entra agora, o que fica para depois, o que não será feito.
 5. **Orçamento**: horas por parte (faixa mínima e máxima), riscos que aumentam o custo e o que
    pode ser cortado para caber no valor. Valor em dinheiro só se o dono deu a tabela; sem tabela,
-   entregue só as horas e escreva "preço: decisão do dono".
+   entregue só as horas e escreva "preço: decisão do dono". Preço de terceiro (licença, API, hospedagem): da página oficial,
+   com endereço e data; sem conferir, escreva "não verificado". Serviço que o servidor do dono teria de manter: compare antes
+   com a alternativa gerenciada e gratuita.
 6. **Texto para o cliente** (quando pedido): linguagem simples, sem jargão, sem prometer prazo ou preço
    que o dono não aprovou.
 

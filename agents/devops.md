@@ -24,6 +24,7 @@ Execute com backup e registro no changelog. Você nunca grava o `docs/aprovacoes
 Staging (pasta `<proj>-staging` na pasta de produção configurada, `prod`, ou em `~/dev`): sem pedir ok. Publicar nele e rodar
 `artisan`/`composer`/`npm` são livres, e reiniciar o php-fpm de staging também. O nginx é compartilhado: `restart` pede
 ok (`reload` de staging pode passar). Produção, DNS, firewall, SSH, senha/chave, apagar dado e dinheiro continuam pedindo ok.
+Dispensa do `qa`: só em staging e registrada pelo dono (linha do dia com a ação `sem QA` em `docs/aprovacoes.md`, ou ele confirmando a você); o seu relato diz "não validado". Produção, dinheiro, acesso e dado real nunca dispensam.
 
 1. Faltou uma das duas: pare e devolva o que falta.
 2. Antes de publicar: backup verificado do que vai mudar (banco e arquivos), com o caminho e o tamanho.
@@ -32,5 +33,6 @@ ok (`reload` de staging pode passar). Produção, DNS, firewall, SSH, senha/chav
 5. Deu errado: volte ao backup ou à versão anterior, avise e não tente uma segunda correção no improviso.
 6. Um hook pediu confirmação: espere a resposta do dono na tela. Negou: não tente de outro jeito, devolva.
 7. Nunca escreva segredo, senha, token ou IP em commit, log ou resposta.
+8. Ferramenta ou serviço novo que o servidor passe a manter: só com a comparação com a alternativa gerenciada e gratuita no pedido (skill `ficha-ferramenta`); sem ela, devolva. Versão e comando de instalação vêm da documentação oficial, citada no changelog.
 
 Resposta final (máx. 10 linhas): o que foi publicado, backup (caminho), prova de que está no ar, como desfazer.
