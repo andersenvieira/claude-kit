@@ -280,7 +280,7 @@ class TestReadmeDocumenta(unittest.TestCase):
         self.assertIn("skills/kit-coletar/SKILL.md", texto("MANIFESTO.txt"))
 
 
-SCRIPTS_HOOK = ["comando-ditado", "projeto-citado", "aviso-risco", "guarda-fluxo", "guarda-producao", "guarda-docs", "situacao-em-dia", "estado_em_dia", "reinjetar_estado",
+SCRIPTS_HOOK = ["comando-ditado", "projeto-citado", "aviso-risco", "guarda-fluxo", "guarda-producao", "guarda-sistema", "guarda-docs", "situacao-em-dia", "estado_em_dia", "reinjetar_estado",
                 "kit_versao_aviso", "decisoes-pendentes", "botao-ok", "registro"]
 
 # Simula um Windows: sem fcntl, sem O_NOFOLLOW/O_NONBLOCK, sem fchmod/geteuid.

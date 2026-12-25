@@ -54,6 +54,7 @@ hooks/estado_em_dia.py hooks/estado_em_dia.py
 hooks/guarda-docs.py hooks/guarda-docs.py
 hooks/guarda-fluxo.py hooks/guarda-fluxo.py
 hooks/guarda-producao.py hooks/guarda-producao.py
+hooks/guarda-sistema.py hooks/guarda-sistema.py
 hooks/kit_ctx.py hooks/kit_ctx.py
 hooks/kit_versao_aviso.py hooks/kit_versao_aviso.py
 hooks/projeto-citado.py hooks/projeto-citado.py

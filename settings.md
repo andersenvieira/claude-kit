@@ -24,9 +24,9 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
 5. Tabela de hooks (evento, ferramenta, script, limite em segundos):
    - UserPromptSubmit: comando-ditado, projeto-citado (5)
    - PreToolUse `Bash|PowerShell`: aviso-risco (5)
-   - PreToolUse `Bash`: guarda-fluxo, guarda-producao (5)
+   - PreToolUse `Bash`: guarda-fluxo, guarda-producao, guarda-sistema (5)
    - PreToolUse `Edit|Write|MultiEdit`: guarda-docs (5)
-   - PreToolUse `Edit|Write|MultiEdit|NotebookEdit`: guarda-producao (5)
+   - PreToolUse `Edit|Write|MultiEdit|NotebookEdit`: guarda-producao, guarda-sistema (5)
    - PreToolUse e PostToolUse `AskUserQuestion`: botao-ok (5), o "botão registra" (item 14)
    - PostToolUse `Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell`, StopFailure e SessionEnd: registro (5). Grava no
      diário do projeto o que mudou; `KIT_REGISTRO=0` desliga. Só pastas de desenvolvimento.
