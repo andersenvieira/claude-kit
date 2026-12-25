@@ -42,7 +42,10 @@ Em automações sem perguntas (`--nao-interativo`) ou simulação direta (`--sim
 
 ## Como o time trabalha (5.0)
 - **Modos**, ligados por uma frase do dono: "modo reunião" (só opina, nada muda), "modo novo" (funcionalidade nova, com plano),
-  "modo dev" (execução) e "modo debug" (causa antes da correção). Sai com "sair do modo". Detalhe na skill `modos`.
+  "modo dev" (execução) e "modo debug" (causa antes da correção). Sai com "sair do modo". Conversa que começa sem destino
+  recebe um menu por botão (desenvolvimento novo, correção, suporte ou infraestrutura, ideia ou estudo). Detalhe na skill `modos`.
+- **Caixa de ideias** com análise sob demanda (skill `caixa-de-ideias`) e **agente novo por entrevista** (skill `novo-agente`).
+- **Manual da máquina**: antes de propor software para o servidor, o time lê `~/docs/maquina/`, se existir.
 - **Agentes**: `analista`, `arquiteto`, `dev`, `qa`, `revisor-seg`, `devops`, `investigador` e `fiscal` (confere, só lendo, que nenhum
   agente tocou produção ou banco real). Modelo e esforço de cada um: `kit/MODELOS.md`.
 - **Identidade visual única**: a skill `frontend` manda ler `skills/frontend/guia-design.md` (botão, menu e tokens).

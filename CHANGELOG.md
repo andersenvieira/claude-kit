@@ -10,6 +10,13 @@ identidade visual só. Nenhum hook de segurança mudou de comportamento.
 - Pergunta de ok: antes do botão, o resumo termina com "Recomendo aprovar" ou "Recomendo não aprovar" e o motivo.
 - Modos, ligados por uma frase: "modo reunião" (só opina, nada muda), "modo novo" (funcionalidade nova, com plano antes),
   "modo dev" (execução) e "modo debug" (causa antes da correção). Sai com "sair do modo". Skill nova `modos`.
+- Menu de início: conversa que começa sem destino recebe quatro botões (desenvolvimento novo; correção ou debug; suporte ou
+  infraestrutura; ideia ou estudo). Suporte ou infraestrutura e ideia ou estudo abrem mais dois botões. Cada caminho abre o modo
+  certo e é conduzido passo a passo. São quatro botões porque a ferramenta de perguntas aceita até quatro opções.
+- Caixa de ideias com análise sob demanda (skill nova `caixa-de-ideias`): cada ideia recebe "pode", "ajuste" ou "não pode",
+  com o motivo; o que sai da caixa vai para um arquivo à parte, e nada é apagado. A triagem deixa de esperar a semana.
+- Agente novo por entrevista (skill nova `novo-agente`): quatro perguntas por botão (acesso, peso do trabalho, quem confere,
+  onde vale), rascunho em `docs/agentes/` e instalação só com o botão `Ok: agente`.
 - Menos pergunta à toa: o time pergunta no que a segurança exige, no planejamento ou quando duas leituras mudam o trabalho; no
   resto segue o recomendado e conta no fim. Mensagem no meio do trabalho: pergunta é respondida na hora, ajuste vai para o
   agente que está rodando, ideia nova vai para a caixa de ideias.
@@ -37,6 +44,9 @@ identidade visual só. Nenhum hook de segurança mudou de comportamento.
   manda ler o guia de design comum, `skills/frontend/guia-design.md`, que nasce com as seções e o conteúdo "a definir": quem
   preenche é o dono, com o agente de visual. Desvio do guia só com motivo escrito em `docs/design.md` do projeto; o `qa` reprova sem ele.
   A lista de marcas de "cara de IA" cresceu (fileira de cartões iguais, três cartões com ícone, quatro números grandes no topo).
+- Manual da máquina: antes de propor software para o servidor, o time lê `~/docs/maquina/` (`TEM_OU_NAO_TEM.md` e
+  `REGRA_PARA_O_KIT.md`), se existir. O kit só aponta para a pasta; o manual é de cada máquina e não vem no kit.
+- Sistema novo é desenhado para web, Android e Apple desde o início: regra e dados numa API só, tela por plataforma.
 - Teste com função: cada teste novo cobre um risco real da mudança; sem bateria repetida e sem teste que nunca falharia. O `qa`
   aponta teste sem função para tirar.
 - Fato conferido: versão, preço, lei e API vêm da fonte oficial, com endereço e data; sem conferir, o texto diz "não verificado".
@@ -63,7 +73,8 @@ code.claude.com/docs/en/interactive-mode, lida em 25/12/2026. A página não cit
 
 **Limites conhecidos**
 - O guia de design ainda não tem valores: até o dono preencher, vale a identidade que cada projeto já tem.
-- Os modos são regra de texto, sem hook: depois de compactar a conversa, o modo precisa ser dito de novo.
+- Os modos e o menu são regra de texto, sem hook: depois de compactar a conversa, o modo precisa ser dito de novo.
+- O limite de quatro opções por pergunta não está na página pública da ferramenta: é o que a ferramenta aceita hoje.
 - O `fiscal` lê as transcrições dos agentes; o caminho delas é o que foi visto no Claude Code atual e pode mudar de versão.
 - Ficam para a próxima versão: comandos de retomar, começar, anotar e buscar, o menu e `~/docs` como projeto.
 - Não testado em Windows real.
