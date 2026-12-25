@@ -20,7 +20,8 @@ Objetivo: o dono reconhecer e aprovar O QUE será feito antes de qualquer códig
    - Depende do cliente: veja "Cliente" abaixo.
 4. **2–3 caminhos só quando houver escolha real**, com o custo e o risco de cada um em uma linha e a recomendação à frente.
    Corte o que não serve ao objetivo.
-5. **Desenho curto:** arquivos, fluxo de dados, erros, como testar. Se toca login, permissão, dado externo,
+5. **Desenho curto:** arquivos, fluxo de dados, erros, como testar. Sistema novo: diga onde roda (web, Android, Apple) e mantenha a regra e os
+   dados numa API só, para a segunda plataforma não refazer a primeira; comece pela web responsiva, salvo motivo para aplicativo de loja. Se toca login, permissão, dado externo,
    pagamento ou servidor: 2–3 linhas de risco (dado sensível, quem acessa, pior caso) dentro do próprio desenho.
 6. **Um documento:** crie a frente com `kit frente <nome> <resumo>` e grave `docs/plano-<nome>.md` com o desenho, as suposições em aberto e tarefas pequenas (arquivos,
    critério de aceite, teste, dono: `dev` ou gerente). Sem spec separada; o desenho não se repete no chat.
@@ -33,5 +34,5 @@ Não escreva mensagem para o cliente; o dono faz essa ponte. Não trave: siga co
 suposição, anote no plano em "Suposições em aberto" e corrija quando o dono trouxer a resposta.
 
 Pressionar a ideia mais a fundo antes do plano: skill `requisitos`.
-Ideia fora do pedido atual: 1 linha em `~/docs/ideias/CAIXA.md`. Na triagem semanal, só vira plano o que tem problema medido, tira algo equivalente e é testado por 2 semanas.
+Ideia fora do pedido atual: 1 linha em `~/docs/ideias/CAIXA.md`; a análise é sob demanda (skill `caixa-de-ideias`).
 Sinais de erro: escrever código antes do ok; listar opções sem recomendar; plano com "TBD"; travar esperando o cliente.

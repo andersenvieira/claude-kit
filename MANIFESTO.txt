@@ -15,6 +15,7 @@ agents/qa.md agents/qa.md
 agents/revisor-seg.md agents/revisor-seg.md
 
 # Skills
+skills/caixa-de-ideias/SKILL.md skills/caixa-de-ideias/SKILL.md
 skills/depuracao/SKILL.md skills/depuracao/SKILL.md
 skills/desenvolvimento/SKILL.md skills/desenvolvimento/SKILL.md
 skills/engenharia-segura/SKILL.md skills/engenharia-segura/SKILL.md
@@ -32,6 +33,7 @@ skills/kit-planejar/SKILL.md skills/kit-planejar/SKILL.md
 skills/kit-projetos/SKILL.md skills/kit-projetos/SKILL.md
 skills/kit-revisar/SKILL.md skills/kit-revisar/SKILL.md
 skills/modos/SKILL.md skills/modos/SKILL.md
+skills/novo-agente/SKILL.md skills/novo-agente/SKILL.md
 skills/pentest-professor/SKILL.md skills/pentest-professor/SKILL.md
 skills/pentest-professor/camadas-e-metodologia.md skills/pentest-professor/camadas-e-metodologia.md
 skills/pentest-professor/laboratorio.md skills/pentest-professor/laboratorio.md
