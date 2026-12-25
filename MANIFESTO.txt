@@ -9,6 +9,7 @@ agents/analista.md agents/analista.md
 agents/arquiteto.md agents/arquiteto.md
 agents/dev.md agents/dev.md
 agents/devops.md agents/devops.md
+agents/fiscal.md agents/fiscal.md
 agents/investigador.md agents/investigador.md
 agents/qa.md agents/qa.md
 agents/revisor-seg.md agents/revisor-seg.md
@@ -19,6 +20,7 @@ skills/desenvolvimento/SKILL.md skills/desenvolvimento/SKILL.md
 skills/engenharia-segura/SKILL.md skills/engenharia-segura/SKILL.md
 skills/ficha-ferramenta/SKILL.md skills/ficha-ferramenta/SKILL.md
 skills/frontend/SKILL.md skills/frontend/SKILL.md
+skills/frontend/guia-design.md skills/frontend/guia-design.md
 skills/incidente/SKILL.md skills/incidente/SKILL.md
 skills/kit-atualizar/SKILL.md skills/kit-atualizar/SKILL.md
 skills/kit-coletar/SKILL.md skills/kit-coletar/SKILL.md
@@ -29,6 +31,7 @@ skills/kit-perfil/SKILL.md skills/kit-perfil/SKILL.md
 skills/kit-planejar/SKILL.md skills/kit-planejar/SKILL.md
 skills/kit-projetos/SKILL.md skills/kit-projetos/SKILL.md
 skills/kit-revisar/SKILL.md skills/kit-revisar/SKILL.md
+skills/modos/SKILL.md skills/modos/SKILL.md
 skills/pentest-professor/SKILL.md skills/pentest-professor/SKILL.md
 skills/pentest-professor/camadas-e-metodologia.md skills/pentest-professor/camadas-e-metodologia.md
 skills/pentest-professor/laboratorio.md skills/pentest-professor/laboratorio.md
@@ -59,6 +62,7 @@ hooks/situacao-em-dia.py hooks/situacao-em-dia.py
 # Comandos e apoio (kit)
 kit/COMANDOS.md kit/COMANDOS.md
 kit/GLOSSARIO.md kit/GLOSSARIO.md
+kit/MODELOS.md kit/MODELOS.md
 kit/coletar.py kit/coletar.py
 kit/kit.py kit/kit.py
 kit/kit_diario.py kit/kit_diario.py

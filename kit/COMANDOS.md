@@ -1,5 +1,7 @@
 # Comandos do kit
 
+Modelo e esforço de cada agente, e como dividir tarefa grande: `MODELOS.md`, nesta pasta. Modos de trabalho: skill `modos`.
+
 Você não precisa digitar nada: fale do projeto pelo nome ("como está o meuprojeto?") e o Claude usa isto sozinho.
 A tabela serve para conferir o que ele está fazendo, ou para rodar na mão se quiser.
 
