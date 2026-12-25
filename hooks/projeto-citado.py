@@ -2,7 +2,7 @@
 """UserPromptSubmit: quando o pedido cita um projeto (nome da pasta ou apelido), acrescenta UMA linha
 curta (até 350 caracteres) com onde ele fica, onde parou e onde está o "Falta" de uma frente, e grava o evento
 `pedido` no diário do projeto (kit_diario; só com pasta de desenvolvimento; o texto do pedido só entra se o
-config.json tiver "diario_pedido_texto": true). Se a sessão já trabalha em A e a fala cita B, avisa para anotar em B.
+config.json tiver "diario_pedido_texto": true). Se a sessão já trabalha em A e a fala cita B, avisa para não trocar de projeto sem o dono pedir.
 Texto que não é do dono (mensagem de outro agente, aviso do sistema) não gera nada.
 Não cita projeto nenhum: não acrescenta nada. Custo: zero token de modelo; só lê arquivos pequenos.
 Precisa da pasta kit/ do kit ao lado da pasta hooks/ (~/.claude/kit)."""
@@ -74,8 +74,8 @@ def main():
     try:
         registrar_pedidos(achados, texto, sessao, cfg)
         atual = projeto_da_sessao(lista, dados.get("cwd"), sessao) if achados else ""
-        linhas += [f"[kit] Sessão em {atual}; assunto de {p['nome']}: anote com `kit anotar {p['nome']}`; "
-                   "troque só se o dono pedir." for p, _ in achados if atual and p["nome"] != atual]
+        linhas += [f"[kit] Sessão em {atual}; assunto de {p['nome']}: responda sem trocar de pasta; "
+                   "se ficar trabalho para depois, anote 1 linha na situação dele. Troque só se o dono pedir." for p, _ in achados if atual and p["nome"] != atual]
     except Exception:
         pass  # o diário nunca atrapalha o pedido
     if not linhas:

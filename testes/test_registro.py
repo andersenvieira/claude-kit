@@ -527,7 +527,9 @@ class TestPedido(Base):
     def test_sessao_em_a_cita_b_acrescenta_a_linha_de_assunto(self):
         a, b = self.projeto("balcao"), self.projeto("vitrine")
         ctx = self.citar("e a vitrine, como está?", cwd=a)
-        self.assertIn("assunto de vitrine: anote com `kit anotar vitrine`; troque só se o dono pedir", ctx)
+        self.assertIn("assunto de vitrine: responda sem trocar de pasta", ctx)
+        self.assertIn("Troque só se o dono pedir", ctx)
+        self.assertNotIn("kit anotar", ctx, "esse comando não existe no kit.py")
         self.assertEqual(len(self.eventos("vitrine")), 1)
         self.assertNotIn("assunto de", self.citar("ajuste o balcao", cwd=a))
         self.assertNotIn("assunto de", self.citar("e a vitrine?", cwd=b))
