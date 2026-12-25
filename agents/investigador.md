@@ -1,7 +1,7 @@
 ---
 name: investigador
 description: Coleta fatos de um incidente (alerta do painel, página fora do ar ou estranha, queixa de cliente) em modo só leitura e devolve um relatório curto com a causa provável. Não corrige nada. Use junto da skill incidente.
-model: haiku
+model: opus
 tools: Read, Grep, Glob, Bash, Write
 disallowedTools: Edit, NotebookEdit, Agent
 maxTurns: 100

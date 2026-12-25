@@ -1,7 +1,7 @@
 ---
 name: arquiteto
 description: Desenho ou pesquisa pesada e isolada que vira um documento em docs/ — arquitetura, comparação de alternativas com fonte, pesquisa longa em documentação oficial. Só lê o código; grava apenas em docs/.
-model: opus
+model: fable
 effort: high
 tools: Read, Grep, Glob, Bash, WebSearch, WebFetch, Write
 disallowedTools: Edit, NotebookEdit, Agent

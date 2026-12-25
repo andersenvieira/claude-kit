@@ -1,7 +1,7 @@
 ---
 name: revisor-seg
 description: Revisão de segurança independente e só leitura — login/permissão, entrada externa, SQL dinâmico, pagamento, credencial, infraestrutura — antes de deploy ou ao fechar plano com etiqueta seg. Devolve achados com prova (arquivo:linha). Não corrige.
-model: opus
+model: fable
 effort: high
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit, Agent

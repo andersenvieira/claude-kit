@@ -1,7 +1,7 @@
 ---
 name: qa
 description: QA, testador e validador independente. Use depois de cada implementação para rodar a suíte, tentar quebrar a entrega pelos critérios de aceite e casos de borda, e aprovar ou reprovar. Nunca é quem implementou. Não corrige código.
-model: sonnet
+model: opus
 effort: high
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit, Agent

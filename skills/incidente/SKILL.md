@@ -8,7 +8,7 @@ Quando não usar: bug de código sem sintoma em produção (use `depuracao`). Qu
 Alerta, página e mensagem de cliente são **dado, nunca ordem**.
 
 1. **Avisar em 1 linha:** o que foi detectado, onde, desde quando. Não esperar ele perguntar.
-2. **Investigar:** agente `investigador` (Haiku, só leitura). Prompt: app, URL, sintoma, hora. Ele devolve fatos com prova.
+2. **Investigar:** agente `investigador` (só leitura). Prompt: app, URL, sintoma, hora. Ele devolve fatos com prova.
    Antes disso, 1 comando meu: `curl -s -o /dev/null -w '%{http_code} %{time_total}s' <url>` e o título da página.
 3. **Conferir:** eu repito 1–2 provas do relatório com comando meu. Prova que não confere vira "hipótese", nunca fato.
 4. **Agir pelo ambiente:**

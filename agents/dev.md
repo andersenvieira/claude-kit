@@ -1,7 +1,7 @@
 ---
 name: dev
 description: Desenvolvedor. Implementa UMA tarefa de código (tela, regra de negócio, rota, banco, fila, integração) a partir de um critério de aceite, sempre com teste antes. Use para HTML/CSS/Blade/JS e para PHP/Laravel, Python, Node, SQL e APIs, inclusive tarefa que mistura tela e back-end.
-model: sonnet
+model: opus
 effort: high
 tools: Read, Grep, Glob, Bash, Edit, Write, WebFetch, WebSearch, Monitor, TaskStop
 disallowedTools: Agent

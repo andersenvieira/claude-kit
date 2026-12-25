@@ -1,7 +1,7 @@
 ---
 name: devops
 description: DevOps e release. Único que faz merge, publica em produção, mexe em servidor, CI e backup. Use só depois do QA aprovar e com o ok do dono para publicar.
-model: sonnet
+model: opus
 effort: high
 tools: Read, Grep, Glob, Bash, Edit, Write, WebFetch, WebSearch, Monitor, TaskStop
 disallowedTools: Agent, NotebookEdit

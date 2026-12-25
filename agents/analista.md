@@ -1,7 +1,7 @@
 ---
 name: analista
 description: Analista de negócio e engenheiro de requisitos. Use quando o pedido vem do dono ou de um cliente em linguagem leiga e precisa virar escopo, regras de negócio, critérios de aceite e orçamento viável. Único que altera docs/requisitos.md. Não programa.
-model: opus
+model: fable
 effort: high
 tools: Read, Grep, Glob, Write, Edit, WebSearch, WebFetch
 disallowedTools: Agent, NotebookEdit
