@@ -33,7 +33,10 @@ sys.path.insert(0, str(AQUI.parent / "kit"))
 
 SO_LEITURA = ("qa", "revisor-seg", "investigador", "fiscal")
 RAIZES_SISTEMA = ("/etc", "/opt", "/srv", "/boot", "/root", "/usr/local", "/var/spool/cron", "/lib/systemd", "/usr/lib/systemd")
-PASTAS_DO_CLAUDE = ("agents", "skills", "rules", "commands", "CLAUDE.md")
+# Dentro da pasta do Claude (~/.claude, ~/.claude-*, CLAUDE_CONFIG_DIR) tudo é do time e das regras (settings, hooks, agents,
+# skills, rules, kit...), menos o que o próprio Claude Code e o kit gravam no uso normal:
+LIVRES_DO_CLAUDE = {"state", "projects", "todos", "shell-snapshots", "statsig", "logs", "debug", "cache", "plans", "session-env",
+                    "file-history", "paste-cache", "ide", "telemetry", "history.jsonl", "memory"}
 SUFIXOS_TESTE = ("_test", "_testing", "_dev", "_staging")
 PREFIXOS = ("env", "time", "nohup", "nice", "ionice", "command", "exec", "setsid", "stdbuf", "timeout", "xargs")
 OPCAO_COM_VALOR = ("-s", "-k", "-u", "-I", "-L", "-P", "-n", "-c", "-C", "-S")
@@ -164,18 +167,44 @@ def raizes_sistema():
     return [Path(r) for r in RAIZES_SISTEMA]
 
 
-def pastas_do_claude():
-    bases = {Path.home() / ".claude"}
+def bases_do_claude():
+    casa = Path.home()
+    bases = {casa / ".claude"}
+    try:
+        bases |= {p for p in casa.glob(".claude*") if p.is_dir()}  # ~/.claude-conta2 e afins
+    except OSError:
+        pass
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         bases.add(Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser())
     achadas = set()
     for b in bases:
-        for nome in PASTAS_DO_CLAUDE:
-            try:
-                achadas.add((b / nome).resolve())
-            except (OSError, RuntimeError):
-                pass
+        try:
+            achadas.add(b.resolve())
+        except (OSError, RuntimeError):
+            pass
     return achadas
+
+
+def arquivos_de_regra():
+    """Fora da pasta do Claude, o que também decide o que as guardas deixam passar: ~/.claude.json e o config do kit."""
+    casa, saida = Path.home(), []
+    for p in (casa / ".claude.json", casa / ".config" / "kit", os.environ.get("KIT_CONFIG")):
+        try:
+            if p:
+                saida.append(Path(p).expanduser().resolve())
+        except (OSError, RuntimeError):
+            pass
+    return saida
+
+
+def no_claude(p):
+    """O caminho é do time ou das regras do Claude (a pasta inteira, settings, hooks, agents...) ou do config do kit?"""
+    for b in bases_do_claude():
+        if p == b:
+            return True
+        if dentro(p, b) and p.relative_to(b).parts[0] not in LIVRES_DO_CLAUDE:
+            return True
+    return em_alguma(p, arquivos_de_regra())
 
 
 def areas_temporarias(dados):
@@ -1092,7 +1121,7 @@ class Analise:
 def motivo_de_caminho(p, verbo, recursivo, livres, prod):
     if em_alguma(p, raizes_sistema()):
         return f"`{verbo}` grava em pasta do sistema ({p})"
-    if em_alguma(p, pastas_do_claude()):
+    if no_claude(p):
         return f"`{verbo}` muda o time ou as regras do Claude ({p})"
     if prod and gp.em_producao(str(p), prod, None, gp.nomes_de_staging()):  # inclusive depois de `cd` relativo
         return f"`{verbo}` grava na produção ({p})"

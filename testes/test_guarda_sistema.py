@@ -262,6 +262,9 @@ class TestReplayDoQa(Base):
     def test_falha4_cp_t_codigo_por_heredoc_at_e_systemd_run(self):
         self.conferir_falha("4")
 
+    def test_falha5_settings_hooks_e_pasta_inteira_do_claude(self):
+        self.conferir_falha("5")
+
     def test_falha_leve_g_baixa_e_roda(self):
         self.conferir_falha("G")
 
