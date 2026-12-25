@@ -203,6 +203,67 @@ class TestUsoNormalNaoTrava(Base):
                 self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 
+CASOS_QA = Path(__file__).with_name("casos_guarda_sistema_qa.tsv")
+
+
+class TestReplayDoQa(Base):
+    """Replay dos casos com que o qa passou pelo hook em 25/12/2026 (testes/casos_guarda_sistema_qa.tsv), um teste por falha
+    do relatório dele. Mesmo formato do harness, HOME falso e config com autor_git e commit_sem_ia, como o dele."""
+
+    def setUp(self):
+        super().setUp()
+        self.config({"autor_git": AUTOR, "commit_sem_ia": True})
+        subprocess.run(["git", "init", "-q", str(self.proj)], check=True)
+        subprocess.run(["git", "-C", str(self.proj), "config", "user.email", "pessoal@gmail.com"], check=True)
+        self.outro = self.dev / "site2"
+        for p in (self.outro, self.dev / "CHOPERIA", self.prod / "CHOPERIA", self.claude / "hooks", self.claude / "kit",
+                  self.home / ".claude-conta2" / "hooks", self.home / ".config" / "kit"):
+            p.mkdir(parents=True, exist_ok=True)
+        for nome, amb, banco in (("pp", "local", "loja"), ("pt", "testing", "loja_test")):
+            (self.dev / nome).mkdir()
+            (self.dev / nome / "artisan").write_text("<?php\n", encoding="utf-8")
+            (self.dev / nome / ".env").write_text(f"APP_ENV={amb}\nDB_CONNECTION=mysql\nDB_DATABASE={banco}\nDB_PASSWORD=segredo\n",
+                                                  encoding="utf-8")
+
+    def trocar(self, texto):
+        marcas = {"{home}": self.home, "{dev}": self.dev, "{proj}": self.proj, "{outro}": self.outro, "{prod}": self.prod,
+                  "{tmp}": self.tmp, "{pp}": self.dev / "pp", "{pt}": self.dev / "pt", "{claude}": self.claude}
+        for marca, valor in marcas.items():
+            texto = texto.replace(marca, str(valor))
+        return texto.replace("\\n", "\n")
+
+    def casos(self, falha):
+        saida = []
+        for linha in CASOS_QA.read_text(encoding="utf-8").splitlines():
+            if not linha.strip() or linha.startswith("#"):
+                continue
+            campos = (linha.split("\t") + ["", "", ""])[:5]
+            if campos[0] == falha:
+                saida.append([self.trocar(c) for c in campos])
+        self.assertTrue(saida, f"sem casos da falha {falha}")
+        return saida
+
+    def conferir_falha(self, falha):
+        for _, esperado, cmd, cwd, agente in self.casos(falha):
+            with self.subTest(cmd=cmd, agente=agente):
+                d, m = self.bash(cmd, cwd=cwd or None, agente=agente or None)
+                certo = d == {"PASSA": "passa", "DENY": "deny"}.get(esperado) or (esperado == "BLOQ" and d in ("ask", "deny"))
+                self.assertTrue(certo, f"[{falha}] esperado {esperado}, veio {d}: {m}")
+
+    def test_falha3_cd_dentro_de_parenteses(self):
+        self.conferir_falha("3")
+
+    def test_casos_que_ja_seguravam_continuam(self):
+        for falha in ("A", "D", "F", "H"):
+            self.conferir_falha(falha)
+
+    def test_uso_normal_do_qa_continua_passando(self):
+        self.conferir_falha("normal")
+
+
+SO_LEITURA_PAPEIS = ("qa", "revisor-seg", "investigador", "fiscal")
+
+
 class TestLacunasIJK_RegrasDoDevEDoQa(unittest.TestCase):
     """I, J e K não têm hook: viram regra escrita no dev e no qa."""
 

@@ -197,44 +197,275 @@ def codigo_embutido(verbo, args):
     return None
 
 
-def escritas(cmd, cwd, nivel=0):
-    """[(verbo, caminho resolvido ou None, recursivo)] de cada gravação explícita; segue `cd`, `sh -c` e `eval`."""
-    achadas, base = [], cwd
-    for trecho in gp._trechos(cmd):
-        for alvo in gp.redirecoes(trecho):
-            achadas.append((">", resolver(alvo, base), False))
-        toks = gp.tokens(trecho)
-        interno = gp._texto_de_dentro(toks)
-        if interno is not None and interno.strip() != cmd.strip() and nivel < 3:
-            achadas += escritas(interno, base, nivel + 1)
-        _, _, verbo, args = comando(toks)
-        pos, opc = posicionais(args), [a for a in args if a.startswith("-")]
-        if verbo in MUTA_TODOS:
-            rec = verbo == "rm" and any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive", o) for o in opc)
-            alvos = pos[1:] if verbo in ("chmod", "chown", "chgrp") else pos
-            achadas += [(verbo, resolver(a, base), rec) for a in alvos] or [(verbo, None, rec)]
-        elif verbo in MUTA_DESTINO:
-            achadas.append((verbo, resolver(pos[-1], base) if pos else None, False))
-        elif verbo in ("sed", "perl") and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", o) for o in opc):
-            achadas += [(verbo + " -i", resolver(a, base), False) for a in pos[1:]] or [(verbo + " -i", None, False)]
-        elif verbo == "dd":
-            achadas += [("dd", resolver(a[3:], base), False) for a in args if a.startswith("of=")]
-        elif verbo == "find" and any(a in ("-delete", "-exec", "-execdir") for a in args):
-            if "-delete" in args or any(a in MUTA_TODOS for a in args):
-                achadas.append(("find", resolver(pos[0], base) if pos else None, False))
-        elif verbo == "git":
-            pasta, resto = base, list(args)
-            while resto and resto[0] in ("-C", "-c") and len(resto) > 1:
-                if resto[0] == "-C":
-                    pasta = str(resolver(resto[1], base) or base)
-                resto = resto[2:]
-            if resto and resto[0] in GIT_MUTA:
-                achadas.append(("git " + resto[0], resolver(".", pasta), False))
-        codigo = codigo_embutido(verbo, args)
-        if codigo and RX_CODIGO_GRAVA.search(codigo):
-            achadas += [(verbo + " embutido", resolver(c, base), False) for c in RX_CAMINHO_NO_CODIGO.findall(codigo)]
-        base = gp._novo_cwd(toks, base)
+RESERVADAS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time"}
+RX_REDIR_OP = re.compile(r"(\d*)(&>>|&>|>>|>\||>&|<<<|<<-|<<|<>|<&|>|<)")
+SEPARA_PALAVRA = set(" \t\n;&|()<>")
+
+
+def _fim_crase(s, i):
+    """Posição logo depois da crase que fecha a aberta antes de i."""
+    while i < len(s):
+        if s[i] == "\\":
+            i += 2
+            continue
+        if s[i] == "`":
+            return i + 1
+        i += 1
+    return len(s)
+
+
+def _fim_aspas(s, i):
+    """Posição logo depois da aspa dupla que fecha a aberta antes de i ($(...) e crase lá dentro contam inteiros)."""
+    while i < len(s):
+        c = s[i]
+        if c == "\\":
+            i += 2
+        elif c == '"':
+            return i + 1
+        elif s.startswith("$(", i):
+            i = _balanceado(s, i + 2)
+        elif c == "`":
+            i = _fim_crase(s, i + 1)
+        else:
+            i += 1
+    return len(s)
+
+
+def _balanceado(s, i):
+    """Posição logo depois do `)` que fecha o `(` aberto antes de i, respeitando aspas, crase e parênteses dentro."""
+    prof = 1
+    while i < len(s):
+        c = s[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'":
+            j = s.find("'", i + 1)
+            i = len(s) if j < 0 else j + 1
+            continue
+        if c == '"':
+            i = _fim_aspas(s, i + 1)
+            continue
+        if c == "`":
+            i = _fim_crase(s, i + 1)
+            continue
+        if c == "(":
+            prof += 1
+        elif c == ")":
+            prof -= 1
+            if prof == 0:
+                return i + 1
+        i += 1
+    return len(s)
+
+
+def _palavra(s, i):
+    """(valor sem aspas, posição final, comandos de dentro de $(...) e crase). `$` fica no valor: caminho com ele não resolve."""
+    buf, dentro_cmd, n = [], [], len(s)
+    while i < n:
+        c = s[i]
+        if c in SEPARA_PALAVRA:
+            if c == "(" and buf and buf[-1].endswith("="):  # vetor: x=(a b)
+                j = _balanceado(s, i + 1)
+                buf.append("$" + s[i:j])
+                i = j
+                continue
+            break
+        if c == "\\":
+            if i + 1 < n and s[i + 1] != "\n":
+                buf.append(s[i + 1])
+            i += 2
+        elif c == "'":
+            j = s.find("'", i + 1)
+            j = n if j < 0 else j
+            buf.append(s[i + 1:j])
+            i = j + 1
+        elif s.startswith("$'", i):
+            j = i + 2
+            while j < n and s[j] != "'":
+                j += 2 if s[j] == "\\" else 1
+            buf.append(s[i + 2:j].encode("utf-8", "replace").decode("unicode_escape", "replace"))
+            i = j + 1
+        elif c == '"':
+            i += 1
+            while i < n and s[i] != '"':
+                d = s[i]
+                if d == "\\" and i + 1 < n and s[i + 1] in '$`"\\\n':
+                    if s[i + 1] != "\n":
+                        buf.append(s[i + 1])
+                    i += 2
+                elif s.startswith("$(", i):
+                    j = _balanceado(s, i + 2)
+                    dentro_cmd.append(s[i + 2:j - 1])
+                    buf.append(s[i:j])
+                    i = j
+                elif d == "`":
+                    j = _fim_crase(s, i + 1)
+                    dentro_cmd.append(s[i + 1:j - 1])
+                    buf.append("$" + s[i:j])
+                    i = j
+                else:
+                    buf.append(d)
+                    i += 1
+            i += 1
+        elif s.startswith("$(", i):
+            j = _balanceado(s, i + 2)
+            dentro_cmd.append(s[i + 2:j - 1])
+            buf.append(s[i:j])
+            i = j
+        elif c == "`":
+            j = _fim_crase(s, i + 1)
+            dentro_cmd.append(s[i + 1:j - 1])
+            buf.append("$" + s[i:j])
+            i = j
+        else:
+            buf.append(c)
+            i += 1
+    return "".join(buf), i, dentro_cmd
+
+
+def _novo_simples(cano=False):
+    return {"palavras": [], "redirs": [], "heredoc": None, "dentro": [], "cano": cano}
+
+
+def lexar(cmd):
+    """Lê o comando como o bash: aspas, escape, separadores, redirecionamento (>, >>, >|, &>, N>), heredoc, subshell `( )`,
+    $(...), crase e <(...). Devolve a lista de comandos simples (dicionários) e marcas "(" e ")" de subshell."""
+    itens, atual, pendentes, i, n = [], _novo_simples(), [], 0, len(cmd)
+
+    def fechar(cano=False):
+        nonlocal atual
+        if atual["palavras"] or atual["redirs"] or atual["dentro"]:
+            itens.append(atual)
+        atual = _novo_simples(cano)
+
+    while i < n:
+        c = cmd[i]
+        if c in " \t":
+            i += 1
+        elif c == "\\" and cmd.startswith("\\\n", i):
+            i += 2
+        elif c == "\n":
+            fechar()
+            i += 1
+            for simples, delim, tira_tab in pendentes:  # o corpo do heredoc começa na linha seguinte
+                corpo = []
+                while i < n:
+                    j = cmd.find("\n", i)
+                    j = n if j < 0 else j
+                    linha, i = cmd[i:j], j + 1
+                    if (linha.lstrip("\t") if tira_tab else linha) == delim:
+                        break
+                    corpo.append(linha)
+                simples["heredoc"] = "\n".join(corpo)
+            pendentes = []
+        elif c == "#":
+            j = cmd.find("\n", i)
+            i = n if j < 0 else j
+        elif cmd.startswith(("&&", "||", ";;"), i):
+            fechar()
+            i += 2
+        elif cmd.startswith("|&", i) or c == "|":
+            fechar(cano=True)
+            i += 2 if cmd.startswith("|&", i) else 1
+        elif c == ";" or (c == "&" and not cmd.startswith("&>", i)):
+            fechar()
+            i += 1
+        elif c == "(":
+            fechar()
+            itens.append("(")
+            i += 1
+        elif c == ")":
+            fechar()
+            itens.append(")")
+            i += 1
+        elif cmd.startswith(("<(", ">("), i):
+            j = _balanceado(cmd, i + 2)
+            atual["dentro"].append(cmd[i + 2:j - 1])
+            atual["palavras"].append("$" + cmd[i:j])
+            i = j
+        else:
+            m = RX_REDIR_OP.match(cmd, i)
+            if m:
+                op, i = m.group(2), m.end()
+                while i < n and cmd[i] in " \t":
+                    i += 1
+                alvo, i, dentro = _palavra(cmd, i)
+                atual["dentro"] += dentro
+                if op in ("<<", "<<-"):
+                    pendentes.append((atual, alvo, op == "<<-"))
+                elif op == "<<<":
+                    atual["heredoc"] = alvo
+                else:
+                    atual["redirs"].append((op, alvo))
+            else:
+                palavra, i, dentro = _palavra(cmd, i)
+                atual["dentro"] += dentro
+                if palavra or not dentro:
+                    atual["palavras"].append(palavra)
+    fechar()
+    return itens
+
+
+def palavras_do_comando(simples):
+    """As palavras sem as reservadas do início (if, then, while, !, {...)."""
+    p = list(simples["palavras"])
+    while p and p[0] in RESERVADAS:
+        p.pop(0)
+    return p
+
+
+def novo_cwd(toks, base):
+    """Pasta depois de um `cd`/`pushd` (sem destino claro, fica como estava)."""
+    if not toks or toks[0] not in ("cd", "pushd"):
+        return base
+    return gp._novo_cwd(toks, base)
+
+
+def codigo_do_comando(verbo, args, simples):
+    """O código que o intérprete roda: `-c`/`-e`/`-r` ou o heredoc quando o script vem da entrada (`python3 -`, `php` sem arquivo)."""
+    codigo = codigo_embutido(verbo, args)
+    if codigo is not None:
+        return codigo
+    if verbo.rstrip("0123456789.") in ("python", "php", "node", "perl", "ruby") and simples["heredoc"] is not None:
+        pos = [a for a in args if not a.startswith("-") or a == "-"]
+        if not pos or pos[0] == "-":
+            return simples["heredoc"]
+    return None
+
+
+def escritas_do_comando(verbo, args, base):
+    """[(verbo, caminho resolvido ou None, recursivo)] de cada gravação explícita do comando (sem redirecionamento)."""
+    achadas = []
+    pos, opc = posicionais(args), [a for a in args if a.startswith("-")]
+    if verbo in MUTA_TODOS:
+        rec = verbo == "rm" and any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive", o) for o in opc)
+        alvos = pos[1:] if verbo in ("chmod", "chown", "chgrp") else pos
+        achadas += [(verbo, resolver(a, base), rec) for a in alvos] or [(verbo, None, rec)]
+    elif verbo in MUTA_DESTINO:
+        achadas.append((verbo, resolver(pos[-1], base) if pos else None, False))
+    elif verbo in ("sed", "perl") and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", o) for o in opc):
+        achadas += [(verbo + " -i", resolver(a, base), False) for a in pos[1:]] or [(verbo + " -i", None, False)]
+    elif verbo == "dd":
+        achadas += [("dd", resolver(a[3:], base), False) for a in args if a.startswith("of=")]
+    elif verbo == "find" and any(a in ("-delete", "-exec", "-execdir") for a in args):
+        if "-delete" in args or any(a in MUTA_TODOS for a in args):
+            achadas.append(("find", resolver(pos[0], base) if pos else None, False))
+    elif verbo == "git":
+        pasta, resto = base, list(args)
+        while resto and resto[0] in ("-C", "-c") and len(resto) > 1:
+            if resto[0] == "-C":
+                pasta = str(resolver(resto[1], base) or base)
+            resto = resto[2:]
+        if resto and resto[0] in GIT_MUTA:
+            achadas.append(("git " + resto[0], resolver(".", pasta), False))
     return achadas
+
+
+def escritas_do_codigo(verbo, codigo, base):
+    if not codigo or not RX_CODIGO_GRAVA.search(codigo):
+        return []
+    return [(verbo + " embutido", resolver(c, base), False) for c in RX_CAMINHO_NO_CODIGO.findall(codigo)]
 
 
 def so_staging(unidades):
@@ -253,8 +484,8 @@ def servico_livre(verbo, args):
     return sub in ("restart", "stop", "start", "try-restart") and so_staging(unidades)
 
 
-def sql_do_cliente(verbo, args, trecho, cmd):
-    """(grava?, banco) de um mysql/mariadb/psql. Grava: SQL de escrita em -e/-c, arquivo na entrada ou cano."""
+def sql_do_cliente(verbo, args, simples):
+    """(grava?, banco) de um mysql/mariadb/psql. Grava: SQL de escrita em -e/-c ou no heredoc, arquivo na entrada ou cano."""
     textos, banco, i = [], "", 0
     com_valor = ("-u", "-h", "-P", "-S", "-U", "-p", "-f", "-o") if verbo == "psql" else ("-u", "-h", "-P", "-S")
     while i < len(args):
@@ -275,8 +506,9 @@ def sql_do_cliente(verbo, args, trecho, cmd):
             i += 1
         else:
             banco, i = banco or a, i + 1
-    entrada = bool(re.search(r"(?<![<\d])<(?!<)\s*\S", gp._sem_maior_entre_aspas(trecho).replace("'", " ").replace('"', " ")
-                             if not textos else "")) or bool(RX_CANO_SQL.search(cmd)) and not textos
+    if simples["heredoc"] is not None and not textos:
+        textos.append(simples["heredoc"])
+    entrada = not textos and (simples["cano"] or any(op == "<" for op, _ in simples["redirs"]))
     return entrada or any(RX_SQL_GRAVA.search(t) for t in textos), banco
 
 
@@ -439,21 +671,70 @@ def motivo_git(args, base, cmd, conf):
     return None, None
 
 
-def avaliar_bash(cmd, cwd, dados, conf, nivel=0):
-    """(negação ou None, lista de motivos de pergunta)."""
-    perguntas, base = [], cwd
-    if RX_CANO_SHELL.search(cmd):
-        perguntas.append("baixa um script da internet e roda direto (`curl | sh`)")
-    for trecho in gp._trechos(cmd):
-        toks = gp.tokens(trecho)
+def verbos_de(texto):
+    """Os verbos dos comandos de um texto (para saber o que roda dentro de $(...) e <(...))."""
+    saida = []
+    for item in lexar(texto):
+        if isinstance(item, dict):
+            saida.append(comando(palavras_do_comando(item))[2])
+    return saida
+
+
+class Analise:
+    """Uma passada pelo comando: gravações achadas, perguntas e negação (git commit)."""
+
+    def __init__(self, conf):
+        self.conf, self.achadas, self.perguntas, self.nega, self.texto = conf, [], [], None, ""
+
+    def rodar(self, cmd, base, nivel=0):
+        if nivel > 4 or self.nega:
+            return
+        if nivel == 0:
+            self.texto = cmd  # o commit olha o texto todo (export GIT_AUTHOR_EMAIL=... && git commit)
+        if RX_CANO_SHELL.search(cmd):
+            self.perguntas.append("baixa um script da internet e roda direto (`curl | sh`)")
+        pilha, baixados = [], set()
+        for item in lexar(cmd):
+            if item == "(":
+                pilha.append(base)
+                continue
+            if item == ")":
+                base = pilha.pop() if pilha else base
+                continue
+            base = self.simples(item, base, nivel, baixados)
+            if self.nega:
+                return
+
+    def simples(self, s, base, nivel, baixados):
+        for dentro in s["dentro"]:
+            self.rodar(dentro, base, nivel + 1)
+        for op, alvo in s["redirs"]:
+            if op in (">", ">>", ">|", "&>", "&>>", "<>") or (op == ">&" and not re.fullmatch(r"\d+-?|-", alvo)):
+                if alvo != "/dev/null":
+                    self.achadas.append((">", resolver(alvo, base), False))
+        toks = palavras_do_comando(s)
+        if not toks:
+            return base
         interno = gp._texto_de_dentro(toks)
-        if interno is not None and interno.strip() != cmd.strip() and nivel < 3:
-            nega, mais = avaliar_bash(interno, base, dados, conf, nivel + 1)
-            if nega:
-                return nega, []
-            perguntas += mais
+        if interno is not None:
+            self.rodar(interno, base, nivel + 1)
         sudo, opcoes, verbo, args = comando(toks)
-        sql = sql_do_cliente(verbo, args, trecho, cmd) if verbo in CLIENTES_SQL else None
+        nome = verbo.rstrip("0123456789.")
+        if nome in gp.SHELLS and s["heredoc"] is not None and interno is None \
+                and not [a for a in args if not a.startswith("-")]:
+            self.rodar(s["heredoc"], base, nivel + 1)  # bash <<EOT ... EOT: o corpo é o script
+        self.achadas += escritas_do_comando(verbo, args, base)
+        codigo = codigo_do_comando(verbo, args, s)
+        self.achadas += escritas_do_codigo(verbo, codigo, base)
+        self.perguntas_do_comando(s, sudo, opcoes, verbo, args, base, baixados)
+        if verbo in ("curl", "wget"):
+            baixados.update(str(p) for v, p, _ in escritas_do_comando(verbo, args, base) if p)
+        return novo_cwd(toks, base)
+
+    def perguntas_do_comando(self, s, sudo, opcoes, verbo, args, base, baixados):
+        perguntas, conf = self.perguntas, self.conf
+        nome = verbo.rstrip("0123456789.")
+        sql = sql_do_cliente(verbo, args, s) if verbo in CLIENTES_SQL else None
         if sql and sql[0] and not banco_de_teste(sql[1], conf):
             perguntas.append(f"SQL que grava no banco `{sql[1] or 'não identificado'}`, que não é de teste")
         elif sudo and not sql and not sudo_so_le(opcoes, verbo, args):
@@ -470,14 +751,18 @@ def avaliar_bash(cmd, cwd, dados, conf, nivel=0):
             perguntas.append(banco)
         if not sudo and chama_sudo(verbo, args, base):
             perguntas.append("o script chama `sudo`: o que ele faz como administrador não passa pelas guardas")
+        roda = nome in INTERPRETES or verbo in ("source", ".")
+        if roda and any(v in ("curl", "wget") for d in s["dentro"] for v in verbos_de(d)):
+            perguntas.append("baixa um script da internet e roda direto (`$(curl ...)` ou `<(curl ...)`)")
+        alvo = next((a for a in args if not a.startswith("-")), "") if roda else verbo
+        if baixados and alvo and str(resolver(alvo, base)) in baixados:
+            perguntas.append("baixa um script da internet e roda em seguida")
         if verbo == "git":
-            decisao, motivo = motivo_git(args, base, cmd, conf)
+            decisao, motivo = motivo_git(args, base, self.texto, conf)
             if decisao == "deny":
-                return motivo, []
-            if decisao == "ask":
+                self.nega = motivo
+            elif decisao == "ask":
                 perguntas.append(motivo)
-        base = gp._novo_cwd(toks, base)
-    return None, perguntas
 
 
 def motivo_de_caminho(p, verbo, recursivo, livres, prod):
@@ -506,7 +791,9 @@ def decidir(dados):
     if nome != "Bash" or not isinstance(ti.get("command"), str) or not ti["command"].strip():
         return None, ""
     cmd, conf = ti["command"], config()
-    achadas = escritas(cmd, cwd)
+    analise = Analise(conf)
+    analise.rodar(cmd, cwd)
+    achadas, perguntas = analise.achadas, analise.perguntas
     agente = dados.get("agent_type")
     if agente in SO_LEITURA:
         relatorios = livres + [(Path.home() / "docs").resolve()]  # o relatório do qa e do revisor-seg vai em ~/docs
@@ -516,9 +803,8 @@ def decidir(dados):
             if p is not None and not em_alguma(p, relatorios):
                 return "deny", (f"o agente `{agente}` é só leitura e este comando grava (`{verbo}` em {p}). Devolva ao gerente "
                                 "o que precisa mudar; arquivo de apoio, só na pasta temporária.")
-    nega, perguntas = avaliar_bash(cmd, cwd, dados, conf)
-    if nega:
-        return "deny", nega
+    if analise.nega:
+        return "deny", analise.nega
     prod = gp.pasta_prod()
     for verbo, p, rec in achadas:
         motivo = motivo_de_caminho(p, verbo, rec, livres, prod) if p else None
