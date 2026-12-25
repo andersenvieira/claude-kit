@@ -134,3 +134,17 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
     - Agentes `dev` e `devops` têm lista `tools:` (sem ela herdam tudo). Conector de MCP que o `devops` use (por exemplo, o
       da hospedagem) entra só na configuração local: acrescente `mcp__<conector>__<ferramenta>` à linha `tools:` do
       `~/.claude/agents/devops.md`; o nome varia por máquina e não vai no kit distribuído.
+16. Modelo dos agentes (5.0.0). Cada agente declara `model` e `effort` no cabeçalho; a regra de escolha está em
+    `~/.claude/kit/MODELOS.md`. Se o `env` do `settings.json` tiver `CLAUDE_CODE_SUBAGENT_MODEL`, o cabeçalho do agente vale mais
+    que ela; com `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` o cabeçalho é ignorado (fonte: code.claude.com/docs/en/sub-agents, lida em
+    25/12/2026). O instalador não grava `env`.
+17. Sugestão de próxima mensagem (o texto cinza dentro da caixa de digitar). É recurso do Claude Code, não do kit: o instalador
+    não grava `promptSuggestionEnabled` nem variável de ambiente, e nenhum hook do kit liga ou desliga a sugestão. Para ligar ou
+    desligar: `/config` (item "Prompt suggestions"), `"promptSuggestionEnabled": true` ou `false` no `settings.json`, ou a variável
+    `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION` (vale mais que as outras duas). A documentação diz que a sugestão não aparece na
+    primeira sessão depois de instalar ou atualizar o Claude Code, com a conta perto do limite de uso, no modo de plano, quando
+    a resposta anterior terminou em erro e depois de várias sugestões seguidas sem uso. Fonte: code.claude.com/docs/en/interactive-mode,
+    seção "Prompt suggestions", lida em 25/12/2026. A página não fala do aplicativo de celular: nele, não conferido.
+18. Pergunta de ok com recomendação (5.0.0). Antes do botão `Ok: <ação>`, o resumo termina com "Recomendo aprovar" ou
+    "Recomendo não aprovar" e o motivo. É regra de texto (núcleo e `devops`); o `botao-ok` não mudou e não confere isso.
+19. Dispensa do `qa` (5.0.0): só em staging, pelo mesmo botão (`Ok: sem QA`), que grava a linha em `docs/aprovacoes.md`.

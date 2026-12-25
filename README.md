@@ -40,6 +40,14 @@ git clone -b main https://github.com/andersenvieira/claude-kit $HOME\claude-kit;
 ```
 Em automações sem perguntas (`--nao-interativo`) ou simulação direta (`--simular`), nada muda sem `--aplicar`; instaladores externos e `sudo` ficam bloqueados salvo uso explícito de `--aceitar-externos` / `--aceitar-sudo`. Atalhos diretos úteis: `--menu`, `--logins` e `--reinstalar <modulo>`.
 
+## Como o time trabalha (5.0)
+- **Modos**, ligados por uma frase do dono: "modo reunião" (só opina, nada muda), "modo novo" (funcionalidade nova, com plano),
+  "modo dev" (execução) e "modo debug" (causa antes da correção). Sai com "sair do modo". Detalhe na skill `modos`.
+- **Agentes**: `analista`, `arquiteto`, `dev`, `qa`, `revisor-seg`, `devops`, `investigador` e `fiscal` (confere, só lendo, que nenhum
+  agente tocou produção ou banco real). Modelo e esforço de cada um: `kit/MODELOS.md`.
+- **Identidade visual única**: a skill `frontend` manda ler `skills/frontend/guia-design.md` (botão, menu e tokens).
+- **Resposta curta**: a primeira linha é o resultado; depois, só o que pede decisão; o detalhe vai para um arquivo.
+
 ## O que o instalador garante
 - Só copia o que está no `MANIFESTO.txt`. Nunca toca `rules/`, `local/`, `memory/`, `projects/` nem credenciais.
 - Backup em `~/.claude/backups/kit-AAAAMMDD-HHMMSS/` antes de qualquer troca; `--voltar --aplicar` devolve tudo

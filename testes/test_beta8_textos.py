@@ -114,6 +114,14 @@ class TestSkillsDeTela(unittest.TestCase):
     def test_frontend_nao_copia_os_plugins(self):
         self.assertLess(len(SKILL_FRONT.read_text(encoding="utf-8")), 7000)
 
+    def test_frontend_manda_ler_o_guia_comum_e_o_guia_tem_as_secoes(self):
+        """Identidade única (5.0.0): se a skill deixar de apontar o guia, ou o guia perder botão, menu ou tokens,
+        cada sistema volta a ter a sua cara."""
+        self.assertIn("~/.claude/skills/frontend/guia-design.md", SKILL_FRONT.read_text(encoding="utf-8"))
+        guia = ler("skills/frontend/guia-design.md")
+        for secao in ("Tokens", "Botão", "Menu"):
+            self.assertRegex(guia, rf"(?m)^## \d+\. {secao}")
+
 
 class TestAgentes(unittest.TestCase):
     def test_dev_le_as_duas_skills_e_entrega_plano_e_lista(self):
@@ -167,7 +175,8 @@ class TestNucleoESettings(unittest.TestCase):
 
 class TestVersao(unittest.TestCase):
     def test_versao_atual_no_changelog_e_no_arquivo_de_versao(self):
-        self.assertEqual(ler("VERSAO").strip(), "4.1")
+        self.assertEqual(ler("VERSAO").strip(), "5.0.0")
+        self.assertIn("## 5.0.0\n", ler("CHANGELOG.md"))
         self.assertIn("## 4.1\n", ler("CHANGELOG.md"))
         self.assertIn("## 4.0\n", ler("CHANGELOG.md"))
         self.assertIn("## 4.0-beta.10", ler("CHANGELOG.md"))

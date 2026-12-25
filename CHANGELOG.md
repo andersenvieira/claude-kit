@@ -1,5 +1,73 @@
 # CHANGELOG
 
+## 5.0.0
+Menos regra e mais clara: resposta curta, modos de trabalho, modelo certo por agente, um fiscal para os agentes e uma
+identidade visual só. Nenhum hook de segurança mudou de comportamento.
+
+**Para o dono, no dia a dia**
+- Resposta curta: a primeira linha é o resultado. Depois vem só o que pede decisão sua, com a recomendada marcada. O detalhe vai
+  para um arquivo e a resposta dá o caminho. Risco crítico nunca fica de fora.
+- Pergunta de ok: antes do botão, o resumo termina com "Recomendo aprovar" ou "Recomendo não aprovar" e o motivo.
+- Modos, ligados por uma frase: "modo reunião" (só opina, nada muda), "modo novo" (funcionalidade nova, com plano antes),
+  "modo dev" (execução) e "modo debug" (causa antes da correção). Sai com "sair do modo". Skill nova `modos`.
+- Menos pergunta à toa: o time pergunta no que a segurança exige, no planejamento ou quando duas leituras mudam o trabalho; no
+  resto segue o recomendado e conta no fim. Mensagem no meio do trabalho: pergunta é respondida na hora, ajuste vai para o
+  agente que está rodando, ideia nova vai para a caixa de ideias.
+
+**Time**
+- Modelo de cada agente (decisão do dono): `dev`, `qa`, `devops` e `investigador` em `opus`; `revisor-seg`, `analista`,
+  `arquiteto` e `fiscal` em `fable`. Todo agente declara também o esforço. Um teste segura a troca sem querer.
+- Regra de modelo e esforço por tarefa em `kit/MODELOS.md`, com a fonte: documentação do Claude Code, páginas
+  code.claude.com/docs/en/model-config e code.claude.com/docs/en/sub-agents, lidas em 25/12/2026. Preço por modelo não entra:
+  não foi conferido.
+- Tarefa grande é dividida em partes com entrega própria, e o agente devolve relatório parcial com commit. Motivo medido: em
+  tarefa grande, agente em modelo menor bateu o limite de turnos sem terminar.
+- Agente novo `fiscal`, só leitura: com dois ou mais agentes rodando, lista quem está ativo, confere que nenhum tocou
+  produção ou banco real nem fez ação destrutiva, confere os backups e grava um relatório curto.
+- `qa`: suíte completa uma vez, como prova final; na segunda rodada, só o corrigido. Falha que já existia só reprova se for da
+  parte mexida ou se a mudança a piorou. Dispensa do `qa` só em staging, registrada pelo dono (botão `Ok: sem QA`), com o
+  relato dizendo "não validado"; produção, dinheiro, acesso e dado real nunca dispensam.
+- Suporte (chamado, máquina ou rede do cliente): só leitura até achar a causa.
+
+**Princípios novos**
+- Menor superfície de ataque: antes de propor ou instalar algo que o servidor tenha de manter, comparar com a alternativa
+  gerenciada e gratuita (Cloudflare, Google e afins); só fica no servidor o que não tiver. Entra no núcleo, no `arquiteto`,
+  no `analista`, no `devops` (sem a comparação, devolve) e nas skills `ficha-ferramenta` e `registro-de-sistema`.
+- Identidade única: todos os sistemas do mesmo dono usam o mesmo botão, menu e tokens (cor, fonte, espaço). A skill `frontend`
+  manda ler o guia de design comum, `skills/frontend/guia-design.md`, que nasce com as seções e o conteúdo "a definir": quem
+  preenche é o dono, com o agente de visual. Desvio do guia só com motivo escrito em `docs/design.md` do projeto; o `qa` reprova sem ele.
+  A lista de marcas de "cara de IA" cresceu (fileira de cartões iguais, três cartões com ícone, quatro números grandes no topo).
+- Teste com função: cada teste novo cobre um risco real da mudança; sem bateria repetida e sem teste que nunca falharia. O `qa`
+  aponta teste sem função para tirar.
+- Fato conferido: versão, preço, lei e API vêm da fonte oficial, com endereço e data; sem conferir, o texto diz "não verificado".
+
+**Correções e limpeza**
+- `projeto-citado` mandava usar `kit anotar`, comando que não existe. Agora diz para responder sem trocar de pasta.
+- Skills `incidente` e `registro-de-sistema` sem nome de ferramenta ou de máquina específica; `ficha-ferramenta` sem o limite
+  de agentes que ninguém explicava.
+- Núcleo reorganizado e ainda abaixo de 6 KB: saíram a lista de skills por fase e a seção de modos (foram para a skill `modos`),
+  a regra de texto de tela (skill `desenvolvimento`) e a triagem da caixa de ideias (skill `planejamento`).
+
+**Sugestão de próxima mensagem (texto cinza na caixa de digitar)**
+É recurso do Claude Code ("prompt suggestions"), não do kit: o instalador não grava essa opção e nenhum hook mexe nela. A
+documentação diz que ela some na primeira sessão depois de instalar ou atualizar o Claude Code, com a conta perto do limite
+de uso, no modo de plano, depois de resposta com erro e depois de várias sugestões sem uso. Liga e desliga em `/config`, com
+`promptSuggestionEnabled` no `settings.json` ou com a variável `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION`. Fonte:
+code.claude.com/docs/en/interactive-mode, lida em 25/12/2026. A página não cita o aplicativo de celular: nele, não conferido.
+
+**Instalar e voltar** (nada é aplicado sem o ok do dono)
+- Ver o que mudaria, sem mudar nada: `python3 instalar.py --canal v4`
+- Instalar: `python3 instalar.py --canal v4 --aplicar` (faz backup antes, em `~/.claude/backups/kit-AAAAMMDD-HHMMSS/`)
+- Voltar: `python3 instalar.py --voltar` mostra o que seria desfeito; `python3 instalar.py --voltar --aplicar` desfaz.
+- Depois de instalar, abra uma conversa nova: agentes e skills novos só valem em sessão nova.
+
+**Limites conhecidos**
+- O guia de design ainda não tem valores: até o dono preencher, vale a identidade que cada projeto já tem.
+- Os modos são regra de texto, sem hook: depois de compactar a conversa, o modo precisa ser dito de novo.
+- O `fiscal` lê as transcrições dos agentes; o caminho delas é o que foi visto no Claude Code atual e pode mudar de versão.
+- Ficam para a próxima versão: comandos de retomar, começar, anotar e buscar, o menu e `~/docs` como projeto.
+- Não testado em Windows real.
+
 ## 4.1
 Retomada com diário por projeto, menos aviso repetido e proteção melhor de senha. Ficam para a próxima versão: comandos de
 retomar e começar, anotar e buscar, o menu e `~/docs` como projeto.
