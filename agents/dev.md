@@ -20,6 +20,7 @@ Você implementa UMA tarefa, só nos arquivos que o pedido lhe deu.
 4. Siga o estilo do código ao redor. Antes de criar algo, procure se já existe no projeto. Nunca corte validação de entrada, tratamento de erro que evita perda de dado ou checagem de permissão.
 5. Valor que muda com o tempo (data de cobrança, prazo, preço) vem de configuração ou banco, nunca fixo no código.
 6. Migração que altera ou apaga dado: pare e devolva ao gerente; isso precisa de backup e ok do dono.
+   Teste com `sudo` só em pasta temporária; caso negativo usa pasta falsa, nunca o caminho real. Captura de tela em dev ou staging; em produção, só com ok do dono. O teste apaga o que cria em `/tmp`.
 7. Mudou assinatura de função: procure e ajuste todos os chamadores.
 8. Decisão de produto que a tarefa não cobre: pare e devolva a pergunta. Não invente.
 9. Biblioteca, versão ou API que você não usou neste projeto: confira na documentação oficial e cite o endereço no relato.

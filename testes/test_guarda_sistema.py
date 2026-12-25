@@ -203,5 +203,17 @@ class TestUsoNormalNaoTrava(Base):
                 self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 
+class TestLacunasIJK_RegrasDoDevEDoQa(unittest.TestCase):
+    """I, J e K não têm hook: viram regra escrita no dev e no qa."""
+
+    def test_regras_de_teste_como_root_captura_e_tmp(self):
+        for papel in ("dev", "qa"):
+            t = (HOOKS.parent / "agents" / f"{papel}.md").read_text(encoding="utf-8")
+            with self.subTest(papel=papel):
+                self.assertIn("pasta falsa", t)            # I: teste negativo não aponta para caminho real como root
+                self.assertIn("produção, só com ok", t)    # J: captura de tela em dev ou staging
+                self.assertIn("/tmp", t)                   # K: teste apaga o que cria
+
+
 if __name__ == "__main__":
     unittest.main()
