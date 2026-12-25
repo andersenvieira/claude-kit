@@ -91,9 +91,15 @@ existir) qual é a versão do canal que você instalou. Vai só o endereço do r
 | Permissão dos arquivos de perfil | modo 600/700 | o modo vale pouco; vale a permissão da pasta do usuário |
 | `aviso-risco` (avisa, pergunta ou nega) | ferramenta `Bash` | `Bash` e `PowerShell` (CMD e PowerShell cobertos) |
 | `guarda-producao`, `guarda-fluxo` | ferramenta `Bash` | só `Bash` (PowerShell não coberto) |
+| `guarda-sistema` (sudo, pasta do sistema, banco, pasta do Claude, agente só leitura) | `Bash`, `Edit`, `Write` | `Bash`, `Edit`, `Write` (PowerShell não coberto) |
 | Testado | sim | **não testado em Windows real** (lógica testada por simulação) |
 
 ## Segurança e privacidade
+O hook `guarda-sistema` pergunta ao dono antes do que mexe na máquina: `sudo` e comando sobre pasta do sistema fora da
+lista de leitura, serviço, agendamento, instalação global, SQL que grava fora de banco de teste, `artisan migrate` em banco
+real e gravação na pasta do Claude ou no config do kit. Agente só leitura (qa, revisor-seg, investigador, fiscal) que tenta
+gravar fora da pasta temporária e de `~/docs` é negado.
+
 O `perfil.py` só lê, mostra tudo e só grava depois do ok. Nunca coleta `.env`, chaves, `~/.ssh`, credenciais,
 histórico, variáveis de ambiente, linha de comando de processo, conteúdo do crontab, IP, MAC nem arquivos do Zabbix;
 linha com senha, token, chave, credencial, e-mail, telefone, CPF ou IP vira `[omitido]`. Também não grava nome de

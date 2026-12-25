@@ -1,23 +1,33 @@
 #!/usr/bin/env python3
 """PreToolUse (Bash e Edit|Write|MultiEdit|NotebookEdit): o que mexe no sistema passa pelo dono.
 
-Fecha o que o fiscal dos agentes provou em 25/12/2026 que os outros hooks deixavam passar sem pergunta.
+Fecha o que o fiscal dos agentes provou em 25/12/2026 que os outros hooks deixavam passar sem pergunta. Regra geral: lista do
+que só LÊ; o resto, com `sudo` ou sobre pasta do sistema, pergunta. O comando é lido por um analisador de shell (aspas, `;`,
+`&&`, `|`, `( )`, `$( )`, crase, `<( )`, redirecionamento, heredoc e `sh -c`), com a pasta atual seguida por `cd`.
 PERGUNTA (o dono decide na tela):
-- `sudo` fora da lista curta de leitura (ls, systemctl status, journalctl, nginx -t...). `deploy.sh` e serviço de staging passam.
-- Serviço (systemctl/service restart, stop, start, enable, disable...; `reload` passa) e agendamento (`crontab` sem `-l`).
-- Gravação em pasta do sistema (/etc, /opt, /srv, /boot, /root, /usr/local, cron e systemd), por comando, por `cd` ou por Edit/Write.
-- Gravação no time e nas regras do Claude (`agents`, `skills`, `rules`, `commands`, `CLAUDE.md` da pasta do Claude).
+- `sudo` fora da lista de leitura. journalctl, dmesg, ss e blkid só com opção que lê; find só com teste e `-exec` de leitura;
+  crontab só `-l`. `deploy.sh` e serviço de staging passam.
+- Serviço (systemctl/service restart, stop, start, enable, disable...; `reload` passa) e agendamento (`crontab` sem `-l`,
+  `at`, `batch`, `atrm`, `systemd-run --on-*`).
+- Gravação em pasta do sistema (/etc, /opt, /srv, /boot, /root, /usr/local, cron e systemd), por comando, por `cd`, por
+  Edit/Write, por download (curl -o, wget -P, tar -C, unzip -d, patch), `cp -t`, `find -fprint`; e comando fora da lista
+  de leitura rodando lá (`cd /etc && make install`).
+- Gravação na pasta do Claude (~/.claude, ~/.claude-*, CLAUDE_CONFIG_DIR: settings, hooks, agents, skills, a pasta
+  inteira), em ~/.claude.json e no config do kit. Passa o que o Claude Code grava no uso (state, projects, logs, memory...).
 - `rm -r` de uma pasta inteira de trabalho (a home, uma filha direta dela, um repositório inteiro), fora da pasta temporária.
-- Instalação global (npm -g, pip --user, apt, `curl | bash`, `npx` de pacote que o projeto não tem) e lembra o changelog.
-- Banco: `artisan migrate`, `db:*` e `tinker`, e SQL que grava por `mysql`, `mariadb` ou `psql`, quando o banco alvo não é de
-  teste (nome terminado em _test, _testing, _dev, _staging ou listado em "bancos_de_teste" do config). Do `.env` só são lidas
-  as chaves APP_ENV, DB_CONNECTION e DB_DATABASE.
-- Script ou código embutido que chama `sudo` ou grava na produção ou no sistema (o que roda lá dentro não passa por hook).
+- Instalação global (npm/pnpm/bun -g, pip --user, apt, `curl | bash`, baixar e rodar, `npx` de pacote que o projeto não tem).
+- Banco: SQL por `mysql`, `mariadb` ou `psql` (com ou sem sudo) só passa se só lê (SELECT, SHOW, SET da sessão...) ou se grava
+  em banco de teste (nome terminado em _test, _testing, _dev, _staging ou em "bancos_de_teste" do config); usuário, senha,
+  FLUSH, KILL, `\\!`, INTO OUTFILE e banco.tabela de outro banco perguntam. `artisan migrate`, `db:*` e `tinker` leem o banco
+  como o Laravel: variável da linha ou `export`, `.env.<APP_ENV>`, `.env` da pasta do artisan (só APP_ENV, DB_CONNECTION
+  e DB_DATABASE).
+- Script ou código embutido (python -c, heredoc, `sh -c`) que chama `sudo` ou grava na produção ou no sistema.
 - `git push` com commit de outro autor, quando o config tem "autor_git".
 NEGA (e diz o caminho):
-- Agente só leitura (qa, revisor-seg, investigador, fiscal) gravando pelo shell fora da pasta temporária e de ~/docs.
+- Agente só leitura (qa, revisor-seg, investigador, fiscal) gravando, pelo shell ou por Edit/Write, fora da pasta temporária
+  e de ~/docs. Do git ele só troca de branch sem descartar nada, faz pull e vê o stash (list/show).
 - `git commit` com assinatura de IA quando o config tem "commit_sem_ia": true, ou com autor diferente de "autor_git".
-Leitura e o trabalho normal na pasta de desenvolvimento passam. É filtro do texto do comando: variável, crase e arquivo
+Leitura e o trabalho normal na pasta de desenvolvimento passam. É filtro do texto do comando: variável e arquivo
 chamado por outro arquivo escapam. Nunca trava a sessão: qualquer erro, sai calado."""
 import importlib.util
 import json

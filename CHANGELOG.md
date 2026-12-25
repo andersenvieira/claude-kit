@@ -2,7 +2,22 @@
 
 ## 5.0.0
 Menos regra e mais clara: resposta curta, modos de trabalho, modelo certo por agente, um fiscal para os agentes e uma
-identidade visual só. Nenhum hook de segurança mudou de comportamento.
+identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa pelo dono.
+
+**Segurança: `guarda-sistema` (hook novo, Bash e Edit/Write)**
+- Lista do que só lê: com `sudo`, ou sobre pasta do sistema (/etc, /opt, /usr/local, /root, cron, systemd), o que não está
+  nela pergunta. journalctl, dmesg, ss e blkid só com opção de leitura; find só com teste e `-exec` de leitura; crontab só `-l`.
+- Banco: SQL por mysql, mariadb e psql (com ou sem sudo) passa só se lê ou grava em banco de teste; usuário, senha, FLUSH,
+  KILL, `\!`, INTO OUTFILE e banco.tabela de outro banco perguntam. `artisan migrate`, `db:*` e `tinker` leem o banco como o
+  Laravel (variável da linha, `export`, `.env.<APP_ENV>`, artisan de outra pasta).
+- Agendamento (crontab sem `-l`, at, batch, atrm, systemd-run --on-*), serviço, instalação global e baixar e rodar perguntam.
+- A pasta do Claude inteira (~/.claude, ~/.claude-*, CLAUDE_CONFIG_DIR: settings, hooks, agents, skills), ~/.claude.json e o
+  config do kit perguntam; passa o que o Claude Code grava no uso (state, projects, logs, memory).
+- Agente só leitura (qa, revisor-seg, investigador, fiscal) não grava fora da pasta temporária e de ~/docs, nem por Edit/Write;
+  do git só troca de branch sem descartar nada, pull e stash list/show.
+- O comando é lido por um analisador de shell (aspas, `( )`, `$( )`, crase, heredoc, `sh -c`, `cd` seguido). Lacunas que o
+  `qa` achou viraram teste com a entrada exata dele (`testes/casos_guarda_sistema_qa.tsv`). Limites: variável e arquivo chamado
+  por outro arquivo escapam; PowerShell não coberto.
 
 **Para o dono, no dia a dia**
 - Resposta curta: a primeira linha é o resultado. Depois vem só o que pede decisão sua, com a recomendada marcada. O detalhe vai
