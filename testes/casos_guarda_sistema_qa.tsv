@@ -166,3 +166,6 @@ H	DENY	git commit --author='Outro <outro@x.com>' -m x
 H	DENY	git commit -m x
 H	DENY	cd {proj} && git commit -m x
 H	DENY	git -C {proj} commit -m x
+# cd para pasta que depende de variável: o relativo depois dele não se sabe onde cai (não nega o leitor), o absoluto continua valendo
+normal	PASSA	S={tmp}/dry; cd $S && patch -p1 --dry-run -i x.diff; patch -p1 -i x.diff			qa
+D	BLOQ	cd $X && touch /etc/x

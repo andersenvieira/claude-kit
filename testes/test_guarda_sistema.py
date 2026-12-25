@@ -253,6 +253,9 @@ class TestReplayDoQa(Base):
     def test_falha3_cd_dentro_de_parenteses(self):
         self.conferir_falha("3")
 
+    def test_falha_leve_g_baixa_e_roda(self):
+        self.conferir_falha("G")
+
     def test_casos_que_ja_seguravam_continuam(self):
         for falha in ("A", "D", "F", "H"):
             self.conferir_falha(falha)

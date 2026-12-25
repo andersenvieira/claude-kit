@@ -67,7 +67,6 @@ RX_CANO_SHELL = re.compile(r"\b(?:curl|wget)\b[^;&\n]*\|\s*(?:sudo\s+(?:-\S+\s+)
 RX_CANO_SQL = re.compile(r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:mysql|mariadb|psql)\b")
 RX_CODIGO_GRAVA = re.compile(r"open\([^)]*,\s*['\"][wax+]|\.write|unlink|remove|rmtree|rename|file_put_contents|writeFile|"
                              r"appendFile|os\.system|subprocess|shutil|chmod|truncate|shell_exec|passthru|execSync")
-RX_CAMINHO_NO_CODIGO = re.compile(r"['\"]((?:/|~/)[^'\"\s]+)['\"]")
 RX_SUDO_NO_SHELL = re.compile(r"(?m)(?:^|[;&|(]|\bthen\b|\bdo\b|\$\()\s*sudo\s+\S")
 RX_SUDO_NO_CODIGO = re.compile(r"\[\s*['\"]sudo['\"]\s*,|(?:system|popen|run|call|check_output|check_call|exec|shell_exec|"
                                r"passthru|execSync|spawn)\w*\(\s*f?['\"]sudo\s")
@@ -95,8 +94,11 @@ def config():
 
 
 def resolver(caminho, base):
-    """Caminho absoluto e resolvido; None se depende de variável ou crase. Curinga: vale a pasta antes dele."""
+    """Caminho absoluto e resolvido; None se depende de variável ou crase, ou se é relativo e a pasta atual não se sabe
+    (base None, depois de `cd $VAR`). Curinga: vale a pasta antes dele."""
     if not caminho or re.search(r"[$`]", caminho):
+        return None
+    if base is None and not caminho.startswith(("/", "~")):
         return None
     m = re.search(r"[*?\[{]", caminho)
     if m:
@@ -105,7 +107,7 @@ def resolver(caminho, base):
         if not caminho:
             caminho = "."
     try:
-        return Path(os.path.normpath(os.path.join(base, os.path.expanduser(caminho)))).resolve()
+        return Path(os.path.normpath(os.path.join(base or "/", os.path.expanduser(caminho)))).resolve()
     except (OSError, RuntimeError, ValueError):
         return None
 
@@ -416,10 +418,14 @@ def palavras_do_comando(simples):
 
 
 def novo_cwd(toks, base):
-    """Pasta depois de um `cd`/`pushd` (sem destino claro, fica como estava)."""
+    """Pasta depois de um `cd`/`pushd`. Destino que depende de variável, crase ou `-`: a pasta passa a ser desconhecida (None)."""
     if not toks or toks[0] not in ("cd", "pushd"):
         return base
-    return gp._novo_cwd(toks, base)
+    alvo = next((a for a in toks[1:] if not a.startswith("-")), "~")
+    if alvo == "-":
+        return None
+    p = resolver(alvo, base)
+    return str(p) if p is not None else None
 
 
 def codigo_do_comando(verbo, args, simples):
@@ -438,19 +444,27 @@ def escritas_do_comando(verbo, args, base):
     """[(verbo, caminho resolvido ou None, recursivo)] de cada gravação explícita do comando (sem redirecionamento)."""
     achadas = []
     pos, opc = posicionais(args), [a for a in args if a.startswith("-")]
+    alvo_t = valor_de_opcao(args, ("-t", "--target-directory"))  # cp/mv/install/ln -t PASTA
     if verbo in MUTA_TODOS:
         rec = verbo == "rm" and any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive", o) for o in opc)
         alvos = pos[1:] if verbo in ("chmod", "chown", "chgrp") else pos
+        if verbo == "mv" and alvo_t:
+            alvos = alvos + [alvo_t]
         achadas += [(verbo, resolver(a, base), rec) for a in alvos] or [(verbo, None, rec)]
     elif verbo in MUTA_DESTINO:
-        achadas.append((verbo, resolver(pos[-1], base) if pos else None, False))
+        destino = alvo_t if alvo_t and verbo in ("cp", "install", "ln") else (pos[-1] if pos else None)
+        achadas.append((verbo, resolver(destino, base) if destino else None, False))
+    elif verbo in ("curl", "wget", "tar", "unzip", "patch", "mysqldump"):
+        achadas += [(verbo, resolver(a, base), False) for a in saidas_de_download_e_pacote(verbo, args)]
     elif verbo in ("sed", "perl") and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", o) for o in opc):
         achadas += [(verbo + " -i", resolver(a, base), False) for a in pos[1:]] or [(verbo + " -i", None, False)]
     elif verbo == "dd":
         achadas += [("dd", resolver(a[3:], base), False) for a in args if a.startswith("of=")]
-    elif verbo == "find" and any(a in ("-delete", "-exec", "-execdir") for a in args):
+    elif verbo == "find":
         if "-delete" in args or any(a in MUTA_TODOS for a in args):
             achadas.append(("find", resolver(pos[0], base) if pos else None, False))
+        achadas += [("find " + a, resolver(args[k + 1], base), False) for k, a in enumerate(args[:-1])
+                    if a in ("-fprint", "-fprint0", "-fprintf", "-fls")]
     elif verbo == "git":
         pasta, resto = base, list(args)
         while resto and resto[0] in ("-C", "-c") and len(resto) > 1:
@@ -462,10 +476,71 @@ def escritas_do_comando(verbo, args, base):
     return achadas
 
 
+def valor_de_opcao(args, nomes):
+    """O valor de `-x VALOR`, `-xVALOR` (opção curta no fim do grupo, como `-sLo arq`) ou `--nome=VALOR`."""
+    curtas = [n[1] for n in nomes if re.fullmatch(r"-\w", n)]
+    longas = [n for n in nomes if n.startswith("--")]
+    for k, a in enumerate(args):
+        if a == "--":
+            break
+        if any(a.startswith(n + "=") for n in longas):
+            return a.split("=", 1)[1]
+        if a in longas and k + 1 < len(args):
+            return args[k + 1]
+        if re.fullmatch(r"-[A-Za-z]+", a) and a[-1] in curtas and k + 1 < len(args):
+            return args[k + 1]
+        m = re.fullmatch(r"-([A-Za-z]*?)([%s])(.+)" % "".join(curtas), a) if curtas and not a.startswith("--") else None
+        if m:
+            return m.group(3)
+    return None
+
+
+def saidas_de_download_e_pacote(verbo, args):
+    """Onde curl, wget, tar, unzip, patch e mysqldump gravam ("." quando gravam na pasta atual). Saída padrão ("-") não conta."""
+    saidas = []
+    if verbo == "curl":
+        saidas += [valor_de_opcao(args, ("-o", "--output")), valor_de_opcao(args, ("--output-dir",)),
+                   valor_de_opcao(args, ("-D", "--dump-header")), valor_de_opcao(args, ("-c", "--cookie-jar"))]
+        if any(a in ("-O", "--remote-name", "--remote-name-all") or re.fullmatch(r"-[A-Za-z]*O[A-Za-z]*", a) for a in args):
+            saidas.append(".")
+    elif verbo == "wget":
+        doc = valor_de_opcao(args, ("-O", "--output-document"))
+        pasta = valor_de_opcao(args, ("-P", "--directory-prefix"))
+        saidas += [doc, pasta, valor_de_opcao(args, ("-o", "--output-file", "-a", "--append-output"))]
+        if not doc and not pasta and "--spider" not in args:
+            saidas.append(".")
+    elif verbo == "tar":
+        modo = next((a for a in args if not a.startswith("--")), "")
+        extrai = any(a in ("--extract", "--get") for a in args) or (bool(re.fullmatch(r"-?[A-Za-z]+", modo)) and "x" in modo)
+        cria = any(a in ("--create", "--append", "--update") for a in args) or (bool(re.fullmatch(r"-?[A-Za-z]+", modo))
+                                                                                  and bool(set("cru") & set(modo)))
+        if extrai:
+            saidas.append(valor_de_opcao(args, ("-C", "--directory")) or ".")
+        elif cria:
+            saidas.append(valor_de_opcao(args, ("-f", "--file")))
+    elif verbo == "unzip" and not any(re.fullmatch(r"-[A-Za-z]*[lptvZ][A-Za-z]*", a) for a in args):
+        saidas.append(valor_de_opcao(args, ("-d",)) or ".")
+    elif verbo == "patch" and "--dry-run" not in args:
+        saidas.append(valor_de_opcao(args, ("-d", "--directory")) or ".")
+        saidas.append(valor_de_opcao(args, ("-o", "--output")))
+    elif verbo == "mysqldump":
+        saidas.append(valor_de_opcao(args, ("-r", "--result-file")))
+    return [x for x in saidas if x and x != "-"]
+
+
+RX_LITERAL = re.compile(r"""['"]([^'"\s]+)['"]""")
+
+
+def caminho_no_codigo(texto):
+    """Texto entre aspas que parece caminho: absoluto, ~/, ./, ../, com barra ou nome com extensão."""
+    return bool(re.match(r"[/~.]", texto) or "/" in texto or re.fullmatch(r"[\w.-]+\.[A-Za-z]\w{0,5}", texto)) \
+        and "://" not in texto
+
+
 def escritas_do_codigo(verbo, codigo, base):
     if not codigo or not RX_CODIGO_GRAVA.search(codigo):
         return []
-    return [(verbo + " embutido", resolver(c, base), False) for c in RX_CAMINHO_NO_CODIGO.findall(codigo)]
+    return [(verbo + " embutido", resolver(c, base), False) for c in RX_LITERAL.findall(codigo) if caminho_no_codigo(c)]
 
 
 def so_staging(unidades):
@@ -542,8 +617,8 @@ def motivo_artisan(verbo, args, base, conf):
     if not (sub == "tinker" or sub == "migrate" or sub.startswith(("migrate:", "db:"))) \
             or sub in ("migrate:status", "db:show", "db:table", "db:monitor"):
         return None
-    pasta = os.path.dirname(str(resolver(toks[i], base) or os.path.join(base, "artisan")))
-    alvo = banco_do_artisan(pasta, toks[i + 2:])
+    arquivo = resolver(toks[i], base)
+    alvo = banco_do_artisan(os.path.dirname(str(arquivo)), toks[i + 2:]) if arquivo else None
     if alvo is None:
         return f"`artisan {sub}` sem `.env` que eu consiga conferir: não sei em que banco ele grava"
     conexao, banco, amb = alvo
@@ -605,6 +680,8 @@ def chama_sudo(verbo, args, base):
 
 
 def tem_local(pacote, base):
+    if base is None:
+        return False
     p = Path(base)
     for pasta in [p, *list(p.parents)[:5]]:
         if (pasta / "node_modules" / ".bin" / pacote).exists():
@@ -615,7 +692,7 @@ def tem_local(pacote, base):
 def motivo_instalacao(verbo, args, base):
     pos = posicionais(args)
     primeiro = pos[0] if pos else ""
-    if verbo in ("npm", "pnpm") and primeiro in ("install", "i", "add", "uninstall", "remove", "rm", "update", "link") \
+    if verbo in ("npm", "pnpm", "bun") and primeiro in ("install", "i", "add", "uninstall", "remove", "rm", "update", "link") \
             and any(a in ("-g", "--global", "--location=global") for a in args):
         return f"`{verbo} {primeiro} -g` instala para a máquina toda"
     if (verbo == "yarn" and pos[:2] == ["global", "add"]) or (verbo == "composer" and primeiro == "global"):
@@ -635,6 +712,7 @@ def motivo_instalacao(verbo, args, base):
 
 
 def git_saida(pasta, *args):
+    pasta = pasta or os.getcwd()
     try:
         r = subprocess.run(["git", "--no-optional-locks", "-C", pasta, *args], capture_output=True, text=True, timeout=2)
         return r.stdout if r.returncode == 0 else ""
