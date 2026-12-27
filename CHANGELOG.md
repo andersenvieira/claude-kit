@@ -40,8 +40,8 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
   agente que está rodando, ideia nova vai para a caixa de ideias.
 
 **Time**
-- Modelo de cada agente (decisão do dono): `dev`, `qa`, `devops` e `investigador` em `opus`; `revisor-seg`, `analista`,
-  `arquiteto` e `fiscal` em `fable`. Todo agente declara também o esforço. Um teste segura a troca sem querer.
+- Modelo de cada agente (decisão do dono): todos em `opus`, como na 4.1. Todo agente declara também o esforço. Um teste
+  segura a troca sem querer.
 - Regra de modelo e esforço por tarefa em `kit/MODELOS.md`, com a fonte: documentação do Claude Code, páginas
   code.claude.com/docs/en/model-config e code.claude.com/docs/en/sub-agents, lidas em 25/12/2026. Preço por modelo não entra:
   não foi conferido.
