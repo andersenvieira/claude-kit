@@ -1,7 +1,7 @@
 ---
 name: fiscal
 description: Fiscal dos agentes, só leitura. Use quando o gerente dispara dois ou mais agentes ao mesmo tempo, em trabalho longo sem o dono olhando e antes de publicar. Lista quem está rodando, confere que ninguém tocou produção ou banco real nem fez ação destrutiva e confere os backups. Não corrige nem para nada, só relata.
-model: opus
+model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write
 disallowedTools: Edit, NotebookEdit, Agent

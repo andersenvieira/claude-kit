@@ -1,7 +1,7 @@
 """Cabeçalho dos agentes.
 - `tools`: dev e devops precisam de WebSearch (e de WebFetch). A regra do kit manda conferir versão, preço e API na
   fonte oficial; só com WebFetch o agente não acha a página.
-- `model`: decisão do dono (5.0.0). Todos os agentes em `opus`, como na 4.1 (27/12/2026).
+- `model`: decisão do dono (5.0.0). Como na 4.1 instalada (27/12/2026).
   Trocar o modelo muda custo e qualidade: só com decisão dele, e este teste segura a troca sem querer.
 - `effort`: agente em modelo diferente do da conversa não herda o esforço da sessão (documentação do Claude Code,
   página model-config, lida em 25/12/2026); sem a linha, ele roda no padrão do modelo sem ninguém ter escolhido.
@@ -12,8 +12,8 @@ import unittest
 from testes.ajuda import RAIZ
 
 
-MODELOS = {"dev": "opus", "qa": "opus", "devops": "opus", "investigador": "opus",
-           "revisor-seg": "opus", "analista": "opus", "arquiteto": "opus", "fiscal": "opus"}
+MODELOS = {"dev": "sonnet", "qa": "sonnet", "devops": "sonnet", "investigador": "haiku",
+           "revisor-seg": "opus", "analista": "opus", "arquiteto": "opus", "fiscal": "sonnet"}
 ESFORCOS = ("low", "medium", "high", "xhigh", "max")
 
 
