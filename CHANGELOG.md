@@ -16,8 +16,11 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
 - Agente só leitura (qa, revisor-seg, investigador, fiscal) não grava fora da pasta temporária e de ~/docs, nem por Edit/Write;
   do git só troca de branch sem descartar nada, pull e stash list/show.
 - O comando é lido por um analisador de shell (aspas, `( )`, `$( )`, crase, heredoc, `sh -c`, `cd` seguido). Lacunas que o
-  `qa` achou viraram teste com a entrada exata dele (`testes/casos_guarda_sistema_qa.tsv`). Limites: variável e arquivo chamado
-  por outro arquivo escapam; PowerShell não coberto.
+  `qa` achou viraram teste com a entrada exata dele (`testes/casos_guarda_sistema_qa.tsv`).
+- Dentro do mesmo comando, o hook também segue, sem rodar nada: variável definida e usada (`export`, `for`), link criado por
+  `ln`, caminho montado com `$(...)` ou crase de resultado previsível e `xargs`. Limites: variável do ambiente ou de comando
+  anterior, nome que só existe rodando (`cat lista | xargs`, `while read`) e arquivo chamado por outro arquivo escapam;
+  PowerShell não coberto.
 
 **Para o dono, no dia a dia**
 - Resposta curta: a primeira linha é o resultado. Depois vem só o que pede decisão sua, com a recomendada marcada. O detalhe vai

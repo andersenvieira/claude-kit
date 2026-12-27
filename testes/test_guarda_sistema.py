@@ -50,7 +50,8 @@ class Base(unittest.TestCase):
     def decisao(self, ferramenta, ti, cwd=None, agente=None):
         """("deny" | "ask" | "passa", motivo)."""
         dados = entrada(ferramenta, ti, cwd or self.proj, agente)
-        r = rodar(HOOK, home=self.home, entrada=json.dumps(dados), KIT_CONFIG=self.cfg, KIT_TMP_LIVRE=self.tmp)
+        r = rodar(HOOK, home=self.home, entrada=json.dumps(dados), KIT_CONFIG=self.cfg, KIT_TMP_LIVRE=self.tmp,
+                  TMPDIR=self.tmp)  # o `mktemp` do comando cai na mesma temporária
         self.assertEqual(r.returncode, 0, r.stderr)
         if not r.stdout.strip():
             return "passa", ""
@@ -316,11 +317,197 @@ class TestLacunasIJK_RegrasDoDevEDoQa(unittest.TestCase):
                 self.assertIn("/tmp", t)                   # K: teste apaga o que cria
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestFuroVariavelHome(Base):
     def test_home_em_variavel_vale_como_til(self):
         self.conferir([("rm -rf ${HOME}/www/CAPTPEACOCK", "ask"), ("rm -rf $HOME/www/CAPTPEACOCK", "ask"),
                        ("sed -i s/a/b/ \"$HOME/.claude/agents/dev.md\"", "ask"), ("ls $HOME/www", "passa")])
+
+
+class Furos(Base):
+    """Os 4 furos abertos (27/12/2026). O hook só recebe o TEXTO do comando: nada aqui é executado.
+    Marcadores: {p} projeto (com .git), {w} produção falsa, {t} temporária, {c} pasta do Claude falsa."""
+
+    def setUp(self):
+        super().setUp()
+        (self.proj / ".git").mkdir()
+        self.prod_app = self.prod / "CAPTPEACOCK"
+
+    def troca(self, texto):
+        for marca, valor in (("{p}", self.proj), ("{w}", self.prod_app), ("{t}", self.tmp), ("{c}", self.claude)):
+            texto = texto.replace(marca, str(valor))
+        return texto
+
+    def todos(self, esperado, comandos, **kw):
+        self.conferir([(self.troca(c), esperado) for c in comandos], **kw)
+
+
+class TestFuroVariavelNaMesmaLinha(Furos):
+    def test_variavel_definida_e_usada_pergunta(self):
+        self.todos("ask", [
+            "D=/etc; touch $D/x",
+            'D=/etc && rm -f "${D}/x"',
+            "export D=/opt; echo x > $D/y",
+            "A=/etc; B=$A/nginx; cp x $B/",
+            'F=/etc/hosts; sed -i s/a/b/ "$F"',
+            "D={w}; cd $D && rm -f web.php",
+            'D={w}; rm -rf "$D/storage"',
+            'D={w}; rm -rf "${D:?}/storage"',
+            "S=sudo; $S rm -f /etc/x",
+            'C="rm -f /etc/x"; $C',
+            'O="-rf {w}/storage"; rm $O',
+            'for f in /etc/a /etc/b; do rm -f "$f"; done',
+            'for f in a.txt /etc/b; do echo x > "$f"; done',
+            "for f in /etc/nginx/*.conf; do sed -i s/a/b/ $f; done",
+            'D=/etc; bash -c "touch $D/x"',
+            "H=~/.claude; echo x > $H/settings.json",
+            "D=/etc\ntouch $D/x",
+            "D=/etc; x=$(touch $D/x)",
+            "D=/etc/$(hostname); touch $D/x",
+            'rm -rf "$PWD"',
+            'L="/etc/a /etc/b"; for f in $L; do rm $f; done',
+            'A="php artisan"; DB_DATABASE=loja $A migrate:fresh',
+        ])
+
+    def test_variavel_de_uso_comum_passa(self):
+        self.todos("passa", [
+            "D={t}/x; mkdir -p $D && echo a > $D/a",
+            'D={p}; rm -rf "$D/node_modules"',
+            "D=/etc/nginx; ls $D && cat $D/nginx.conf",
+            'P={w}; grep -c x "$P/.env"',
+            "D=/etc; echo 'usa $D/x' > nota.txt",
+            "D=/etc; echo \\$D/x > nota.txt",
+            "D=/etc touch x",
+            "(D=/etc); touch $D/x",
+            "D=/etc; D={t}; touch $D/x",
+            "D=/etc; unset D; touch $D/x",
+            'for f in *.txt; do rm "$f"; done',
+            'for d in */; do rm -rf "$d/node_modules"; done',
+            "echo $NAO_DEFINIDA > a",
+            "S=meuapp-staging-queue; sudo systemctl restart $S",
+            'for c in "rm -rf /etc/x" ls; do python3 x.py "$c"; done',
+            'C=$(ls /opt/x* | head -1); $C --version',
+            'export HOME=$PWD/h && echo {} > $HOME/.claude/settings.json',
+        ])
+
+    def test_banco_continua_lendo_o_texto_como_antes(self):
+        self.todos("ask", ["DB=loja_test; mysql -e 'DELETE FROM users' $DB",
+                           'Q="drop database loja"; if true; then Q="select 1"; fi; mysql -e "$Q" loja'])
+
+
+class TestFuroLinkNoMesmoComando(Furos):
+    def test_gravar_atraves_do_link_criado_pergunta(self):
+        self.todos("ask", [
+            "ln -s /etc atalho && touch atalho/x",
+            "ln -s /etc {t}/e; echo x > {t}/e/hosts",
+            "ln -sfn /etc/nginx n && cd n && touch x",
+            "ln -s /etc/hosts h && echo x >> h",
+            "ln -s {w} atalho; rm -rf atalho/storage",
+            "ln -s /etc/hosts && echo x >> hosts",
+            "ln -s -t {t} /etc && touch {t}/etc/x",
+            "ln -s {c} c && echo {} > c/settings.json",
+            "ln -s /etc a && ln -s a b && touch b/x",
+            "ln -s /etc atalho && rm -rf atalho/",
+            "ln /etc/hosts h && echo x > h",
+            "D=/etc; ln -s $D atalho && touch atalho/x",
+            "for i in a b; do ln -s /etc $i; done; touch b/x",
+        ])
+
+    def test_link_de_uso_comum_passa(self):
+        self.todos("passa", [
+            "ln -s /etc/hosts h && cat h",
+            "ln -s /etc atalho && rm atalho",
+            "ln -s /etc atalho && ls atalho",
+            "ln -s /etc atalho && rm atalho && mkdir atalho && touch atalho/x",
+            "ln -sfn releases/2 atual && rm -rf atual/cache",
+            "ln -s ../shared/storage storage && touch storage/x",
+            "ln -sfn {t}/a atual && ln -sfn {t}/b atual",
+            "ln -s /etc atalho && mv atalho outro",
+        ])
+
+
+class TestFuroCaminhoComSubstituicao(Furos):
+    def test_caminho_montado_com_cifrao_parentese_pergunta(self):
+        self.todos("ask", [
+            "touch $(echo /etc)/x",
+            'rm -f "$(dirname /etc/nginx/nginx.conf)/x"',
+            "touch `echo /opt`/x",
+            "D=$(echo /etc); touch $D/x",
+            "echo x > /etc/app-$(date +%F).conf",
+            "cp x /opt/$(hostname)/",
+            "cd /etc && echo x > $(pwd)/hosts",
+            "cd $(dirname /etc/nginx/x) && touch y",
+            "rm -rf $(pwd)",
+            'rm -rf "$(cd {w} && pwd)/storage"',
+            "rm -f $(find /etc -name x.conf)",
+            "tar -xf a.tar -C $(realpath /opt)",
+            "rm -rf $(printf %s {w}/storage)",
+            "for f in $(find /etc -name x); do rm $f; done",
+        ])
+
+    def test_rm_da_raiz_do_repositorio_pergunta(self):
+        subprocess.run(["git", "init", "-q", str(self.dev / "outro")], check=True)
+        self.assertEqual(self.bash('rm -rf "$(git rev-parse --show-toplevel)"', cwd=self.dev / "outro")[0], "ask")
+
+    def test_substituicao_de_uso_comum_passa(self):
+        self.todos("passa", [
+            "D=$(mktemp -d); echo a > $D/a; rm -rf $D",
+            "echo x > log-$(date +%F).txt",
+            "mkdir -p {t}/bk-$(date +%s)",
+            "rm -rf build-$(date +%F)",
+            "cd $(git rev-parse --show-toplevel) && ls",
+            'cp x "$(pwd)/y"',
+            "ls $(dirname /etc/hosts)",
+            "rm -rf $(find . -name __pycache__)",
+            'rm -rf "$(cat lista.txt)"',
+            "echo '$(echo /etc)/x' > nota",
+            'echo "$(grep -c x /etc/hosts)" > n.txt',
+            'cd "$(dirname "$0")" && touch x',
+        ])
+
+    def test_leitor_grava_na_temporaria_do_mktemp(self):
+        self.assertEqual(self.bash("T=$(mktemp -d); echo a > $T/a", agente="qa")[0], "passa")
+        self.assertEqual(self.bash(self.troca("D={p}; echo a > $D/a"), agente="qa")[0], "deny")
+
+
+class TestFuroXargs(Furos):
+    def test_xargs_que_grava_pergunta(self):
+        self.todos("ask", [
+            "echo /etc/x | xargs rm -f",
+            "find /etc -name '*.bak' | xargs rm",
+            "find /etc/nginx -type f | xargs sed -i s/a/b/",
+            "find {w} -name '*.log' -print0 | xargs -0 rm -f",
+            "find /opt | grep bak | sort | xargs -n1 rm",
+            "printf '%s\\n' /etc/a /etc/b | xargs touch",
+            "echo /etc | xargs -I{} touch {}/x",
+            "ls | xargs -I {} cp {} /etc/",
+            "grep -rl foo /etc | xargs sed -i s/foo/bar/",
+            "xargs rm -f <<< /etc/x",
+            "find /etc -name x |\n xargs -r -d '\\n' rm",
+            "echo {p} | xargs rm -rf",
+            "cd /etc && cat {t}/l | xargs rm",
+            "ls -d /etc/nginx/* | xargs rm",
+            "find /etc -name x | xargs -I{} sh -c 'rm {}'",
+            "echo /etc/x | sudo xargs rm",
+            "D=/etc; find $D -name x | xargs rm",
+        ])
+
+    def test_xargs_de_uso_comum_passa(self):
+        self.todos("passa", [
+            "find . -name '*.pyc' | xargs rm -f",
+            "find . -type d -name __pycache__ | xargs rm -rf",
+            "git ls-files '*.py' | xargs sed -i s/a/b/",
+            "grep -rl foo . | xargs sed -i s/foo/bar/",
+            "find /etc/nginx -name '*.conf' | xargs grep -n server_name",
+            "find /etc -name x | xargs -I{} cp {} {t}/",
+            "ls /etc | xargs -I{} echo {}",
+            "find {w} -name '*.log' | xargs wc -l",
+            "echo node_modules dist | xargs rm -rf",
+            "find . -name '*.txt' | xargs -n 1 basename",
+            "cat lista | xargs -P 4 -n1 echo",
+            "find . -name '*.php' | xargs -r php -l",
+            "grep -rn xargs docs/",
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

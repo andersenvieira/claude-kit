@@ -27,9 +27,14 @@ NEGA (e diz o caminho):
 - Agente só leitura (qa, revisor-seg, investigador, fiscal) gravando, pelo shell ou por Edit/Write, fora da pasta temporária
   e de ~/docs. Do git ele só troca de branch sem descartar nada, faz pull e vê o stash (list/show).
 - `git commit` com assinatura de IA quando o config tem "commit_sem_ia": true, ou com autor diferente de "autor_git".
-Leitura e o trabalho normal na pasta de desenvolvimento passam. É filtro do texto do comando: variável e arquivo
-chamado por outro arquivo escapam. Nunca trava a sessão: qualquer erro, sai calado."""
+Leitura e o trabalho normal na pasta de desenvolvimento passam. É filtro do texto do comando, e sem rodar nada ele segue,
+dentro do mesmo comando: variável definida e usada (`D=/etc; touch $D/x`, `export`, `for`), link criado por `ln`, `$( )` e
+crase de resultado previsível (echo, printf, pwd, dirname, basename, realpath, mktemp, find, grep -l, git rev-parse
+--show-toplevel; no resto vale o começo do caminho já escrito) e `xargs` (os alvos vêm de quem alimenta o cano).
+Escapam: variável do ambiente ou de comando anterior, nome que só existe rodando (`cat lista | xargs`, `while read`) e
+arquivo chamado por outro arquivo. Nunca trava a sessão: qualquer erro, sai calado."""
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -123,6 +128,17 @@ RX_IA = re.compile(r"Claude-Session:\s*https?://|Co-Authored-By:[^\n]*(?:Claude|
 RX_EMAIL = re.compile(r"<([^<>\s]+@[^<>\s]+)>")
 MAX_SCRIPT = 200_000
 
+LIT = ""  # o `$` que o bash não expande (aspas simples ou `\$`): volta a ser `$` depois da troca das variáveis
+RX_VAR = re.compile(r"\$(?:\{([A-Za-z_]\w*)(?::?[-=?][^{}]*)?\}|([A-Za-z_]\w*))")
+RX_ATRIBUI = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
+ITEM = "item-da-lista"  # nome que só se sabe rodando (saída do find, curinga de um `for`): algo DENTRO da pasta
+MAX_VARIANTES = 50
+ATALHOS = {}  # links criados pelo próprio comando (`ln`): caminho do link -> destino. O disco ainda não os tem.
+XARGS_COM_VALOR = "adEILnPs"
+XARGS_LONGAS = {"--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}
+FILTROS = {"grep", "egrep", "fgrep", "zgrep", "rg", "sort", "uniq", "head", "tail", "cat", "tee", "tr", "cut", "sed", "awk",
+           "shuf", "tac"}  # no cano, só repassam os nomes de quem veio antes
+
 
 def _carregar(nome):
     spec = importlib.util.spec_from_file_location(nome.replace("-", "_"), AQUI / f"{nome}.py")
@@ -142,7 +158,20 @@ def config():
         return {}
 
 
-def resolver(caminho, base):
+def seguir_atalhos(caminho, o_proprio):
+    """Troca o trecho que passa por um link criado no próprio comando. `o_proprio`: o link em si também é seguido (rm, mv e
+    `ln -n` mexem no link, não no destino)."""
+    for _ in range(8):
+        for link in sorted(ATALHOS, key=len, reverse=True):
+            if caminho.startswith(link + os.sep) or (o_proprio and caminho == link):
+                caminho = os.path.normpath(ATALHOS[link] + caminho[len(link):])
+                break
+        else:
+            break
+    return caminho
+
+
+def resolver(caminho, base, segue=True):
     """Caminho absoluto e resolvido; None se depende de variável ou crase, ou se é relativo e a pasta atual não se sabe
     (base None, depois de `cd $VAR`). Curinga: vale a pasta antes dele. $HOME e ${HOME} no começo valem como ~."""
     if caminho:
@@ -151,6 +180,7 @@ def resolver(caminho, base):
         return None
     if base is None and not caminho.startswith(("/", "~")):
         return None
+    segue = segue or caminho.endswith("/")
     m = re.search(r"[*?\[{]", caminho)
     if m:
         antes = caminho[:m.start()]
@@ -158,9 +188,33 @@ def resolver(caminho, base):
         if not caminho:
             caminho = "."
     try:
-        return Path(os.path.normpath(os.path.join(base or "/", os.path.expanduser(caminho)))).resolve()
+        inteiro = os.path.normpath(os.path.join(base or "/", os.path.expanduser(caminho)))
+        return Path(seguir_atalhos(inteiro, segue)).resolve()
     except (OSError, RuntimeError, ValueError):
         return None
+
+
+def sensivel(p):
+    """Sistema, regras do Claude ou produção: basta o começo do caminho para perguntar."""
+    if em_alguma(p, raizes_sistema()) or no_claude(p):
+        return True
+    prod = gp.pasta_prod()
+    return bool(prod) and gp.em_producao(str(p), prod, None, gp.nomes_de_staging())
+
+
+def alvo(caminho, base, segue=True):
+    """`resolver` para quem grava: se o fim depende de algo que só se sabe rodando (`/etc/x-$(date)`), vale a pasta já
+    escrita, e só quando ela é sensível (senão `rm -rf build-$V` viraria "apagar a pasta atual")."""
+    p = resolver(caminho, base, segue)
+    if p is not None or not caminho:
+        return p
+    caminho = re.sub(r"^\$(\{HOME\}|HOME)(?=/|$)", "~", caminho)
+    m = re.search(r"[$`]", caminho)
+    if not m or not m.start():
+        return None
+    antes = caminho[:m.start()]
+    p = resolver(antes if antes.endswith("/") else os.path.dirname(antes) or ".", base, segue)
+    return p if p is not None and sensivel(p) else None
 
 
 def dentro(p, raiz):
@@ -352,18 +406,18 @@ def _palavra(s, i):
             break
         if c == "\\":
             if i + 1 < n and s[i + 1] != "\n":
-                buf.append(s[i + 1])
+                buf.append(s[i + 1].replace("$", LIT))
             i += 2
         elif c == "'":
             j = s.find("'", i + 1)
             j = n if j < 0 else j
-            buf.append(s[i + 1:j])
+            buf.append(s[i + 1:j].replace("$", LIT))
             i = j + 1
         elif s.startswith("$'", i):
             j = i + 2
             while j < n and s[j] != "'":
                 j += 2 if s[j] == "\\" else 1
-            buf.append(s[i + 2:j].encode("utf-8", "replace").decode("unicode_escape", "replace"))
+            buf.append(s[i + 2:j].encode("utf-8", "replace").decode("unicode_escape", "replace").replace("$", LIT))
             i = j + 1
         elif c == '"':
             i += 1
@@ -371,7 +425,7 @@ def _palavra(s, i):
                 d = s[i]
                 if d == "\\" and i + 1 < n and s[i + 1] in '$`"\\\n':
                     if s[i + 1] != "\n":
-                        buf.append(s[i + 1])
+                        buf.append(s[i + 1].replace("$", LIT))
                     i += 2
                 elif s.startswith("$(", i):
                     j = _balanceado(s, i + 2)
@@ -416,6 +470,8 @@ def lexar(cmd):
         nonlocal atual
         if atual["palavras"] or atual["redirs"] or atual["dentro"]:
             itens.append(atual)
+        else:
+            cano = cano or atual["cano"]  # `a |` com o resto na linha de baixo continua sendo cano
         atual = _novo_simples(cano)
 
     while i < n:
@@ -472,7 +528,7 @@ def lexar(cmd):
                 alvo, i, dentro = _palavra(cmd, i)
                 atual["dentro"] += dentro
                 if op in ("<<", "<<-"):
-                    pendentes.append((atual, alvo, op == "<<-"))
+                    pendentes.append((atual, alvo.replace(LIT, "$"), op == "<<-"))
                 elif op == "<<<":
                     atual["heredoc"] = alvo
                 else:
@@ -498,10 +554,10 @@ def novo_cwd(toks, base):
     """Pasta depois de um `cd`/`pushd`. Destino que depende de variável, crase ou `-`: a pasta passa a ser desconhecida (None)."""
     if not toks or toks[0] not in ("cd", "pushd"):
         return base
-    alvo = next((a for a in toks[1:] if not a.startswith("-")), "~")
-    if alvo == "-":
+    destino = next((a for a in toks[1:] if not a.startswith("-")), "~")
+    if destino == "-":
         return None
-    p = resolver(alvo, base)
+    p = alvo(destino, base)
     return str(p) if p is not None else None
 
 
@@ -527,20 +583,24 @@ def escritas_do_comando(verbo, args, base):
         alvos = pos[1:] if verbo in ("chmod", "chown", "chgrp") else pos
         if verbo == "mv" and alvo_t:
             alvos = alvos + [alvo_t]
-        achadas += [(verbo, resolver(a, base), rec) for a in alvos] or [(verbo, None, rec)]
+        do_link = verbo in ("rm", "rmdir", "unlink", "mv")  # no link em si, mexem no link e não no destino
+        achadas += [(verbo, alvo(a, base, not do_link or (verbo == "mv" and k == len(alvos) - 1)), rec)
+                    for k, a in enumerate(alvos)] or [(verbo, None, rec)]
     elif verbo in MUTA_DESTINO:
         destino = alvo_t if alvo_t and verbo in ("cp", "install", "ln") else (pos[-1] if pos else None)
-        achadas.append((verbo, resolver(destino, base) if destino else None, False))
+        troca_link = verbo == "ln" and any(re.fullmatch(r"-[A-Za-z]*[nT][A-Za-z]*|--no-(dereference|target-directory)", o)
+                                           for o in opc)
+        achadas.append((verbo, alvo(destino, base, not troca_link) if destino else None, False))
     elif verbo in ("curl", "wget", "tar", "unzip", "patch", "mysqldump"):
-        achadas += [(verbo, resolver(a, base), False) for a in saidas_de_download_e_pacote(verbo, args)]
+        achadas += [(verbo, alvo(a, base), False) for a in saidas_de_download_e_pacote(verbo, args)]
     elif verbo in ("sed", "perl") and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", o) for o in opc):
-        achadas += [(verbo + " -i", resolver(a, base), False) for a in pos[1:]] or [(verbo + " -i", None, False)]
+        achadas += [(verbo + " -i", alvo(a, base), False) for a in pos[1:]] or [(verbo + " -i", None, False)]
     elif verbo == "dd":
-        achadas += [("dd", resolver(a[3:], base), False) for a in args if a.startswith("of=")]
+        achadas += [("dd", alvo(a[3:], base), False) for a in args if a.startswith("of=")]
     elif verbo == "find":
         if "-delete" in args or any(a in MUTA_TODOS for a in args):
-            achadas.append(("find", resolver(pos[0], base) if pos else None, False))
-        achadas += [("find " + a, resolver(args[k + 1], base), False) for k, a in enumerate(args[:-1])
+            achadas.append(("find", alvo(pos[0], base) if pos else None, False))
+        achadas += [("find " + a, alvo(args[k + 1], base), False) for k, a in enumerate(args[:-1])
                     if a in ("-fprint", "-fprint0", "-fprintf", "-fls")]
     elif verbo == "git":
         pasta, resto = base, list(args)
@@ -639,7 +699,7 @@ def caminho_no_codigo(texto):
 def escritas_do_codigo(verbo, codigo, base):
     if not codigo or not RX_CODIGO_GRAVA.search(codigo):
         return []
-    return [(verbo + " embutido", resolver(c, base), False) for c in RX_LITERAL.findall(codigo) if caminho_no_codigo(c)]
+    return [(verbo + " embutido", alvo(c, base), False) for c in RX_LITERAL.findall(codigo) if caminho_no_codigo(c)]
 
 
 def so_staging(unidades):
@@ -1086,12 +1146,104 @@ def verbos_de(texto):
     return saida
 
 
+def sem_curinga(caminho):
+    """`/etc/*.bak` num `for` ou no xargs é cada item de dentro da pasta, não a pasta inteira."""
+    m = re.search(r"[*?\[]", caminho)
+    if not m or "$(" in caminho:
+        return caminho
+    return (os.path.dirname(caminho[:m.start()]) or ".").rstrip("/") + "/" + ITEM
+
+
+def nomes_achados(verbo, args):
+    """Os caminhos que find, `grep -l` e `ls -d` devolvem, sem rodar; None se o comando não devolve nomes assim."""
+    opc = [a for a in args if a.startswith("-")]
+    pos = posicionais(args)
+    if verbo == "find":
+        raizes, i = [], 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-H", "-L", "-P") or a.startswith("-O"):
+                i += 1
+            elif a == "-D":
+                i += 2
+            elif a.startswith("-") or a in ("(", ")", "!"):
+                break
+            else:
+                raizes.append(a)
+                i += 1
+        return [r.rstrip("/") + "/" + ITEM for r in raizes or ["."]]
+    if verbo in ("grep", "egrep", "fgrep", "zgrep", "rg"):
+        curtas = "".join(o[1:] for o in opc if not o.startswith("--"))
+        recursivo = verbo == "rg" or "r" in curtas or "R" in curtas or "--recursive" in opc
+        nomes = "l" in curtas or "--files-with-matches" in opc
+        if not any(c in curtas for c in "ef"):
+            pos = pos[1:]  # o primeiro é o que se procura
+        if nomes and (pos or recursivo):
+            return [r.rstrip("/") + "/" + ITEM for r in pos or ["."]] if recursivo else pos
+        return ["./" + ITEM] if pos else None  # com arquivo e sem -l sai conteúdo; sem arquivo é filtro
+    if verbo == "ls" and pos and any(o == "--directory" or re.fullmatch(r"-[A-Za-z]*d[A-Za-z]*", o) for o in opc):
+        return pos
+    return None
+
+
+def entradas_do_cano(cadeia):
+    """O que o xargs recebe de quem vem antes no cano. Sem como saber (cat, git ls-files...): algo na pasta atual."""
+    for s in reversed(cadeia):
+        _, _, verbo, args = comando(s["palavras"])
+        if verbo == "echo":
+            return " ".join(a for a in args if not re.fullmatch(r"-[neE]+", a)).split()
+        if verbo == "printf" and args:
+            if "%" in args[0] and len(args) > 1:
+                return " ".join(args[1:]).split()
+            return re.sub(r"\\[nrt0]", " ", args[0]).split()
+        nomes = nomes_achados(verbo, args)
+        if nomes is not None:
+            return nomes
+        if verbo not in FILTROS:
+            break
+    return ["./" + ITEM]
+
+
+def separar_xargs(toks):
+    """(o que vem antes, comando que o xargs roda, marcador do -I, lê de arquivo) ou None se não há xargs."""
+    i = next((k for k, t in enumerate(toks) if t.rsplit("/", 1)[-1] == "xargs" and not comando(toks[:k])[2]), None)
+    if i is None:
+        return None
+    j, marca, arquivo = i + 1, None, False
+    while j < len(toks) and toks[j].startswith("-") and len(toks[j]) > 1:
+        a, j = toks[j], j + 1
+        if a == "--":
+            break
+        if a.startswith("--"):
+            nome, igual, valor = a.partition("=")
+            arquivo = arquivo or nome == "--arg-file"
+            if nome == "--replace":
+                marca = valor or "{}"
+            elif nome in XARGS_LONGAS and not igual:
+                j += 1
+            continue
+        for k, c in enumerate(a[1:], 1):
+            if c in XARGS_COM_VALOR:
+                valor = a[k + 1:]
+                if not valor and j < len(toks):
+                    valor, j = toks[j], j + 1
+                arquivo = arquivo or c == "a"
+                marca = valor if c == "I" else marca
+                break
+            if c in "iel":  # valor opcional, sempre colado
+                marca = (a[k + 1:] or "{}") if c == "i" else marca
+                break
+    return toks[:i], toks[j:], marca, arquivo
+
+
 class Analise:
     """Uma passada pelo comando: gravações achadas, perguntas e negação (git commit)."""
 
     def __init__(self, conf):
         self.conf, self.achadas, self.perguntas, self.nega, self.texto = conf, [], [], None, ""
         self.ambiente = {}  # export VAR=valor (e VAR=valor sozinho) valem para os comandos seguintes
+        self.vars = {}  # nome -> valores possíveis (um, ou um por volta do `for`)
+        ATALHOS.clear()
 
     def rodar(self, cmd, base, nivel=0):
         if nivel > 4 or self.nega:
@@ -1100,51 +1252,261 @@ class Analise:
             self.texto = cmd  # o commit olha o texto todo (export GIT_AUTHOR_EMAIL=... && git commit)
         if RX_CANO_SHELL.search(cmd):
             self.perguntas.append("baixa um script da internet e roda direto (`curl | sh`)")
-        pilha, baixados = [], set()
+        pilha, baixados, cadeia = [], set(), []
         for item in lexar(cmd):
             if item == "(":
-                pilha.append(base)
+                pilha.append((base, dict(self.vars)))
                 continue
             if item == ")":
-                base = pilha.pop() if pilha else base
+                if pilha:
+                    base, self.vars = pilha.pop()
                 continue
-            base = self.simples(item, base, nivel, baixados)
+            if not item["cano"]:
+                cadeia = []
+            base, lido = self.simples(item, base, nivel, baixados, cadeia)
+            cadeia.append(lido)
             if self.nega:
                 return
 
-    def simples(self, s, base, nivel, baixados):
-        for dentro in s["dentro"]:
-            self.rodar(dentro, base, nivel + 1)
-        for op, alvo in s["redirs"]:
-            if op in (">", ">>", ">|", "&>", "&>>", "<>") or (op == ">&" and not re.fullmatch(r"\d+-?|-", alvo)):
-                if alvo != "/dev/null":
-                    self.achadas.append((">", resolver(alvo, base), False))
-        toks = palavras_do_comando(s)
-        if not toks:
-            return base
+    def isolado(self, cmd, base, nivel, extras=None):
+        """Comando que roda em outro shell ($(...), `sh -c`): vê as variáveis, o que ele define não volta."""
+        antes = dict(self.vars)
+        self.vars.update({k: [v] for k, v in (extras or {}).items()})
+        self.rodar(cmd, base, nivel)
+        self.vars = antes
+
+    def substituicao(self, texto, valores, base, nivel):
+        """As palavras que o $(...) vai devolver, quando dá para saber sem rodar; None se não dá."""
+        if nivel > 4 or texto.lstrip().startswith("("):
+            return None
+        itens = [x for x in lexar(texto) if isinstance(x, dict)]
+        if not itens or itens[-1]["cano"]:
+            return None
+        for item in itens[:-1]:  # só `cd x && ...` antes do último
+            toks = self.expandido(item, valores, base, nivel)["palavras"]
+            if toks[:1] != ["cd"]:
+                return None
+            base = novo_cwd(toks, base)
+        ultimo = self.expandido(itens[-1], valores, base, nivel)
+        if any(destino != "/dev/null" for _, destino in ultimo["redirs"]):
+            return None
+        _, _, verbo, args = comando(ultimo["palavras"])
+        pos = posicionais(args)
+        if verbo == "echo":
+            return [a for a in args if not re.fullmatch(r"-[neE]+", a)]
+        if verbo == "printf" and args:
+            if args[0] in ("%s", "%s\\n"):
+                return args[1:]
+            return args if len(args) == 1 and "%" not in args[0] else None
+        if verbo == "pwd":
+            return [base] if base else None
+        if verbo == "dirname" and pos:
+            pasta = os.path.dirname(pos[-1].rstrip("/"))
+            return [pasta] if pasta else (None if "$" in pos[-1] else ["."])
+        if verbo == "basename" and pos:
+            return [os.path.basename(pos[0].rstrip("/"))]
+        if verbo in ("realpath", "readlink") and pos:
+            p = resolver(pos[-1], base)
+            return [str(p)] if p else None
+        if verbo == "mktemp":
+            pasta = valor_de_opcao(args, ("-p", "--tmpdir"))
+            modelo = next((a for a in pos if a != pasta), "")
+            if modelo and not pasta and "-t" not in args:
+                return [modelo]
+            return [os.path.join(pasta or os.environ.get("TMPDIR") or "/tmp", modelo or "tmp.kit")]
+        if verbo == "git":
+            resto, pasta = list(args), base
+            if resto[:1] == ["-C"] and len(resto) > 1:
+                pasta, resto = str(resolver(resto[1], base) or ""), resto[2:]
+            if resto != ["rev-parse", "--show-toplevel"] or not pasta:
+                return None
+            raiz = git_saida(pasta, *resto).strip()
+            return [raiz] if raiz else None
+        nomes = nomes_achados(verbo, args)
+        return None if nomes is None else [sem_curinga(n) for n in nomes]
+
+    def expandir(self, palavra, valores, base, nivel):
+        """A palavra com as variáveis conhecidas e os $(...) previsíveis trocados; o resto fica como está. Devolve uma
+        lista porque um $(...) sozinho pode virar várias palavras."""
+        saida, i, n = [], 0, len(palavra)
+        while i < n:
+            if palavra.startswith("$(", i):
+                j = _balanceado(palavra, i + 2)
+            elif palavra.startswith("$`", i):
+                j = _fim_crase(palavra, i + 2)
+            else:
+                m = RX_VAR.match(palavra, i)
+                nome = m and (m.group(1) or m.group(2))
+                saida.append(valores[nome] if nome in valores else palavra[i])
+                i = m.end() if nome in valores else i + 1
+                continue
+            achado = self.substituicao(palavra[i + 2:j - 1], valores, base, nivel + 1)
+            if achado is not None and i == 0 and j == n:
+                return achado
+            saida.append(palavra[i:j] if achado is None else " ".join(achado))
+            i = j
+        return ["".join(saida).replace(LIT, "$")]
+
+    def expandido(self, s, valores, base, nivel):
+        """O comando simples como o bash vai vê-lo (sem as palavras reservadas do início)."""
+        palavras = []
+        for w in palavras_do_comando(s):
+            m = RX_VAR.fullmatch(w)
+            novas = self.expandir(w, valores, base, nivel)
+            # `$C` no lugar do comando, numa lista de `for` ou com opções dentro: o bash separa nos espaços.
+            if m and (m.group(1) or m.group(2)) in valores and novas and not re.search(r"\$\(|`", novas[0]) \
+                    and (not comando(palavras)[2] or palavras[:1] == ["for"] or novas[0].startswith("-")):
+                novas = novas[0].split()
+            palavras += novas
+        redirs = [(op, " ".join(self.expandir(a, valores, base, nivel))) for op, a in s["redirs"]]
+        texto = None if s["heredoc"] is None else s["heredoc"].replace(LIT, "$")
+        return {**s, "palavras": palavras, "redirs": redirs, "heredoc": texto}
+
+    def variantes(self, s, base):
+        """Um conjunto de valores por volta do `for` cujas variáveis o comando usa."""
+        textos = " ".join(s["palavras"] + [a for _, a in s["redirs"]])
+        usadas = [n for n, v in self.vars.items() if len(v) > 1 and re.search(r"\$\{?%s(?!\w)" % n, textos)]
+        fixos = {**({"PWD": base} if base else {}), **{n: v[0] for n, v in self.vars.items()}}
+        voltas = itertools.product(*[self.vars[n] for n in usadas])
+        return [{**fixos, **dict(zip(usadas, volta))} for volta in itertools.islice(voltas, MAX_VARIANTES)]
+
+    def com_xargs(self, lido, brutos, cadeia, valores, base, nivel):
+        """[(palavras, palavras sem troca)] que rodam de fato. Sem xargs, o próprio comando."""
+        achado = separar_xargs(lido["palavras"])
+        if achado is None:
+            return [(lido["palavras"], brutos)]
+        antes, cmd, marca, arquivo = achado
+        if arquivo or any(op == "<" for op, _ in lido["redirs"]):
+            entradas = ["./" + ITEM]
+        elif lido["heredoc"] is not None:
+            entradas = [x for w in lido["heredoc"].split() for x in self.expandir(w, valores, base, nivel)]
+        else:
+            entradas = entradas_do_cano(cadeia)
+        entradas = [sem_curinga(e) for e in entradas]
+        b_antes, b_cmd = (separar_xargs(brutos) or (antes, cmd))[:2]
+        cmd, b_cmd = cmd or ["echo"], b_cmd or ["echo"]
+        if marca and any(marca in t for t in cmd):
+            return [(antes + [t.replace(marca, e) for t in cmd], b_antes + [t.replace(marca, e) for t in b_cmd])
+                    for e in entradas[:MAX_VARIANTES]]
+        return [(antes + cmd + entradas, b_antes + b_cmd + entradas)]
+
+    def simples(self, s, base, nivel, baixados, cadeia):
+        """Confere um comando simples; devolve (pasta atual depois dele, o comando como foi lido)."""
+        for interno in s["dentro"]:
+            self.isolado(interno, base, nivel + 1)
+        lidos = []
+        for valores in self.variantes(s, base):
+            lido = self.expandido(s, valores, base, nivel)
+            lidos.append(lido)
+            for op, destino in lido["redirs"]:
+                if op in (">", ">>", ">|", "&>", "&>>", "<>") or (op == ">&" and not re.fullmatch(r"\d+-?|-", destino)):
+                    if destino != "/dev/null":
+                        self.achadas.append((">", alvo(destino, base), False))
+            if lido["palavras"]:
+                brutos = [t.replace(LIT, "$") for t in palavras_do_comando(s)]
+                for toks, sem_troca in self.com_xargs(lido, brutos, cadeia, valores, base, nivel):
+                    self.um(lido, toks, sem_troca, base, nivel, baixados)
+        lido = lidos[0]
+        if not lido["palavras"]:
+            return base, lido
+        for volta in lidos:  # `for x in a b; do ln -s ...`: cada volta deixa o seu link
+            if volta["palavras"]:
+                self.lembrar(volta["palavras"], base)
+        return novo_cwd(lido["palavras"], base), lido
+
+    def um(self, s, toks, brutos, base, nivel, baixados):
         interno = gp._texto_de_dentro(toks)
         if interno is not None:
-            self.rodar(interno, base, nivel + 1)
+            self.isolado(interno, base, nivel + 1, atribuicoes(toks))
         sudo, opcoes, verbo, args = comando(toks)
         nome = verbo.rstrip("0123456789.")
         if nome in gp.SHELLS and s["heredoc"] is not None and interno is None \
                 and not [a for a in args if not a.startswith("-")]:
-            self.rodar(s["heredoc"], base, nivel + 1)  # bash <<EOT ... EOT: o corpo é o script
+            self.isolado(s["heredoc"], base, nivel + 1)  # bash <<EOT ... EOT: o corpo é o script
         self.achadas += escritas_do_comando(verbo, args, base)
         codigo = codigo_do_comando(verbo, args, s)
         self.achadas += escritas_do_codigo(verbo, codigo, base)
-        self.perguntas_do_comando(s, sudo, opcoes, verbo, args, base, baixados)
-        if verbo in ("export", "") and toks:
-            self.ambiente.update(atribuicoes([t for t in toks if t != "export"]))
+        self.perguntas_do_comando(s, sudo, opcoes, verbo, args, brutos, base, baixados)
+        if verbo in ("export", ""):
+            self.ambiente.update(atribuicoes([t for t in brutos if t != "export"]))
         if verbo in ("curl", "wget"):
             baixados.update(str(p) for v, p, _ in escritas_do_comando(verbo, args, base) if p)
-        return novo_cwd(toks, base)
 
-    def perguntas_do_comando(self, s, sudo, opcoes, verbo, args, base, baixados):
+    def lembrar(self, toks, base):
+        """O que o comando deixa para os seguintes: variáveis (atribuição, export, for) e links (ln, mv, rm)."""
+        _, _, verbo, args = comando(toks)
+        definicoes = args if verbo in ("export", "declare", "local", "readonly", "typeset") else []
+        if not verbo and all(RX_ATRIBUI.fullmatch(t) for t in toks):
+            definicoes = toks
+        for t in definicoes:
+            m = RX_ATRIBUI.fullmatch(t)
+            if m:
+                self.vars[m.group(1)] = [m.group(2)]
+        if verbo == "for" and args:
+            itens = [sem_curinga(a) for a in args[2:]] if args[1:2] == ["in"] else []
+            if itens:
+                self.vars[args[0]] = itens[:MAX_VARIANTES]
+            else:
+                self.vars.pop(args[0], None)
+        elif verbo in ("read", "unset"):
+            for a in args:
+                self.vars.pop(a, None)
+        elif verbo == "ln":
+            self.lembrar_link(args, base)
+        elif verbo in ("rm", "unlink", "mv"):
+            self.esquecer_link(verbo, args, base)
+
+    @staticmethod
+    def caminho_do_link(link, base):
+        pai = resolver(os.path.dirname(link.rstrip("/")) or ".", base)
+        return None if pai is None else str(pai / os.path.basename(link.rstrip("/")))
+
+    def lembrar_link(self, args, base):
+        opc = [a for a in args if a.startswith("-")]
+        curtas = "".join(o[1:] for o in opc if not o.startswith("--"))
+        pasta = valor_de_opcao(args, ("-t", "--target-directory"))
+        pos = [a for a in posicionais(args) if a != pasta]
+        if not pos:
+            return
+        if pasta:
+            pares = [(d, os.path.join(pasta, os.path.basename(d.rstrip("/")))) for d in pos]
+        elif len(pos) == 1:
+            pares = [(pos[0], os.path.basename(pos[0].rstrip("/")))]
+        else:
+            link = pos[-1]
+            existente = resolver(link, base, "n" not in curtas)
+            if len(pos) > 2 or (existente and existente.is_dir() and "T" not in curtas):
+                pares = [(d, os.path.join(link, os.path.basename(d.rstrip("/")))) for d in pos[:-1]]
+            else:
+                pares = [(pos[0], link)]
+        simbolico = "s" in curtas or "--symbolic" in opc
+        for destino, link in pares:
+            chave = self.caminho_do_link(link, base)
+            if chave is None:
+                continue
+            # link simbólico relativo conta a partir da pasta do link (com -r e no link comum, da pasta atual)
+            p = alvo(destino, os.path.dirname(chave) if simbolico and "r" not in curtas else base)
+            if p is not None and str(p) != chave:
+                ATALHOS[chave] = str(p)
+
+    def esquecer_link(self, verbo, args, base):
+        pos = posicionais(args)
+        for a in (pos[:-1] if verbo == "mv" else pos):
+            chave = None if a.endswith("/") else self.caminho_do_link(a, base)
+            if chave in ATALHOS:
+                destino = ATALHOS.pop(chave)
+                if verbo == "mv" and len(pos) == 2:
+                    novo = self.caminho_do_link(pos[1], base)
+                    if novo:
+                        ATALHOS[novo] = destino
+
+    def perguntas_do_comando(self, s, sudo, opcoes, verbo, args, brutos, base, baixados):
         perguntas, conf = self.perguntas, self.conf
         nome = verbo.rstrip("0123456789.")
         if verbo in CLIENTES_SQL:  # com ou sem sudo, o SQL decide: só leitura ou só banco de teste passa
-            sql = motivo_sql(verbo, args, s, conf)
+            # SQL e banco são lidos sem a troca das variáveis: `-e "$Q"` continua perguntando
+            _, _, verbo_bruto, args_brutos = comando(brutos)
+            sql = motivo_sql(verbo, args_brutos if verbo_bruto == verbo else args, s, conf)
             if sql:
                 perguntas.append(sql)
         elif sudo and not sudo_so_le(opcoes, verbo, args):
@@ -1163,7 +1525,8 @@ class Analise:
         instala = motivo_instalacao(verbo, args, base)
         if instala:
             perguntas.append(instala + ". Registre no changelog de infra: o quê, versão, por quê e como tirar")
-        banco = motivo_artisan(palavras_do_comando(s), base, conf, self.ambiente)
+        escrito = any(t.rsplit("/", 1)[-1] == "artisan" for t in brutos)  # `A="php artisan"; $A migrate`: só no lido
+        banco = motivo_artisan(brutos if escrito else s["palavras"], base, conf, self.ambiente)
         if banco:
             perguntas.append(banco)
         if not sudo and chama_sudo(verbo, args, base):
