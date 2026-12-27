@@ -10,10 +10,10 @@ Como rodar: `python3 ~/.claude/kit/kit.py <comando>`. Atalho opcional no termina
 
 | Comando | Para que serve | Exemplo |
 |---|---|---|
-| `kit onde <nome>` | Onde fica o projeto (dev, produção, site), situação e onde está o que falta | `kit onde meuprojeto` |
+| `kit onde <nome>` | Onde fica o projeto (dev, produção, site), situação e onde está o que falta. Avisa em 1 linha se a anotação está desatualizada | `kit onde meuprojeto` |
 | `kit projetos` | Mapa de todos os projetos desta máquina; avisa apelido repetido | `kit projetos` |
-| `kit pendencias` | O que falta em cada frente em andamento, uma linha por frente. Se houver frente em andamento fora dos projetos mapeados (só confere `~/docs` e a pasta atual), avisa em 1 linha: "há frentes fora de ~/dev: <caminho>" | `kit pendencias` |
-| `kit conferir` | Confere os arquivos de situação: campos, tamanho, frente renomeada, documento novo sem registro. No índice, aceita `: ` ou ` — ` (travessão) depois de `- nome (status)` e de `- caminho.md`; linha fora disso aparece com o formato esperado | `kit conferir` |
+| `kit pendencias` | O que falta em cada frente em andamento, uma linha por frente. Se houver frente em andamento fora dos projetos mapeados (só confere `~/docs` e a pasta atual), avisa em 1 linha: "há frentes fora de ~/dev: <caminho>". Uma linha de aviso por projeto com anotação desatualizada | `kit pendencias` |
+| `kit conferir` | Confere os arquivos de situação: campos, tamanho, frente renomeada, documento novo sem registro. No índice, aceita `: ` ou ` — ` (travessão) depois de `- nome (status)` e de `- caminho.md`; linha fora disso aparece com o formato esperado. Lista as anotações vencidas: commit (HEAD, na produção configurada ou no dev) com data posterior ao `atualizado:` mais novo do índice e das frentes. Só lê; nada é migrado | `kit conferir` |
 | `kit iniciar` | Cria `docs/situacao.md` no projeto da pasta atual (não sobrescreve) | `kit iniciar` |
 | `kit apelido <projeto> "<palavra>"` | Acrescenta um apelido no `apelidos:` de `docs/situacao.md` (sem repetir). Recusa palavra com menos de 3 letras e palavra comum sozinha (ponto, card, fila, home, v2, central...); "central do bairro" vale. Se outro projeto já usa o apelido, grava e avisa que agora serve para dois | `kit apelido meuprojeto "meu app"` |
 | `kit frente <nome>` | Cria `docs/frentes/<nome>.md` e põe no índice | `kit frente login "refazer a tela de login"` |
@@ -66,7 +66,7 @@ Apelidos (`apelidos:` no cabeçalho) são outros jeitos de chamar: "fila card", 
 - `projeto-citado`: você citou um projeto, ele acrescenta uma linha com pastas, situação e onde está o Falta.
 - `registro`: depois de editar arquivo ou rodar comando num projeto de desenvolvimento, grava no diário o que mudou
   (arquivos e total; no primeiro contato só a base). Git lento: prazo de 0,5 s no total e recuo de 5 min no projeto. No fim da sessão ou em erro de API, grava `parou` se havia trabalho aberto. `KIT_REGISTRO=0` desliga.
-  O `projeto-citado` grava o `pedido` (sem chamar o git); o texto dele só entra com `"diario_pedido_texto": true` no `config.json`.
+  O `projeto-citado` grava o `pedido` (a gravação não chama o git; o aviso de anotação desatualizada chama, com 0,5 s no total); o texto dele só entra com `"diario_pedido_texto": true` no `config.json`.
 - `situacao-em-dia`: no fim da resposta, se o código mudou e a frente não, ou se um documento mudou de nome
   ou apareceu sem registro, pede ao Claude para acertar antes de encerrar. Só cobra os arquivos de situação
   mexidos agora; pendência antiga aparece no `kit conferir`.

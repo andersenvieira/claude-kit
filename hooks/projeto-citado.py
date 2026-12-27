@@ -4,11 +4,14 @@ curta (até 350 caracteres) com onde ele fica, onde parou e onde está o "Falta"
 `pedido` no diário do projeto (kit_diario; só com pasta de desenvolvimento; o texto do pedido só entra se o
 config.json tiver "diario_pedido_texto": true). Se a sessão já trabalha em A e a fala cita B, avisa para não trocar de projeto sem o dono pedir.
 Texto que não é do dono (mensagem de outro agente, aviso do sistema) não gera nada.
-Não cita projeto nenhum: não acrescenta nada. Custo: zero token de modelo; só lê arquivos pequenos.
+Não cita projeto nenhum: não acrescenta nada. Custo: zero token de modelo; lê arquivos pequenos.
+Anotação mais velha que o último commit (produção ou dev) ganha 1 linha de aviso; o git tem 0,5 s no total e,
+se não responder, o aviso é omitido.
 Precisa da pasta kit/ do kit ao lado da pasta hooks/ (~/.claude/kit)."""
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 for _f in (sys.stdin, sys.stdout):
@@ -20,6 +23,7 @@ for _f in (sys.stdin, sys.stdout):
 KIT = Path(__file__).resolve().parent.parent / "kit"
 sys.path.insert(0, str(KIT))
 MAX_PROJETOS = 3
+PRAZO_GIT = 0.5  # segundos, para todos os projetos citados juntos
 
 
 def projeto_da_sessao(lista, cwd, sessao):
@@ -59,7 +63,7 @@ def main():
     except Exception:
         return  # o hook nunca atrapalha o pedido
     try:
-        from kit_projetos import citados, config, fala_do_dono, linha_curta, projetos
+        from kit_projetos import aviso_vencida, citados, config, fala_do_dono, linha_curta, projetos
         if not fala_do_dono(texto):
             return  # mensagem de outro agente ou do sistema: não cita projeto "pelo dono"
         cfg, sessao = config(), dados.get("session_id")
@@ -71,6 +75,11 @@ def main():
         linhas += [linha_curta(p, fr) for p, fr in achados]
     except Exception:
         return
+    try:
+        prazo = time.monotonic() + PRAZO_GIT
+        linhas += [a for a in (aviso_vencida(p, prazo) for p, _ in achados) if a]
+    except Exception:
+        pass  # o aviso nunca atrapalha o pedido
     try:
         registrar_pedidos(achados, texto, sessao, cfg)
         atual = projeto_da_sessao(lista, dados.get("cwd"), sessao) if achados else ""

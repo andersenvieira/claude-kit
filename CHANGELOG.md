@@ -22,6 +22,12 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
   anterior, nome que só existe rodando (`cat lista | xargs`, `while read`) e arquivo chamado por outro arquivo escapam;
   PowerShell não coberto.
 
+**Situação desatualizada**
+- `kit onde`, `kit pendencias` e o `projeto-citado` avisam em 1 linha quando há commit (produção configurada ou dev)
+  depois do `atualizado:` da situação; `kit conferir` lista as vencidas. Nada é migrado nem apagado.
+- Limites: vale o HEAD (commit em outro ramo não conta), mesmo dia não é cobrado, mudança sem commit não aparece; se o git
+  recusar a pasta ou passar do prazo (0,5 s no hook), o aviso é omitido.
+
 **Para o dono, no dia a dia**
 - Resposta curta: a primeira linha é o resultado. Depois vem só o que pede decisão sua, com a recomendada marcada. O detalhe vai
   para um arquivo e a resposta dá o caminho. Risco crítico nunca fica de fora.

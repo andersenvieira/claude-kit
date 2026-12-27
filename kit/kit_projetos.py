@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 from kit_situacao import GENERICAS, frentes_do_indice, ler, lista, norm, resumo_modelo
@@ -17,6 +18,7 @@ PADRAO = {
     "nginx": ["/etc/nginx/conf.d", "/etc/nginx/sites-enabled"],
     "diario_pedido_texto": False,   # true: o diário guarda até 160 caracteres do pedido; false: só o evento
 }
+TEMPO_COMMIT = 2.0  # segundos por `git log`; quem não pode esperar passa um `prazo`
 IGNORAR = {"backups", "backup", "docs", "logs", "html", "node_modules", "arquivo", "__pycache__", "vendor"}
 
 
@@ -119,6 +121,49 @@ def _git_da_pasta(pasta):
     if not urls:
         return False, None
     return False, _chave_repositorio(urls.get('remote "origin"') or urls[sorted(urls)[0]])
+
+
+def _data(valor):
+    """'AAAA-MM-DD' no começo do texto, ou ''."""
+    m = re.match(r"\d{4}-\d\d-\d\d(?!\d)", str(valor or "").strip())
+    return m.group(0) if m else ""
+
+
+def _ultimo_commit(pasta, prazo=None):
+    """'AAAA-MM-DD' do último commit (HEAD) do repositório cuja raiz é `pasta`; '' se não der para saber (sem .git,
+    sem git, git lento ou recusado). Só leitura. Sem .git na pasta não sobe para o repositório de cima."""
+    tempo = TEMPO_COMMIT if prazo is None else min(TEMPO_COMMIT, prazo - time.monotonic())
+    if tempo <= 0 or not (Path(pasta) / ".git").exists():
+        return ""
+    from kit_diario import GitLento, _rodar_git
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
+    try:
+        rc, saida = _rodar_git(["-C", str(pasta), "log", "-1", "--no-show-signature", "--format=%cs"], tempo, env)
+    except (OSError, GitLento):
+        return ""
+    return _data(saida.decode("ascii", "replace")) if rc == 0 else ""
+
+
+def anotacao_vencida(p, prazo=None):
+    """(data da anotação, data do commit, "na produção" ou "no dev") quando há commit depois do `atualizado:` mais
+    novo do projeto (índice e frentes); senão None. Sem data válida ou sem commit conhecido: None."""
+    if not p["info"]:
+        return None
+    infos = [p["info"]] + [f["info"] for f in p["frentes"] if f["info"]]
+    anotada = max(_data(i["campos"].get("atualizado")) for i in infos)
+    if not anotada:
+        return None
+    commits = [(_ultimo_commit(pasta, prazo), onde) for pasta, onde in ((p["prod"], "na produção"), (p["dev"], "no dev"))
+               if pasta]
+    data, onde = max(commits, key=lambda c: c[0], default=("", ""))
+    return (anotada, data, onde) if data > anotada else None
+
+
+def aviso_vencida(p, prazo=None):
+    """A linha de aviso para mostrar junto da situação do projeto, ou ''."""
+    v = anotacao_vencida(p, prazo)
+    return (f"[kit] {p['nome']}: anotação de {v[0]} desatualizada (commit de {v[1]} {v[2]}). "
+            "Confira o git log antes de informar.") if v else ""
 
 
 def projetos(cfg=None):

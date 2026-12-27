@@ -238,12 +238,12 @@ class GitLento(Exception):
     pass
 
 
-def _rodar_git(args, tempo):
+def _rodar_git(args, tempo, env=None):
     """Saída do git. Estourou o tempo: mata o git e os filhos dele (grupo próprio) e levanta GitLento, sem esperar o
     cano fechar (um filho solto manteria o `subprocess.run` preso até ele acabar)."""
     kw = {"start_new_session": True} if os.name == "posix" else {}
     proc = subprocess.Popen(["git", "--no-optional-locks", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            stdin=subprocess.DEVNULL, **kw)
+                            stdin=subprocess.DEVNULL, env=env, **kw)
     try:
         saida, _ = proc.communicate(timeout=tempo)
     except subprocess.TimeoutExpired:

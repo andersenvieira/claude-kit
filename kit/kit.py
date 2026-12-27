@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from kit_projetos import chave, citados, config, curto, linha, projetos  # noqa: E402
+from kit_projetos import anotacao_vencida, aviso_vencida, chave, citados, config, curto, linha, projetos  # noqa: E402
 from kit_situacao import (FORMATO_DOC, FORMATO_FRENTE, GENERICAS, RX_FM, apelido_invalido,  # noqa: E402
                           documentos_do_indice, frentes_do_indice, ler, linhas_da_secao, linhas_fora_do_formato, lista,
                           norm, validar)
@@ -179,6 +179,9 @@ def cmd_onde(args):
         print(f"[kit] '{a}' serve para {' e '.join(nomes)}: diga qual.")
     for p, fr in achados:
         print(linha(p, fr))
+        aviso = aviso_vencida(p)
+        if aviso:
+            print(aviso)
     if not achados and not ambiguos:
         k = chave(" ".join(args))
         perto = [p["nome"] for p in lp if k and (k in chave(p["nome"]) or chave(p["nome"]) in k)]
@@ -236,8 +239,9 @@ def frentes_fora_dos_projetos():
 
 
 def cmd_pendencias(_):
-    n = 0
+    n, vencidas = 0, []
     for p in projetos():
+        vencidas.append(aviso_vencida(p))
         for f in p["frentes"]:
             if f["status"] != "em andamento" or not f["info"]:
                 continue
@@ -248,10 +252,40 @@ def cmd_pendencias(_):
             n += 1
     if not n:
         print("Nenhuma frente em andamento.")
+    for aviso in filter(None, vencidas):
+        print(aviso)
     fora = frentes_fora_dos_projetos()
     if fora:
         print(f"há frentes fora de {curto(config().get('dev') or '~/dev')}: {', '.join(curto(p) for p in fora)}")
     return 0
+
+
+def _projetos_a_conferir(pasta, lp):
+    """O projeto mapeado dono da pasta (dev ou produção); fora do mapa, um montado dos arquivos dela."""
+    for p in lp:
+        if pasta.resolve() in [Path(d).resolve() for d in (p["dev"], p["prod"]) if d]:
+            return [p]
+    sit = pasta / "docs/situacao.md"
+    if not sit.is_file():
+        return []
+    frentes = [{"info": ler(f)} for f in sorted((pasta / "docs/frentes").glob("*.md"))]
+    return [{"nome": pasta.name, "dev": pasta, "prod": None, "info": ler(sit), "frentes": frentes}]
+
+
+def anotacoes_vencidas(pasta=None):
+    """[(pasta da anotação, data dela, data do commit, onde)] de um projeto (`pasta`) ou de todos, mais a atual."""
+    lp = projetos()
+    if pasta:
+        lidos = _projetos_a_conferir(pasta, lp)
+    else:
+        atual = _projetos_a_conferir(raiz_projeto(), lp)
+        lidos = lp + [p for p in atual if p not in lp]
+    achadas = []
+    for p in lidos:
+        v = anotacao_vencida(p)
+        if v:
+            achadas.append((p["dev"] or p["prod"], *v))
+    return achadas
 
 
 def cmd_conferir(args):
@@ -269,6 +303,12 @@ def cmd_conferir(args):
             for arq, prob in probs:
                 print(f"  {arq}: {prob}")
             total += len(probs)
+    vencidas = anotacoes_vencidas(raiz_projeto(args[0]) if args else None)
+    if vencidas:
+        print("Anotações vencidas (há commit depois do `atualizado:`):")
+        for base, anotada, data, onde in vencidas:
+            print(f"  {curto(base)}: anotação de {anotada}, commit de {data} {onde}")
+        total += len(vencidas)
     print("Tudo no padrão." if not total else f"{total} ponto(s) para acertar.")
     return 1 if total else 0
 
