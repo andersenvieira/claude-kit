@@ -148,3 +148,6 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
 18. Pergunta de ok com recomendação (5.0.0). Antes do botão `Ok: <ação>`, o resumo termina com "Recomendo aprovar" ou
     "Recomendo não aprovar" e o motivo. É regra de texto (núcleo e `devops`); o `botao-ok` não mudou e não confere isso.
 19. Dispensa do `qa` (5.0.0): só em staging, pelo mesmo botão (`Ok: sem QA`), que grava a linha em `docs/aprovacoes.md`.
+20. Área de teste (5.0.0). `kit area` cria e apaga só dentro de `~/testes` (`%USERPROFILE%\testes` no Windows). O
+    `guarda-sistema` deixa o agente só leitura gravar também ali; se `~/testes` for atalho, não deixa. `kit area fechar` não
+    pede ok. Nada a acrescentar em `permissions`; apagar `~/testes` inteira com `rm -r` continua perguntando.

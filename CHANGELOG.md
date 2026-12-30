@@ -13,7 +13,7 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
 - Agendamento (crontab sem `-l`, at, batch, atrm, systemd-run --on-*), serviço, instalação global e baixar e rodar perguntam.
 - A pasta do Claude inteira (~/.claude, ~/.claude-*, CLAUDE_CONFIG_DIR: settings, hooks, agents, skills), ~/.claude.json e o
   config do kit perguntam; passa o que o Claude Code grava no uso (state, projects, logs, memory).
-- Agente só leitura (qa, revisor-seg, investigador, fiscal) não grava fora da pasta temporária e de ~/docs, nem por Edit/Write;
+- Agente só leitura (qa, revisor-seg, investigador, fiscal) não grava fora da pasta temporária, de ~/testes e de ~/docs, nem por Edit/Write;
   do git só troca de branch sem descartar nada, pull e stash list/show.
 - O comando é lido por um analisador de shell (aspas, `( )`, `$( )`, crase, heredoc, `sh -c`, `cd` seguido). Lacunas que o
   `qa` achou viraram teste com a entrada exata dele (`testes/casos_guarda_sistema_qa.tsv`).
@@ -21,6 +21,16 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
   `ln`, caminho montado com `$(...)` ou crase de resultado previsível e `xargs`. Limites: variável do ambiente ou de comando
   anterior, nome que só existe rodando (`cat lista | xargs`, `while read`) e arquivo chamado por outro arquivo escapam;
   PowerShell não coberto.
+
+**Área de teste (`kit area criar|listar|fechar`, novo)**
+- Cópia de projeto, banco de teste, perfil de navegador e foto de tela vão para `~/testes/<projeto>/<data>-<assunto>`, não para
+  o `/tmp`. Quem criou fecha ao terminar; sobra com mais de 7 dias é mostrada ao dono. Nada é apagado sozinho.
+- `fechar` não pede ok e não sai de `~/testes`: nome validado, atalho (link, junção do Windows) e montagem não são
+  percorridos, `~/testes` ou projeto que seja atalho é recusado. Somente leitura (como no `.git`) não trava o `fechar`.
+- Agente só leitura passa a gravar também em `~/testes` (nada mais; não vale se `~/testes` for atalho). `kit shot` aceita
+  `.png` de destino dentro da área.
+- Limites: o `guarda-sistema` lê o texto do comando, então hardlink feito dentro da área continua apontando para o original;
+  no Windows não foi testado em máquina real (somente leitura e junção testados por simulação).
 
 **Situação desatualizada**
 - `kit onde`, `kit pendencias` e o `projeto-citado` avisam em 1 linha quando há commit (produção configurada ou dev)

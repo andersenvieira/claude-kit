@@ -24,8 +24,8 @@ PERGUNTA (o dono decide na tela):
 - Script ou código embutido (python -c, heredoc, `sh -c`) que chama `sudo` ou grava na produção ou no sistema.
 - `git push` com commit de outro autor, quando o config tem "autor_git".
 NEGA (e diz o caminho):
-- Agente só leitura (qa, revisor-seg, investigador, fiscal) gravando, pelo shell ou por Edit/Write, fora da pasta temporária
-  e de ~/docs. Do git ele só troca de branch sem descartar nada, faz pull e vê o stash (list/show).
+- Agente só leitura (qa, revisor-seg, investigador, fiscal) gravando, pelo shell ou por Edit/Write, fora da pasta temporária,
+  de ~/testes (área de teste do `kit area`; se ~/testes for atalho, não vale) e de ~/docs. Do git ele só troca de branch sem descartar nada, faz pull e vê o stash (list/show).
 - `git commit` com assinatura de IA quando o config tem "commit_sem_ia": true, ou com autor diferente de "autor_git".
 Leitura e o trabalho normal na pasta de desenvolvimento passam. É filtro do texto do comando, e sem rodar nada ele segue,
 dentro do mesmo comando: variável definida e usada (`D=/etc; touch $D/x`, `export`, `for`), link criado por `ln`, `$( )` e
@@ -288,6 +288,16 @@ def areas_temporarias(dados):
         except (OSError, RuntimeError):
             pass
     return saida
+
+
+def area_de_teste():
+    """~/testes (`kit area`), onde o agente só leitura também grava; nada se for atalho ou se o kit_area faltar."""
+    try:
+        from kit_area import raiz_segura
+        p = raiz_segura()
+    except Exception:
+        return []
+    return [p] if p else []
 
 
 def comando(toks):
@@ -1565,12 +1575,13 @@ def decidir(dados):
     cwd = os.path.abspath(os.path.expanduser(dados.get("cwd") or os.getcwd()))
     livres = areas_temporarias(dados)
     agente = dados.get("agent_type")
-    relatorios = livres + [(Path.home() / "docs").resolve()]  # o relatório do qa e do revisor-seg vai em ~/docs
+    # o relatório do qa e do revisor-seg vai em ~/docs; cópia, banco de teste, perfil e foto, na área de teste
+    relatorios = livres + area_de_teste() + [(Path.home() / "docs").resolve()]
     if nome in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         p = resolver(ti.get("file_path") or ti.get("notebook_path") or "", cwd)
         if agente in SO_LEITURA and (p is None or not em_alguma(p, relatorios)):
             return "deny", (f"o agente `{agente}` é só leitura e não edita {p or 'arquivo'}. Devolva ao gerente o que precisa "
-                            "mudar; relatório, só na pasta temporária ou em ~/docs.")
+                            "mudar; relatório, só em ~/docs; arquivo de apoio, só na área de teste (`kit area criar`).")
         motivo = motivo_de_caminho(p, nome, False, livres, None) if p else None
         return ("ask", motivo) if motivo else (None, "")
     if nome != "Bash" or not isinstance(ti.get("command"), str) or not ti["command"].strip():
@@ -1585,7 +1596,7 @@ def decidir(dados):
                 continue
             if p is not None and not em_alguma(p, relatorios):
                 return "deny", (f"o agente `{agente}` é só leitura e este comando grava (`{verbo}` em {p}). Devolva ao gerente "
-                                "o que precisa mudar; arquivo de apoio, só na pasta temporária.")
+                                "o que precisa mudar; arquivo de apoio, só na área de teste (`kit area criar`).")
     if analise.nega:
         return "deny", analise.nega
     prod = gp.pasta_prod()

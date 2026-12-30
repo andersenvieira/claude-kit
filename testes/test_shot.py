@@ -242,6 +242,25 @@ class TestArgumentos(unittest.TestCase):
                     r = self.shot("http://localhost:8080/", "390", saida, home=home, cwd=proj, FALSO_MEDIDA=medida())
                     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_imagem_na_area_de_teste_e_nunca_por_atalho_para_fora(self):
+        with casa_falsa() as (home, _):
+            proj, fora, area = home / "proj", home / "fora", home / "testes" / "proj" / "20261230-qa"
+            for p in (proj, fora, area):
+                p.mkdir(parents=True)
+            r = self.shot("http://localhost:8080/", "390", str(area / "tela.png"), home=home, cwd=proj, FALSO_MEDIDA=medida())
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((area / "tela.png").is_file())
+            (area / "saida").symlink_to(fora, target_is_directory=True)
+            r = self.shot("http://localhost:8080/", "390", str(area / "saida" / "a.png"), home=home, cwd=proj,
+                          FALSO_MEDIDA=medida())
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            (home / "testes").rename(home / "antiga")
+            (home / "testes").symlink_to(fora, target_is_directory=True)
+            r = self.shot("http://localhost:8080/", "390", str(home / "testes" / "a.png"), home=home, cwd=proj,
+                          FALSO_MEDIDA=medida())
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertEqual(list(fora.iterdir()), [])
+
     def test_arquivo_so_dentro_da_pasta_do_projeto_e_nunca_env(self):
         with casa_falsa() as (home, _):
             proj = home / "proj"

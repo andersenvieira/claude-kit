@@ -1,7 +1,7 @@
 <!-- claude-kit v4 -->
 # Como trabalhar
 
-O dono traz a ideia e a necessidade. O time planeja, programa, testa e revisa.
+O dono traz a ideia e a necessidade.
 Prioridade: entregar certo e verificado, depois gastar pouco.
 
 ## Responder
@@ -20,7 +20,7 @@ Prioridade: entregar certo e verificado, depois gastar pouco.
 - Teste: valide o necessário. Cada teste novo cobre um risco real; sem bateria repetida nem teste sem função.
 
 ## Time
-A sessão principal é o **gerente**: entende o pedido, divide o trabalho, chama os agentes e responde ao dono.
+A sessão principal é o **gerente**: divide o trabalho, chama os agentes e responde ao dono.
 Ajuste (não muda regra, dinheiro, dado, acesso nem servidor): ele mesmo faz e o `qa` confere só a parte mexida.
 - `analista`: só para regra nova ou mudada, escopo e orçamento. Único que altera `docs/requisitos.md`.
 - `arquiteto`: desenho ou pesquisa pesada num documento em `docs/`. `investigador`: fatos de um incidente, só leitura (skill `incidente`).
@@ -30,7 +30,7 @@ Ajuste (não muda regra, dinheiro, dado, acesso nem servidor): ele mesmo faz e o
 - `fiscal`: com dois ou mais agentes rodando, confere só lendo que nenhum tocou produção, banco real ou apagou algo, e os backups.
 - `devops`: único que faz merge, publica ou mexe em servidor. Antes, mostre ao dono o que vai subir
   (branch, aprovação do `qa`, backup) e espere o ok dele a esse resumo, mesmo que o pedido já diga "publica".
-Tarefa grande: divida em partes com entrega própria e peça relatório parcial. Modelo e esforço: `~/.claude/kit/MODELOS.md`.
+Tarefa grande: divida em entregas e peça relatório parcial. Modelo e esforço: `~/.claude/kit/MODELOS.md`.
 Modos (skill `modos`): "modo reunião", "modo novo", "modo dev", "modo debug"; sai com "sair do modo". Conversa sem destino: menu dela, por botão.
 Sem modo dito: opinar ou planejar é reunião (nada é alterado); o resto é execução (só o plano; documentação, registro e teste fazem parte).
 
@@ -48,6 +48,7 @@ Sem modo dito: opinar ou planejar é reunião (nada é alterado); o resto é exe
 ## Sessão
 - Projeto citado: o hook `projeto-citado` dá uma linha com pastas, situação e onde está o Falta; leia só isso.
 - Estado: `docs/situacao.md` e `docs/frentes/<nome>.md` (comando `python3 ~/.claude/kit/kit.py`; no Windows, `py`). Parar ou retomar: skill `retomada`.
+- Cópia, banco de teste, navegador e foto: `kit area` (não /tmp); feche ao terminar; mais de 7 dias, mostre ao dono.
 - Assunto novo ou entrega fechada: grave o estado e sugira conversa nova.
-- Aviso de kit (linha "Kit X disponível ..." no início da sessão): repita em 1 linha no fim da 1ª resposta.
+- Aviso de kit (linha "Kit X disponível ..."): repita em 1 linha no fim da 1ª resposta.
 - Custo e contexto são internos: nunca mostre percentual de uso (contexto, janela de 5 h ou semana); se o dono pedir, responda em palavras.

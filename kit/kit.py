@@ -16,6 +16,11 @@ Lista de comandos com exemplos: COMANDOS.md na raiz do kit.
                          captura a tela com o chromium (padrão 390 px) e reprova rolagem lateral, texto cortado
                          com "…" e alvo de toque menor que 44 px (saída 0 ok, 1 reprovou, 2 uso, 3 sem chromium)
   kit env <arquivo .env> lista as chaves sem mostrar senha: só configuração comum (APP_ENV, DB_HOST...) aparece
+  kit area criar <projeto> <assunto>
+                         cria a pasta de teste ~/testes/<projeto>/<data>-<assunto> e imprime o caminho
+  kit area listar        o que está aberto, com tamanho e idade (marca o que passou de 7 dias)
+  kit area fechar <projeto> <assunto>
+                         apaga as pastas desse assunto (nunca fora de ~/testes; não segue atalho)
 """
 import base64
 import json
@@ -33,6 +38,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kit_area  # noqa: E402
 from kit_projetos import anotacao_vencida, aviso_vencida, chave, citados, config, curto, linha, projetos  # noqa: E402
 from kit_situacao import (FORMATO_DOC, FORMATO_FRENTE, GENERICAS, RX_FM, apelido_invalido,  # noqa: E402
                           documentos_do_indice, frentes_do_indice, ler, linhas_da_secao, linhas_fora_do_formato, lista,
@@ -828,20 +834,20 @@ def _falhas(m, largura):
 
 
 def _saida_recusada(saida, pasta_padrao):
-    """Motivo para recusar o destino da imagem, ou None. Só *.png em ~/.claude/state/shots ou na pasta do projeto atual,
-    e nunca por cima de um arquivo existente que não seja PNG (o comando apaga o destino antes de capturar)."""
+    """Motivo para recusar o destino da imagem, ou None. Só *.png em ~/.claude/state/shots, na área de teste (~/testes)
+    ou na pasta do projeto atual, e nunca por cima de um arquivo existente que não seja PNG (o comando apaga o destino antes de capturar)."""
     if saida.suffix.lower() != ".png":
         return f"A imagem tem de terminar em .png (recebi {saida.name}). Use por exemplo shot-390.png."
     dentro = False
-    for base in (pasta_padrao.resolve(), Path.cwd().resolve()):
+    for base in filter(None, (pasta_padrao.resolve(), kit_area.raiz_segura(), Path.cwd().resolve())):
         try:
             saida.relative_to(base)
             dentro = True
         except ValueError:
             pass
     if not dentro:
-        return (f"Não gravo a imagem em {saida}: só dentro de {pasta_padrao} ou da pasta do projeto atual. "
-                "Sem o último argumento, ela vai para a primeira.")
+        return (f"Não gravo a imagem em {saida}: só dentro de {pasta_padrao}, da área de teste (`kit area criar`) ou da "
+                "pasta do projeto atual. Sem o último argumento, ela vai para a primeira.")
     if saida.is_dir():
         return f"{saida} é uma pasta; informe um arquivo .png."
     if saida.exists():
@@ -1003,9 +1009,52 @@ def cmd_env(args):
     return 0
 
 
+USO_AREA = "uso: kit area criar <projeto> <assunto> | kit area listar | kit area fechar <projeto> <assunto>"
+
+
+def _listar_areas():
+    abertas = kit_area.abertas()
+    for projeto, nome, caminho in abertas:
+        tamanho, dias = kit_area.medir(caminho)
+        aviso = f"  (mais de {kit_area.DIAS_SOBRA} dias)" if dias > kit_area.DIAS_SOBRA else ""
+        print(f"{projeto:14} {nome:36} {tamanho / 1e6:8.0f} MB  {dias} dia(s){aviso}")
+    if not abertas:
+        print("Nenhuma área de teste aberta.")
+    return 0
+
+
+def _fechar_area(projeto, assunto):
+    apagadas, atalhos, falhas = kit_area.fechar(projeto, assunto)
+    for p in apagadas:
+        print(f"apagado: {p.as_posix()}")
+    for p in atalhos:
+        print(f"é um atalho (link), não mexo: {p.as_posix()}", file=sys.stderr)
+    for caminho, motivo in falhas[:10]:
+        print(f"não consegui apagar {caminho}: {motivo}", file=sys.stderr)
+    if len(falhas) > 10:
+        print(f"... e mais {len(falhas) - 10}", file=sys.stderr)
+    return 1 if atalhos or falhas else 0
+
+
+def cmd_area(args):
+    try:
+        if args[:1] == ["criar"] and len(args) == 3:
+            print(kit_area.criar(args[1], args[2]).as_posix())  # barra normal: o caminho vale no Git Bash do Windows
+            return 0
+        if args == ["listar"]:
+            return _listar_areas()
+        if args[:1] == ["fechar"] and len(args) == 3:
+            return _fechar_area(args[1], args[2])
+    except (kit_area.Recusa, OSError) as e:
+        print(f"kit area: {e}", file=sys.stderr)
+        return 1
+    print(USO_AREA, file=sys.stderr)
+    return 2
+
+
 COMANDOS = {"onde": cmd_onde, "projetos": cmd_projetos, "pendencias": cmd_pendencias, "conferir": cmd_conferir,
             "iniciar": cmd_iniciar, "apelido": cmd_apelido, "frente": cmd_frente, "concluir": cmd_concluir, "migrar": cmd_migrar, "shot": cmd_shot,
-            "env": cmd_env}
+            "env": cmd_env, "area": cmd_area}
 
 
 def main(argv):

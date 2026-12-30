@@ -99,6 +99,65 @@ class TestLacunaB_PapelSoLeitura(Base):
         self.assertEqual(self.bash(f"touch {self.proj}/arquivo", agente="dev")[0], "passa")
 
 
+class TestAreaDeTeste(Base):
+    """~/testes (`kit area`): o agente só leitura grava ali e em mais nada novo."""
+
+    LEITORES = ("qa", "revisor-seg", "investigador", "fiscal")
+
+    def setUp(self):
+        super().setUp()
+        self.testes = self.home / "testes"
+        self.area = self.testes / "meuapp" / "20261230-qa"
+
+    def test_leitor_grava_na_area(self):
+        self.area.mkdir(parents=True)
+        casos = [(f"cp -r {self.proj} {self.area}/copia", "passa"), (f"echo x > {self.area}/banco.sql", "passa"),
+                 (f"mkdir -p {self.area}/perfil && touch {self.area}/perfil/a", "passa"),
+                 ("echo x > ~/testes/meuapp/20261230-qa/a.txt", "passa"),
+                 (f"cd {self.area} && sed -i 's/a/b/' app.php", "passa")]
+        for papel in self.LEITORES:
+            self.conferir(casos, agente=papel)
+        self.assertEqual(self.decisao("Write", {"file_path": f"{self.area}/x.py", "content": "x"}, agente="fiscal")[0], "passa")
+
+    def test_o_resto_continua_barrado(self):
+        self.area.mkdir(parents=True)
+        (self.area / "saida").symlink_to(self.proj, target_is_directory=True)
+        casos = [(f"touch {self.proj}/a", "deny"), (f"touch {self.home}/testes-outro/a", "deny"),
+                 (f"touch {self.home}/a", "deny"), (f"touch {self.testes}/../dev/meuapp/a", "deny"),
+                 (f"cp {self.area}/a {self.proj}/a", "deny"), (f"mv {self.proj}/a {self.area}/a", "deny"),
+                 (f"echo x > {self.area}/saida/a.php", "deny"), (f"rm -rf {self.area}/saida/", "deny"),
+                 (f"ln -s {self.proj} {self.area}/novo && touch {self.area}/novo/a", "deny")]
+        for papel in self.LEITORES:
+            self.conferir(casos, agente=papel)
+        self.assertEqual(self.decisao("Write", {"file_path": f"{self.area}/saida/x", "content": "x"}, agente="fiscal")[0], "deny")
+
+    def test_area_que_e_atalho_nao_libera_nada(self):
+        self.testes.symlink_to(self.dev, target_is_directory=True)
+        for papel in self.LEITORES:
+            self.conferir([(f"touch {self.testes}/meuapp/a", "deny"), (f"touch {self.proj}/a", "deny")], agente=papel)
+
+    def test_apagar_a_area_inteira_a_mao_continua_perguntando(self):
+        self.area.mkdir(parents=True)
+        self.conferir([(f"rm -rf {self.testes}", "ask")])
+        self.conferir([(f"rm -rf {self.testes}", "ask")], agente="qa")
+
+    def test_kit_area_nao_pede_o_dono_em_nenhum_hook(self):
+        self.area.mkdir(parents=True)
+        kit = "python3 ~/.claude/kit/kit.py area"
+        cmds = (f"{kit} criar meuapp qa", f"{kit} listar", f"{kit} fechar meuapp qa",
+                'D=$(python3 ~/.claude/kit/kit.py area criar meuapp qa) && cp -r . "$D"',
+                "py ~/.claude/kit/kit.py area fechar meuapp qa")
+        for hook in ("aviso-risco", "guarda-fluxo", "guarda-producao", "guarda-sistema"):
+            for cmd in cmds:
+                for agente in (None, "qa", "dev"):
+                    with self.subTest(hook=hook, cmd=cmd, agente=agente):
+                        dados = entrada("Bash", {"command": cmd, "description": "x"}, self.proj, agente)
+                        r = rodar(HOOKS / f"{hook}.py", home=self.home, entrada=json.dumps(dados), KIT_CONFIG=self.cfg,
+                                  KIT_TMP_LIVRE=self.tmp, TMPDIR=self.tmp)
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                        self.assertNotIn("permissionDecision", r.stdout)
+
+
 class TestLacunaD_SistemaCdECrontab(Base):
     def test_crontab_etc_opt_e_cd_relativo_na_producao(self):
         self.conferir([("(crontab -l; echo '0 3 * * * /bin/true') | crontab -", "ask"),
