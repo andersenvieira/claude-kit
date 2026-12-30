@@ -441,6 +441,28 @@ class TestInstalacao(unittest.TestCase):
                 self.assertIn("não substituí CLAUDE.md", r.stdout)
                 self.assertTrue((claude / "agents" / "dev.md").exists())
 
+    def test_guia_de_design_preenchido_pelo_dono_nao_e_substituido(self):
+        rel = "skills/frontend/guia-design.md"
+        with casa_falsa() as (home, claude), tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            copiar_repo(repo)
+            self.assertEqual(self.rodar(home, "--aplicar", repo=repo).returncode, 0)
+            with open(repo / rel, "a", encoding="utf-8") as f:
+                f.write("\nseção nova do kit\n")
+            self.assertEqual(self.rodar(home, "--aplicar", repo=repo).returncode, 0)
+            self.assertIn("seção nova do kit", (claude / rel).read_text(encoding="utf-8"), "sem edição do dono, atualiza")
+            with open(claude / rel, "a", encoding="utf-8") as f:
+                f.write("\nCor principal: azul\n")
+            preenchido = (claude / rel).read_bytes()
+            with open(repo / rel, "a", encoding="utf-8") as f:
+                f.write("\noutra seção nova\n")
+            for vez in (1, 2):  # a marca do que o kit instalou não pode passar a ser a do arquivo do dono
+                with self.subTest(vez=vez):
+                    r = self.rodar(home, "--aplicar", repo=repo)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertIn(f"não substituí {rel}", r.stdout)
+                    self.assertEqual((claude / rel).read_bytes(), preenchido)
+
     def test_link_simbolico_no_destino_aborta(self):
         with casa_falsa() as (home, claude):
             (claude / "agents").mkdir()

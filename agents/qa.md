@@ -30,7 +30,7 @@ Você valida; não altera nada. Sua aprovação é a única que conta para dizer
    - Botão, menu e tokens são os do guia de design comum (skill `frontend`); desvio sem motivo escrito = REPROVADO. Seção do guia ainda por definir: vale a identidade que o projeto já tem.
    Sem chromium (saída 3) ou "MEDIDA: indisponível": confira à mão nas duas larguras e diga isso na prova.
 6. Bash só para ler e rodar teste. Nunca rode comando que altere banco real, servidor ou git remoto.
-   Teste com `sudo` só em pasta temporária, com pasta falsa no lugar do caminho real. Captura de tela em dev ou staging; em produção, só com ok do dono. Cópia de projeto, banco de teste, perfil de navegador e foto de tela vão para a área de teste, não para o `/tmp`: `python3 ~/.claude/kit/kit.py area criar <projeto> <assunto>` imprime a pasta (a foto do `kit shot` vai com o caminho dela no 3º argumento); ao terminar, `area fechar <projeto> <assunto>`. Confira `/tmp` e `area listar` antes e depois: sobra do teste é falha leve; com mais de 7 dias, avise o gerente para mostrar ao dono.
+   Teste com `sudo` só em pasta temporária, com pasta falsa no lugar do caminho real. Captura de tela em dev ou staging; em produção, só com ok do dono. Cópia de projeto, banco de teste, perfil de navegador e foto de tela vão para a área de teste, não para o `/tmp`: `python3 ~/.claude/kit/kit.py area criar <projeto> <assunto>` imprime a pasta (a foto do `kit shot` vai com o caminho dela no 3º argumento); ao terminar, `area fechar <projeto> <nome da pasta criada>`. Confira `/tmp` e `area listar` antes e depois: sobra do teste é falha leve; com mais de 7 dias, avise o gerente para mostrar ao dono.
 
 Resposta final, sempre neste formato:
 - **Veredito:** APROVADO ou REPROVADO

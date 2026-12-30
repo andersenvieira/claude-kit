@@ -6,8 +6,9 @@ que só LÊ; o resto, com `sudo` ou sobre pasta do sistema, pergunta. O comando 
 `&&`, `|`, `( )`, `$( )`, crase, `<( )`, redirecionamento, heredoc e `sh -c`), com a pasta atual seguida por `cd`.
 PERGUNTA (o dono decide na tela):
 - `sudo` fora da lista de leitura. journalctl, dmesg, ss e blkid só com opção que lê; find só com teste e `-exec` de leitura;
-  crontab só `-l`. `deploy.sh` e serviço de staging passam.
-- Serviço (systemctl/service restart, stop, start, enable, disable...; `reload` passa) e agendamento (`crontab` sem `-l`,
+  crontab só `-l`. Passam o `deploy.sh` da pasta de produção do config e o serviço de staging. Subcomando é lido pulando só
+  opções conhecidas.
+- Serviço: só passam leitura, `reload` e restart/stop/start de staging (systemctl, service e /etc/init.d). Agendamento (`crontab` sem `-l`,
   `at`, `batch`, `atrm`, `systemd-run --on-*`).
 - Gravação em pasta do sistema (/etc, /opt, /srv, /boot, /root, /usr/local, cron e systemd), por comando, por `cd`, por
   Edit/Write, por download (curl -o, wget -P, tar -C, unzip -d, patch), `cp -t`, `find -fprint`; e comando fora da lista
@@ -21,27 +22,40 @@ PERGUNTA (o dono decide na tela):
   FLUSH, KILL, `\\!`, INTO OUTFILE e banco.tabela de outro banco perguntam. `artisan migrate`, `db:*` e `tinker` leem o banco
   como o Laravel: variável da linha ou `export`, `.env.<APP_ENV>`, `.env` da pasta do artisan (só APP_ENV, DB_CONNECTION
   e DB_DATABASE).
-- Script ou código embutido (python -c, heredoc, `sh -c`) que chama `sudo` ou grava na produção ou no sistema.
+- Script ou código embutido (python -c, heredoc, `sh -c`) que chama `sudo` ou grava na produção ou no sistema; código
+  embutido que cita caminho da produção, grave ou não.
+- Comando que não dá para conferir em 3,5 s.
 - `git push` com commit de outro autor, quando o config tem "autor_git".
 NEGA (e diz o caminho):
 - Agente só leitura (qa, revisor-seg, investigador, fiscal) gravando, pelo shell ou por Edit/Write, fora da pasta temporária,
-  de ~/testes (área de teste do `kit area`; se ~/testes for atalho, não vale) e de ~/docs. Do git ele só troca de branch sem descartar nada, faz pull e vê o stash (list/show).
+  de ~/testes (área de teste do `kit area`; se ~/testes for atalho, não vale) e de ~/docs (ali não apaga). Do git ele lê,
+  troca de branch sem descartar, faz pull e trabalha numa cópia da área de teste; `-c` que roda comando, não.
+- Qualquer agente gravando, movendo ou apagando `docs/aprovacoes.md` pelo shell (o ok do dono vem do botão).
 - `git commit` com assinatura de IA quando o config tem "commit_sem_ia": true, ou com autor diferente de "autor_git".
 Leitura e o trabalho normal na pasta de desenvolvimento passam. É filtro do texto do comando, e sem rodar nada ele segue,
 dentro do mesmo comando: variável definida e usada (`D=/etc; touch $D/x`, `export`, `for`), link criado por `ln`, `$( )` e
 crase de resultado previsível (echo, printf, pwd, dirname, basename, realpath, mktemp, find, grep -l, git rev-parse
 --show-toplevel; no resto vale o começo do caminho já escrito) e `xargs` (os alvos vêm de quem alimenta o cano).
 Escapam: variável do ambiente ou de comando anterior, nome que só existe rodando (`cat lista | xargs`, `while read`) e
-arquivo chamado por outro arquivo. Nunca trava a sessão: qualquer erro, sai calado."""
+arquivo chamado por outro arquivo. Nunca trava a sessão: entrada ilegível sai calada; erro na análise vira pergunta."""
+import functools
+import glob
 import importlib.util
 import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import urllib.parse
 from pathlib import Path
+
+INICIO = time.monotonic()
+PRAZO_S = 3.5  # o settings.json dá 5 s ao hook: passar disso deixaria o comando rodar sem resposta
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI.parent / "kit"))
@@ -57,10 +71,7 @@ PREFIXOS = ("env", "time", "nohup", "nice", "ionice", "command", "exec", "setsid
 OPCAO_COM_VALOR = ("-s", "-k", "-u", "-I", "-L", "-P", "-n", "-c", "-C", "-S")
 MUTA_TODOS = ("rm", "rmdir", "mv", "tee", "truncate", "touch", "mkdir", "chmod", "chown", "chgrp", "unlink", "shred")
 MUTA_DESTINO = ("cp", "install", "rsync", "ln", "scp")
-GIT_MUTA = ("commit", "push", "merge", "rebase", "reset", "clean", "am", "apply", "cherry-pick", "revert", "rm", "mv",
-            "restore", "add", "tag", "checkout", "switch", "stash", "pull")
-GIT_LEITOR_PODE = ("checkout", "switch", "stash", "pull")  # o qa troca de branch para testar
-INTERPRETES = ("python", "python3", "php", "node", "perl", "ruby", "bash", "sh", "zsh", "dash")
+INTERPRETES = ("python", "python3", "py", "php", "node", "perl", "ruby", "bash", "sh", "zsh", "dash")
 CLIENTES_SQL = ("mysql", "mariadb", "psql")
 
 # Lista do que só lê. Com `sudo`, ou sobre pasta do sistema, o que não está aqui pergunta ao dono.
@@ -103,7 +114,22 @@ FIND_COM_VALOR = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholena
                   "-xtype", "-size", "-mtime", "-mmin", "-atime", "-amin", "-ctime", "-cmin", "-newer", "-anewer", "-cnewer",
                   "-user", "-group", "-uid", "-gid", "-perm", "-links", "-inum", "-samefile", "-lname", "-ilname",
                   "-maxdepth", "-mindepth", "-fstype", "-used", "-context", "-printf", "-D", "-files0-from"}
-SUDO_LEITURA_SUB = {  # comando: primeiros argumentos que só leem
+# Leem ou filtram, mas têm opção ou segundo arquivo que grava: o alvo vem de `escritas_no_lugar`
+COMPACTADORES = {"gzip", "gunzip", "xz", "unxz", "bzip2", "bunzip2", "zstd", "unzstd", "lz4", "compress", "uncompress", "brotli"}
+EDITORES = {"ex", "vi", "vim", "nvim", "view", "ed", "nano", "pico", "emacs"}
+SAIDA_CONFERIDA = COMPACTADORES | {"sort", "uniq", "zip", "split", "csplit", "ssh-keygen", "tree", "xxd", "sqlite3", "yq"}
+# Agente só leitura: quem roda código, teste ou fala com um serviço pode receber arquivo do projeto
+EXECUTORES = set(INTERPRETES) | set(CLIENTES_SQL) | {
+    "npm", "npx", "pnpm", "yarn", "bun", "bunx", "composer", "make", "just", "artisan", "pip", "pytest", "phpunit", "pest",
+    "phpstan", "psalm", "eslint", "tsc", "vue-tsc", "ruff", "mypy", "flake8", "pylint", "jest", "vitest", "playwright",
+    "shellcheck", "phpcs", "yamllint", "actionlint", "hadolint", "stylelint", "go", "cargo", "dotnet", "mvn", "gradle",
+    "gradlew", "tox", "nox", "docker", "docker-compose", "podman", "ssh", "gh", "kill", "pkill", "openssl", "xmllint",
+    "nginx", "chromium", "chromium-browser", "google-chrome"}
+SO_CONFERE = {"pint": ("--test",), "black": ("--check", "--diff"), "isort": ("--check", "--check-only", "--diff"),
+              "prettier": ("--check", "-c", "-l", "--list-different")}
+REESCREVE = {"--fix", "--write", "--fix-only", "--unsafe-fixes"}
+APAGA = {"rm", "rmdir", "unlink", "shred", "mv", "find", "truncate"}  # o agente só leitura não usa em ~/docs
+SUDO_LEITURA_SUB = {  # comando: subcomandos que só leem
     "systemctl": {"status", "is-active", "is-enabled", "is-failed", "list-units", "list-unit-files", "list-timers",
                   "list-sockets", "list-dependencies", "show", "cat", "get-default"},
     "ufw": {"status"}, "nft": {"list"}, "certbot": {"certificates"}, "fail2ban-client": {"status"},
@@ -114,8 +140,26 @@ SUDO_LEITURA_SUB = {  # comando: primeiros argumentos que só leem
     "podman": {"ps", "logs", "inspect", "images", "version", "info", "top"},
     "mysqladmin": {"status", "ping", "version", "processlist", "extended-status", "variables"},
 }
-SERVICO_MUDA = {"restart", "stop", "start", "enable", "disable", "mask", "unmask", "kill", "edit", "daemon-reload",
-                "daemon-reexec", "set-default", "isolate", "reboot", "poweroff", "halt", "try-restart", "reload-or-restart"}
+# Serviço: só passa o que está aqui (ou restart/stop/start de unidade de staging); verbo ou opção desconhecidos perguntam
+SYSTEMCTL_PODE = SUDO_LEITURA_SUB["systemctl"] | {"is-system-running", "list-jobs", "list-machines", "list-automounts",
+                                                 "list-paths", "show-environment", "help", "reload"}
+OPCOES_SYSTEMCTL = ("alqrfhiT", "pPHMtons", {
+    "--user", "--system", "--global", "--no-pager", "--no-legend", "--no-block", "--plain", "--full", "--all", "--quiet",
+    "--failed", "--recursive", "--now", "--show-types", "--value", "--no-ask-password", "--reverse", "--after", "--before",
+    "--with-dependencies", "--no-wall", "--no-reload", "--no-warn", "--wait", "--help", "--version", "--dry-run",
+    "--force", "--show-transaction", "--read-only", "--runtime"}, {
+    "--property", "--host", "--machine", "--type", "--state", "--output", "--lines", "--job-mode", "--kill-whom",
+    "--kill-who", "--signal", "--what", "--root", "--image", "--preset-mode", "--timestamp", "--check-inhibitors"})
+# Opções que podem vir ANTES do subcomando: (curtas sem valor, curtas com valor, longas sem valor, longas com valor)
+ANTES_DO_SUB = {
+    "docker": ("D", "lHc", {"--debug", "--tls", "--tlsverify"}, {"--log-level", "--host", "--context"}),
+    "podman": ("", "", set(), {"--log-level"}),
+    "apt": ("qav", "", {"--quiet", "--installed", "--upgradable", "--all-versions", "--no-all-versions", "--verbose"}, set()),
+    "apt-cache": ("qa", "", {"--quiet", "--all-versions"}, set()),
+    "apt-get": ("q", "", {"--quiet"}, set()),
+    "nft": ("anjsy", "", set(), set()),
+    "mysqladmin": ("vs", "uhPSp", {"--verbose", "--silent", "--password"}, {"--user", "--host", "--port", "--socket"}),
+}
 PACOTE_MUDA = {"install", "remove", "purge", "upgrade", "full-upgrade", "dist-upgrade", "autoremove", "reinstall"}
 
 RX_CANO_SHELL = re.compile(r"\b(?:curl|wget)\b[^;&\n]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:(?:ba|z|da|k)?sh|python3?)\b")
@@ -202,6 +246,139 @@ def sensivel(p):
     return bool(prod) and gp.em_producao(str(p), prod, None, gp.nomes_de_staging())
 
 
+def e_aprovacoes(p):
+    """docs/aprovacoes.md (o ok durável do dono), de qualquer projeto e da home."""
+    return p.name.lower() == "aprovacoes.md" and p.parent.name.lower() == "docs"
+
+
+def alvos_do_curinga(caminho, base):
+    """O que o curinga casa agora (`~/.cla*/settings.json`), só o que importa: regras, sistema, produção e aprovações."""
+    if not caminho or not re.search(r"[*?\[]", caminho) or re.search(r"[$`\x00]", caminho):
+        return []
+    padrao = os.path.expanduser(caminho)
+    if not os.path.isabs(padrao):
+        if base is None:
+            return []
+        padrao = os.path.join(base, padrao)
+    saida = []
+    achados = list(itertools.islice(glob.iglob(padrao), MAX_VARIANTES))
+    pai, nome = os.path.split(padrao)
+    if not achados and not re.search(r"[*?\[]", nome):  # o arquivo ainda não existe: vale a pasta que o curinga casa
+        achados = [os.path.join(d, nome) for d in itertools.islice(glob.iglob(pai), MAX_VARIANTES)]
+    for achado in achados:
+        p = resolver(achado, base)
+        if p is not None and (sensivel(p) or e_aprovacoes(p)):
+            saida.append(p)
+    return saida
+
+
+def posicionais_de(args, com_valor=()):
+    """Os posicionais, pulando o valor das opções de `com_valor`."""
+    saida, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return saida + list(args[i + 1:])
+        if a in com_valor:
+            i += 2
+            continue
+        if not a.startswith("-") or a == "-":
+            saida.append(a)
+        i += 1
+    return saida
+
+
+def posicionais_conhecidos(args, curtas, com_valor, longas, longas_com_valor, so_o_primeiro=False):
+    """Os posicionais quando toda opção é conhecida; None se há uma que não sei ler (não dá para saber qual é o
+    subcomando). `p` com valor só colado (`-pSENHA`). `so_o_primeiro`: o que vem depois do subcomando não é conferido."""
+    saida, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return saida + list(args[i + 1:])
+        if a.startswith("--"):
+            nome, igual, _ = a.partition("=")
+            if nome in longas_com_valor:
+                i += 1 if igual else 2
+                continue
+            if nome not in longas:
+                return None
+        elif a.startswith("-") and len(a) > 1:
+            for k, c in enumerate(a[1:], 1):
+                if c in com_valor:
+                    if k == len(a) - 1 and c != "p":
+                        i += 1
+                    break
+                if c not in curtas:
+                    return None
+        else:
+            saida.append(a)
+            if so_o_primeiro:
+                break
+        i += 1
+    return saida
+
+
+def escritas_no_lugar(verbo, args):
+    """Os arquivos que o comando grava por conta própria (saída de -o, segundo arquivo, compactar no lugar, editor)."""
+    saidas = []
+    if verbo in COMPACTADORES:
+        if not any(a in ("--stdout", "--to-stdout", "--test", "--list") or re.fullmatch(r"-[A-Za-z0-9]*[ctl][A-Za-z0-9]*", a)
+                   for a in args):
+            destino = valor_de_opcao(args, ("-o",)) if verbo in ("zstd", "unzstd", "brotli") else None
+            saidas = [destino] if destino else posicionais_de(args, ("-S", "--suffix", "-T", "--threads"))
+    elif verbo == "sort":
+        saidas = [valor_de_opcao(args, ("-o", "--output"))]
+    elif verbo == "tree":
+        saidas = [valor_de_opcao(args, ("-o",))]
+    elif verbo == "uniq":
+        saidas = posicionais_de(args, ("-f", "-s", "-w"))[1:2]
+    elif verbo == "xxd":
+        saidas = posicionais_de(args, ("-s", "-l", "-c", "-g", "-o", "-n"))[1:2]
+    elif verbo in EDITORES:
+        com_valor = [a for a in args if re.fullmatch(r"-[A-Za-z]*[cSuUiTw]", a)] if verbo in ("ex", "vi", "vim", "nvim", "view") else []
+        saidas = [a for a in posicionais_de(args, com_valor) if not a.startswith("+")]
+    elif verbo in ("sponge", "dos2unix", "unix2dos"):
+        saidas = posicionais(args)
+    elif verbo == "zip":
+        saidas = posicionais_de(args, ("-b", "-n", "-t", "-tt"))[:1]
+    elif verbo == "split":
+        pos = posicionais_de(args, ("-l", "-b", "-n", "-a", "-C", "--additional-suffix", "--filter"))
+        saidas = pos[1:2] or ["./x"]
+    elif verbo == "csplit":
+        saidas = [valor_de_opcao(args, ("-f", "--prefix")) or "./xx"]
+    elif verbo == "sqlite3" and not any(a in ("-readonly", "--readonly") for a in args):
+        saidas = posicionais_de(args, ("-cmd", "-separator", "-init", "-newline", "-nullvalue"))[:1]
+    elif verbo == "openssl":
+        saidas = [args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-out", "-keyout", "-writerand")]
+    elif verbo == "ssh-keygen" and not any(re.fullmatch(r"-[A-Za-z]*[lyFBY][A-Za-z]*", a) for a in args):
+        saidas = [valor_de_opcao(args, ("-f",))]
+    elif verbo in ("awk", "gawk") and "inplace" in args:
+        pos = [a for a in posicionais_de(args, ("-F", "-v", "-f")) if a != "inplace"]
+        saidas = pos if "-f" in args else pos[1:]
+    elif verbo == "yq" and any(a in ("-i", "--inplace") for a in args):
+        saidas = posicionais(args)[1:]
+    return [x for x in saidas if x and x not in ("-", ":memory:")]
+
+
+def comandos_do_find(args):
+    """Os comandos de cada `-exec`/`-ok`, com `{}` trocado por um item de dentro de cada pasta procurada."""
+    raizes, i = [], 0
+    while i < len(args) and args[i] not in ("(", ")", "!") and (not args[i].startswith("-") or args[i] in ("-H", "-L", "-P")):
+        if args[i] not in ("-H", "-L", "-P"):
+            raizes.append(args[i])
+        i += 1
+    while i < len(args):
+        if args[i] in ("-exec", "-execdir", "-ok", "-okdir"):
+            j = i + 1
+            while j < len(args) and args[j] not in (";", "+"):
+                j += 1
+            for r in (raizes or ["."])[:5]:
+                yield [x.replace("{}", r.rstrip("/") + "/" + ITEM) for x in args[i + 1:j]]
+            i = j
+        i += 1
+
+
 def alvo(caminho, base, segue=True):
     """`resolver` para quem grava: se o fim depende de algo que só se sabe rodando (`/etc/x-$(date)`), vale a pasta já
     escrita, e só quando ela é sensível (senão `rm -rf build-$V` viraria "apagar a pasta atual")."""
@@ -233,6 +410,7 @@ def raizes_sistema():
     return [Path(r) for r in RAIZES_SISTEMA]
 
 
+@functools.lru_cache(maxsize=None)
 def bases_do_claude():
     casa = Path.home()
     bases = {casa / ".claude"}
@@ -251,6 +429,7 @@ def bases_do_claude():
     return achadas
 
 
+@functools.lru_cache(maxsize=None)
 def arquivos_de_regra():
     """Fora da pasta do Claude, o que também decide o que as guardas deixam passar: ~/.claude.json e o config do kit."""
     casa, saida = Path.home(), []
@@ -330,13 +509,29 @@ def posicionais(args):
     return [a for a in args if not a.startswith("-")]
 
 
+# intérprete: (letras que trazem o código, letras que levam outro valor e encerram o grupo)
+LETRA_DO_CODIGO = {"python": ("c", "mWXQ"), "php": ("r", "dfcz"), "node": ("ep", "r"), "perl": ("eE", "IMm"), "ruby": ("e", "IrC")}
+
+
 def codigo_embutido(verbo, args):
-    """O texto de `python -c`, `php -r`, `node -e`... (None se o comando não é isso)."""
-    if verbo.rstrip("0123456789.") not in ("python", "php", "node", "perl", "ruby"):
+    """O texto de `python -c`, `php -r`, `node -e`, `python -Ic`... (None se o comando não é isso)."""
+    letras = LETRA_DO_CODIGO.get(verbo.rstrip("0123456789."))
+    if not letras:
         return None
-    for i, a in enumerate(args[:-1]):
-        if a in ("-c", "-r", "-e", "--eval", "-p"):
-            return args[i + 1]
+    do_codigo, com_valor = letras
+    for i, a in enumerate(args):
+        if a.startswith(("--eval=", "--print=")):
+            return a.split("=", 1)[1]
+        seguinte = args[i + 1] if i + 1 < len(args) else None
+        if a in ("--eval", "--print"):
+            return seguinte
+        if a.startswith("--") or not a.startswith("-"):
+            continue
+        for k, c in enumerate(a[1:], 1):
+            if c in do_codigo:
+                return a[k + 1:] or seguinte
+            if c in com_valor:
+                break
     return None
 
 
@@ -583,28 +778,194 @@ def codigo_do_comando(verbo, args, simples):
     return None
 
 
+GIT_SEM_VALOR = {"--no-pager", "-P", "-p", "--paginate", "--no-optional-locks", "--bare", "--no-replace-objects",
+                 "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch",
+                 "--no-advice", "--html-path", "--man-path", "--info-path", "--exec-path", "--version", "--help", "-v", "-h"}
+GIT_COM_VALOR = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
+
+
+def git_partes(args, base):
+    """(pasta depois dos -C, pastas de --git-dir e --work-tree, ajustes de -c, opção desconhecida, [subcomando, ...])."""
+    pasta, outras, ajustes, estranho, i = base, [], [], None, 0
+    while i < len(args) and args[i].startswith("-"):
+        nome, igual, valor = args[i].partition("=")
+        if nome in GIT_COM_VALOR:
+            if not igual:
+                i += 1
+                valor = args[i] if i < len(args) else ""
+            if nome == "-C":
+                p = resolver(valor, pasta)
+                pasta = str(p) if p is not None else None
+            elif nome in ("--git-dir", "--work-tree"):
+                outras.append(valor)
+            elif nome in ("-c", "--config-env"):
+                ajustes.append(valor)
+        elif nome not in GIT_SEM_VALOR:
+            estranho = args[i]
+        i += 1
+    return pasta, outras, ajustes, estranho, list(args[i:])
+
+
+GIT_SO_LE = {"status", "log", "diff", "show", "rev-parse", "rev-list", "ls-files", "ls-tree", "ls-remote", "blame",
+             "annotate", "shortlog", "describe", "name-rev", "cat-file", "for-each-ref", "show-ref", "show-branch",
+             "merge-base", "grep", "count-objects", "fsck", "verify-commit", "verify-tag", "check-ignore", "check-attr",
+             "var", "range-diff", "diff-tree", "diff-index", "diff-files", "whatchanged", "cherry", "archive", "version",
+             "help"}
+
+
+def git_so_le(sub, args):
+    """O subcomando, com essas opções, só lê? (`fetch` sem refspec com `:` só atualiza o que é do remoto.)"""
+    if sub in GIT_SO_LE:
+        return True
+    pos = [a for a in args if not a.startswith("-")]
+    opc = {a.split("=", 1)[0] for a in args if a.startswith("-")}
+    if sub == "branch":
+        if opc & {"--delete", "--move", "--copy", "--force", "--set-upstream-to", "--unset-upstream", "--edit-description",
+                  "--track"} or any(re.fullmatch(r"-[A-Za-z]*[dDmMcCfut][A-Za-z]*", a) for a in args):
+            return False
+        return not pos or bool(opc & {"--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"})
+    if sub == "tag":
+        if opc & {"-d", "--delete", "-f", "--force", "-a", "--annotate", "-s", "-m", "-F", "-u"}:
+            return False
+        return not pos or bool(opc & {"-l", "--list", "--contains", "--points-at", "--merged", "--no-merged", "-v", "--verify"}) \
+            or any(a.startswith("-n") for a in args)
+    if sub == "remote":
+        return not pos or pos[0] in ("show", "get-url")
+    if sub == "config":
+        if opc & {"--add", "--unset", "--unset-all", "--replace-all", "--rename-section", "--remove-section", "--edit", "-e"}:
+            return False
+        pos = posicionais_de(args, ("--file", "-f", "--type", "--default", "--blob"))
+        if opc & {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "--get-color", "--get-colorbool"} \
+                or pos[:1] in (["get"], ["list"]):
+            return True
+        return len(pos) <= 1 and pos[:1] not in (["edit"],)
+    if sub == "stash":
+        return args[:1] in (["list"], ["show"])
+    if sub == "worktree":
+        return args[:1] == ["list"]
+    if sub == "reflog":
+        return not pos or pos[0] not in ("expire", "delete", "drop")
+    if sub == "notes":
+        return not pos or pos[0] in ("list", "show")
+    if sub == "submodule":
+        return not pos or pos[0] in ("status", "summary")
+    if sub == "fetch":
+        return not opc & {"-f", "--force"} and not any(":" in p for p in pos[1:])
+    return False
+
+
+# -c que só muda a aparência ou o autor; o resto (alias, pager, hooksPath, diff.external...) pode rodar comando
+RX_AJUSTE_INOFENSIVO = re.compile(r"(?i)(?:color\.[\w.]+|core\.(?:quotepath|abbrev|autocrlf|filemode|safecrlf)|log\.(?:date|"
+                                  r"decorate)|diff\.(?:renames|noprefix)|safe\.directory|user\.(?:name|email)|advice\.\w+|"
+                                  r"init\.defaultbranch)(?:=.*)?|core\.pager=(?:cat)?")
+
+
+def motivo_git_do_leitor(args, base, livres):
+    """O que o agente só leitura pode do git: ler, trocar de branch sem descartar, puxar, ver o stash e trabalhar numa
+    cópia dentro das pastas livres. None se pode; senão o motivo."""
+    pasta, outras, ajustes, estranho, resto = git_partes(args, base)
+    if estranho:
+        return f"`git {estranho}` é uma opção que não conheço"
+    for a in ajustes:
+        if not RX_AJUSTE_INOFENSIVO.fullmatch(a):
+            return f"`git -c {a.split('=', 1)[0]}` pode rodar um comando"
+    if not resto:
+        return None
+    sub, args = resto[0], resto[1:]
+
+    def livre(caminho, onde=pasta):
+        p = resolver(caminho, onde) if caminho else None
+        return p is not None and em_alguma(p, livres)
+
+    saida = valor_de_opcao(args, ("--output",))
+    if saida and not livre(saida):
+        return f"`git {sub} --output` grava em {saida}"
+    opc = {a.split("=", 1)[0] for a in args if a.startswith("-")}
+    if git_so_le(sub, args):
+        return None
+    if sub == "pull" and not opc & {"-f", "--force"} and not any(":" in a for a in args if not a.startswith("-")):
+        return None
+    if sub in ("checkout", "switch") and git_so_troca_de_branch(resto, pasta):
+        return None
+    if sub in ("clone", "init"):
+        pos = posicionais_de(args, ("-b", "--branch", "--depth", "-o", "--origin", "--reference", "-c", "--config"))
+        if sub == "clone":
+            destino = pos[1] if len(pos) > 1 else (pos[0].rstrip("/").rsplit("/", 1)[-1] if pos else "")
+        else:
+            destino = pos[0] if pos else "."
+        return None if livre(destino) else f"`git {sub}` grava fora das pastas livres"
+    if sub == "worktree" and args[:1] in (["add"], ["remove"], ["prune"]):
+        pos = posicionais_de(args[1:], ("-b", "-B", "--reason"))
+        if args[0] == "prune" or (pos and livre(pos[0])):
+            return None
+        return f"`git worktree {args[0]}` fora da área de teste"
+    onde = [resolver(o, pasta) for o in outras]
+    onde = [str(p) if p is not None else None for p in onde] + [pasta]
+    fora_da_copia = sub == "push" or (sub == "config" and opc & {"--global", "--system"})
+    # numa worktree (o .git é um arquivo), branch, tag, ref e config são os do repositório de origem
+    fora_da_copia = fora_da_copia or (pasta is not None and os.path.isfile(os.path.join(pasta, ".git")) and sub in (
+        "branch", "tag", "update-ref", "config", "remote", "reflog", "gc", "prune", "symbolic-ref", "notes", "replace"))
+    if not fora_da_copia and all(p is not None and livre(p) for p in onde):
+        return None
+    return f"`git {sub}` grava"
+
+
+def motivo_do_leitor(verbo, args, base, livres):
+    """Agente só leitura: o que ele roda tem de ser leitura, gravação já conferida, teste ou outro serviço."""
+    if verbo in ("npx", "bunx") and args and not args[0].startswith("-"):
+        verbo, args = args[0].rsplit("/", 1)[-1].split("@")[0], args[1:]
+    if not verbo:
+        return None
+    if verbo in SO_CONFERE:
+        if any(a.split("=", 1)[0] in SO_CONFERE[verbo] for a in args):
+            return None
+        return f"`{verbo}` sem `{SO_CONFERE[verbo][0]}` reescreve arquivos"
+    if verbo in EXECUTORES or verbo.rstrip("0123456789.") in EXECUTORES or verbo.endswith((".sh", ".py", ".php")):
+        ruff = verbo == "ruff" and args[:1] == ["format"] and not {"--check", "--diff"} & set(args)
+        if ruff or any(a.split("=", 1)[0] in REESCREVE for a in args):
+            return f"`{verbo}` com essa opção reescreve arquivos"
+        return None
+    if verbo in TRATADOS or verbo in SAIDA_CONFERIDA | {"find", "sponge", "dos2unix", "unix2dos"} or e_leitura(verbo, args):
+        return None
+    for a in args:
+        valor = a.split("=", 1)[1] if a.startswith("-") and "=" in a else a
+        if valor.startswith("-") or "://" in valor:
+            continue
+        p = resolver(valor, base)
+        if p is not None and os.path.exists(p) and not em_alguma(p, livres):
+            return f"`{verbo}` não está na lista de leitura e recebe {p}"
+    return None
+
+
 def escritas_do_comando(verbo, args, base):
     """[(verbo, caminho resolvido ou None, recursivo)] de cada gravação explícita do comando (sem redirecionamento)."""
     achadas = []
     pos, opc = posicionais(args), [a for a in args if a.startswith("-")]
     alvo_t = valor_de_opcao(args, ("-t", "--target-directory"))  # cp/mv/install/ln -t PASTA
+    curingas = []  # onde o curinga grava de verdade (o destino, no cp)
+    destino = None
     if verbo in MUTA_TODOS:
         rec = verbo == "rm" and any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive", o) for o in opc)
         alvos = pos[1:] if verbo in ("chmod", "chown", "chgrp") else pos
         if verbo == "mv" and alvo_t:
             alvos = alvos + [alvo_t]
         do_link = verbo in ("rm", "rmdir", "unlink", "mv")  # no link em si, mexem no link e não no destino
-        achadas += [(verbo, alvo(a, base, not do_link or (verbo == "mv" and k == len(alvos) - 1)), rec)
+        destino = (alvo_t or (pos[-1] if len(pos) > 1 else None)) if verbo == "mv" else None
+        achadas += [("mv (destino)" if verbo == "mv" and destino and k == len(alvos) - 1 else verbo,
+                     alvo(a, base, not do_link or (verbo == "mv" and k == len(alvos) - 1)), rec)
                     for k, a in enumerate(alvos)] or [(verbo, None, rec)]
+        curingas = alvos
     elif verbo in MUTA_DESTINO:
         destino = alvo_t if alvo_t and verbo in ("cp", "install", "ln") else (pos[-1] if pos else None)
         troca_link = verbo == "ln" and any(re.fullmatch(r"-[A-Za-z]*[nT][A-Za-z]*|--no-(dereference|target-directory)", o)
                                            for o in opc)
         achadas.append((verbo, alvo(destino, base, not troca_link) if destino else None, False))
+        curingas = [destino]
     elif verbo in ("curl", "wget", "tar", "unzip", "patch", "mysqldump"):
         achadas += [(verbo, alvo(a, base), False) for a in saidas_de_download_e_pacote(verbo, args)]
     elif verbo in ("sed", "perl") and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", o) for o in opc):
         achadas += [(verbo + " -i", alvo(a, base), False) for a in pos[1:]] or [(verbo + " -i", None, False)]
+        curingas = pos[1:]
     elif verbo == "dd":
         achadas += [("dd", alvo(a[3:], base), False) for a in args if a.startswith("of=")]
     elif verbo == "find":
@@ -613,14 +974,32 @@ def escritas_do_comando(verbo, args, base):
         achadas += [("find " + a, alvo(args[k + 1], base), False) for k, a in enumerate(args[:-1])
                     if a in ("-fprint", "-fprint0", "-fprintf", "-fls")]
     elif verbo == "git":
-        pasta, resto = base, list(args)
-        while resto and resto[0] in ("-C", "-c") and len(resto) > 1:
-            if resto[0] == "-C":
-                pasta = str(resolver(resto[1], base) or base)
-            resto = resto[2:]
-        if resto and resto[0] in GIT_MUTA:
-            nome = "git " + resto[0] if git_so_troca_de_branch(resto, pasta) else "git " + " ".join(resto[:3]) + " (grava)"
-            achadas.append((nome, resolver(".", pasta), False))
+        pasta, outras, _, estranho, resto = git_partes(args, base)
+        if estranho or (resto and not git_so_le(resto[0], resto[1:])):
+            nome = "git " + (resto[0] if resto else estranho)
+            pastas = [pasta] + [str(resolver(o, pasta) or "") for o in outras]
+            achadas += [(nome, resolver(".", p), False) for p in pastas if p != ""]
+        saida = valor_de_opcao(resto, ("--output",))
+        if saida:
+            achadas.append(("git --output", alvo(saida, pasta), False))
+    elif verbo in CLIENTES_SQL:
+        achadas += [(verbo, alvo(a, base), False) for a in ler_sql(verbo, args)[2] if not a.startswith("|")]
+    proprias = escritas_no_lugar(verbo, args)
+    achadas += [(verbo, alvo(a, base), False) for a in proprias]
+    for a in curingas + proprias:
+        achadas += [(verbo, p, False) for p in alvos_do_curinga(a, base)]
+    if verbo == "ln" or (verbo == "cp" and any(re.fullmatch(r"-[A-Za-z]*[ls][A-Za-z]*|--link|--symbolic-link", o)
+                                               for o in opc)):
+        # um atalho para o aprovacoes.md deixaria gravar nele por outro nome, no mesmo comando
+        for a in pos:
+            p = alvo(a, base) if os.path.basename(a) == "aprovacoes.md" else None
+            if p is not None and e_aprovacoes(p):
+                achadas.append((verbo, p, False))
+    if destino:  # `cp x/aprovacoes.md docs/`: o arquivo nasce dentro da pasta
+        pasta = alvo(destino, base)
+        if pasta is not None and (destino.endswith("/") or os.path.isdir(pasta)):
+            achadas += [(verbo, pasta / "aprovacoes.md", False) for a in pos
+                        if a != destino and os.path.basename(a) == "aprovacoes.md"]
     return achadas
 
 
@@ -629,14 +1008,8 @@ GIT_DESCARTA = {"-f", "--force", "-p", "--patch", "--ours", "--theirs", "--disca
 
 
 def git_so_troca_de_branch(resto, pasta):
-    """O que o agente só leitura pode do git: trocar de branch (sem descartar nada), puxar, listar ou ver o stash."""
-    sub, args = resto[0], resto[1:]
-    if sub == "pull":
-        return True
-    if sub == "stash":
-        return bool(args) and args[0] in ("list", "show")
-    if sub not in ("checkout", "switch"):
-        return False
+    """`checkout`/`switch` que só troca de branch, sem descartar nada."""
+    args = resto[1:]
     if any(a == "--" or a.split("=", 1)[0] in GIT_DESCARTA or re.fullmatch(r"-[a-zA-Z]*[fpBCm][a-zA-Z]*", a) for a in args):
         return False
     pos = [a for a in args if not a.startswith("-")]
@@ -691,6 +1064,8 @@ def saidas_de_download_e_pacote(verbo, args):
         saidas.append(valor_de_opcao(args, ("-d",)) or ".")
     elif verbo == "patch" and "--dry-run" not in args:
         saidas.append(valor_de_opcao(args, ("-d", "--directory")) or ".")
+        saidas += posicionais_de(args, ("-i", "--input", "-o", "--output", "-d", "--directory", "-p", "--strip", "-B", "-D",
+                                        "-F", "-z", "-V", "-g", "-r", "--reject-file"))[:1]  # `patch ARQUIVO < d`
         saidas.append(valor_de_opcao(args, ("-o", "--output")))
     elif verbo == "mysqldump":
         saidas.append(valor_de_opcao(args, ("-r", "--result-file")))
@@ -712,20 +1087,52 @@ def escritas_do_codigo(verbo, codigo, base):
     return [(verbo + " embutido", alvo(c, base), False) for c in RX_LITERAL.findall(codigo) if caminho_no_codigo(c)]
 
 
+RX_CODIGO_BANCO = re.compile(r"sqlite|\bPDO\b|mysql|psycopg|pgsql|pg_connect|\.execute\w*\(|->exec\(", re.I)
+
+
+def motivo_do_codigo(verbo, codigo, base):
+    """Código embutido que cita a produção (para qualquer uso: não dá para saber o que o banco ou a biblioteca faz) ou
+    que abre banco num caminho do sistema. Vale o texto entre aspas e o caminho absoluto no meio dele (`sqlite:/...`)."""
+    if not codigo:
+        return None
+    prod, sistema = gp.pasta_prod(), raizes_sistema()
+    # rodando dentro da produção, o banco vem por nome relativo (`sqlite:database.sqlite`)
+    if prod and base and RX_CODIGO_BANCO.search(codigo) and gp.em_producao(str(base), prod, None, gp.nomes_de_staging()):
+        return f"código `{verbo}` embutido abre banco dentro da produção ({base})"
+    candidatos = {c for c in RX_LITERAL.findall(codigo) if caminho_no_codigo(c)}
+    junto = re.sub(r"/{2,}", "/", codigo)
+    for raiz in ([prod] if prod else []) + sistema:
+        candidatos.update(re.findall(r"(?<![\w.~-])" + re.escape(raiz.as_posix()) + r"(?![\w.-])[^\s'\"();,?#]*", junto))
+    for c in sorted(candidatos):
+        p = resolver(c, base)
+        if p is None:
+            continue
+        if prod and gp.em_producao(str(p), prod, None, gp.nomes_de_staging()):
+            return f"código `{verbo}` embutido usa um caminho da produção ({p})"
+        if em_alguma(p, sistema) and RX_CODIGO_BANCO.search(codigo):
+            return f"código `{verbo}` embutido abre banco em pasta do sistema ({p})"
+    return None
+
+
 def so_staging(unidades):
     return bool(unidades) and all("staging" in u.lower() and not u.lower().startswith("nginx") for u in unidades)
 
 
 def servico_livre(verbo, args):
-    """systemctl/service que não muda serviço compartilhado: leitura, `reload` e unidade só de staging."""
-    pos = posicionais(args)
+    """systemctl/service que não muda serviço compartilhado: leitura, `reload` e unidade só de staging. Verbo ou opção que
+    não conheço: pergunta."""
     if verbo == "systemctl":
-        sub, unidades = (pos[0] if pos else ""), pos[1:]
+        pos = posicionais_conhecidos(args, *OPCOES_SYSTEMCTL)
+        if pos is None:
+            return False
+        sub, unidades, pode = (pos[0] if pos else "list-units"), pos[1:], SYSTEMCTL_PODE
     else:  # service <nome> <ação>
-        sub, unidades = (pos[1] if len(pos) > 1 else "status"), pos[:1]
-    if sub not in SERVICO_MUDA:
-        return True
-    return sub in ("restart", "stop", "start", "try-restart") and so_staging(unidades)
+        if args in (["--status-all"], ["--version"], ["--help"], ["-h"]):
+            return True
+        if any(a.startswith("-") for a in args):
+            return False
+        sub, unidades, pode = (args[1] if len(args) > 1 else "status"), args[:1], {"status", "reload", "configtest"}
+    return sub in pode or (sub in ("restart", "stop", "start", "try-restart") and so_staging(unidades))
 
 
 SQL_LEITURA = {"select", "show", "desc", "describe", "explain", "values", "table", "help", "begin", "commit", "rollback",
@@ -744,18 +1151,20 @@ RX_SQL_QUALIFICADO = re.compile(r"\b(?:from|into|update|table|join|exists|trunca
                                 re.I)
 
 
-def _sql_sem_texto(t):
-    """O SQL sem texto entre aspas e sem comentário (o `/*! ... */` do MySQL roda: fica)."""
-    saida, i, n = [], 0, len(t)
+def _sql_sem_texto(t, verbo):
+    """O SQL sem texto entre aspas e sem comentário (o `/*! ... */` do MySQL roda: fica). No PostgreSQL a barra só escapa
+    dentro de E'...' e `#` é operador; no MySQL `--` só é comentário seguido de espaço."""
+    saida, i, n, pg = [], 0, len(t), verbo == "psql"
     while i < n:
         c = t[i]
         if c in "'\"":
+            escapa = not pg or (c == "'" and i > 0 and t[i - 1] in "eE" and not (i > 1 and (t[i - 2].isalnum() or t[i - 2] == "_")))
             j = i + 1
             while j < n and not (t[j] == c and t[j + 1:j + 2] != c):
-                j += 2 if t[j] in ("\\", c) else 1
+                j += 2 if t[j] == c or (escapa and t[j] == "\\") else 1
             saida.append(" '' ")
             i = j + 1
-        elif t.startswith("--", i) or c == "#":
+        elif (t.startswith("--", i) and (pg or not t[i + 2:i + 3].strip())) or (c == "#" and not pg):
             j = t.find("\n", i)
             i = n if j < 0 else j
         elif t.startswith("/*!", i):
@@ -773,26 +1182,26 @@ def _sql_sem_texto(t):
     return "".join(saida)
 
 
-def motivo_do_texto_sql(texto, banco, conf, verbo):
-    """Motivo para perguntar, ou None se todo comando do texto só lê ou só grava em banco de teste."""
+def motivo_do_texto_sql(texto, atual, conf, verbo):
+    """(motivo para perguntar ou None, banco atual depois do texto). None se todo comando do texto só lê ou só grava em
+    banco de teste; o `\\c` e o `USE` de um texto valem para o seguinte."""
     if re.search(r"\$\(|`|\$\{|\$[A-Za-z_]", texto):
-        return "SQL montado por variável ou por outro comando: não dá para ler antes de rodar"
-    atual = banco
-    for st in re.split(r";|\n(?=\s*\\)", _sql_sem_texto(texto)):
+        return "SQL montado por variável ou por outro comando: não dá para ler antes de rodar", atual
+    for st in re.split(r";|\n(?=\s*\\)", _sql_sem_texto(texto, verbo)):
         st = st.strip()
         if not st:
             continue
         if st.startswith("\\"):
             meta, *resto = st[1:].split() or [""]
             if meta in ("c", "connect") and resto:
-                atual = resto[0]
+                atual = nome_do_banco(resto[0])
             elif not PSQL_META_LEITURA.fullmatch(meta):
-                return f"`\\{meta}` no cliente do banco roda arquivo, grava arquivo ou abre o shell"
+                return f"`\\{meta}` no cliente do banco roda arquivo, grava arquivo ou abre o shell", atual
             continue
         palavras = st.lower().split()
         kw = palavras[0]
         if RX_SQL_PERIGO.search(st):
-            return "SQL que lê ou grava arquivo, carrega plugin ou mexe em processo do servidor"
+            return "SQL que lê ou grava arquivo, carrega plugin ou mexe em processo do servidor", atual
         if kw == "use" and len(palavras) > 1:
             atual = palavras[1].strip("`\"")
             continue
@@ -808,51 +1217,130 @@ def motivo_do_texto_sql(texto, banco, conf, verbo):
             m = re.match(r"(?:create|alter|drop)\s+(?:or\s+replace\s+)?(?:(?:temporary|unique|fulltext|spatial|online|"
                          r"ignore|definer\s*=\s*\S+)\s+)*(\w+)(?:\s+if(?:\s+not)?\s+exists)?\s+[`\"]?(\w+)?", st, re.I)
             if m and m.group(1).lower() in SQL_OBJETO_DO_SERVIDOR:
-                return f"`{kw.upper()} {m.group(1).upper()}` muda o servidor do banco"
+                return f"`{kw.upper()} {m.group(1).upper()}` muda o servidor do banco", atual
             if m and m.group(1).lower() in ("database", "schema"):
                 alvos = [m.group(2) or ""]
             if verbo != "psql":  # no MySQL, banco.tabela grava em outro banco
                 alvos += RX_SQL_QUALIFICADO.findall(st)
             fora = [a for a in alvos if not banco_de_teste(a, conf)]
             if fora:
-                return f"SQL que grava no banco `{fora[0] or 'não identificado'}`, que não é de teste"
+                return f"SQL que grava no banco `{fora[0] or 'não identificado'}`, que não é de teste", atual
             continue
-        return f"`{kw.upper()}` não está na lista de leitura do banco: muda o servidor, a senha, um processo ou roda arquivo"
-    return None
+        return f"`{kw.upper()}` não está na lista de leitura do banco: muda o servidor, a senha, um processo ou roda arquivo", atual
+    return None, atual
+
+
+# Opções dos clientes: (curtas sem valor, curtas com valor, longas sem valor, longas com valor)
+OPCOES_SQL = {
+    "mysql": ("ABbCcEfGgHiLNnoqrstTUVvwWXI?#", "eDhPSup", set((
+        "help version batch silent column-names table raw vertical force html xml verbose wait reconnect auto-rehash "
+        "no-auto-rehash one-database local-infile binary-mode comments compress line-numbers ssl ssl-verify-server-cert "
+        "disable-ssl-verify-server-cert no-defaults print-defaults safe-updates i-am-a-dummy unbuffered quick no-beep "
+        "ignore-spaces named-commands no-named-commands auto-vertical-output binary-as-hex column-type-info "
+        "progress-reports show-warnings no-tee no-pager sigint-ignore connect-expired-password password "
+        "get-server-public-key debug-info debug-check enable-cleartext-plugin").split()), set((
+        "execute database host port socket user init-command tee pager delimiter default-character-set protocol "
+        "connect-timeout max-allowed-packet max-join-size net-buffer-length prompt select-limit ssl-ca ssl-cert ssl-key "
+        "ssl-mode ssl-capath ssl-cipher ssl-crl tls-version defaults-file defaults-extra-file defaults-group-suffix "
+        "login-path character-sets-dir plugin-dir default-auth server-public-key-path").split())),
+    "psql": ("abeElnqsSAHtxz01wWXV?", "cdfLoFPRTvhpU", set((
+        "list version no-psqlrc single-transaction help echo-all echo-errors echo-queries echo-hidden no-readline quiet "
+        "single-step single-line no-align csv html tuples-only expanded field-separator-zero record-separator-zero "
+        "no-password password").split()), set((
+        "command dbname file field-separator host log-file output port pset record-separator set table-attr username "
+        "variable").split())),
+}
+
+
+def nome_do_banco(valor):
+    """O banco de um nome, de um `dbname=x host=y` ou de uma URI postgresql://."""
+    if "://" in valor:
+        try:
+            u = urllib.parse.urlsplit(valor)
+        except ValueError:
+            return ""  # URI que não sei ler: banco não identificado
+        return urllib.parse.parse_qs(u.query).get("dbname", [u.path.lstrip("/")])[-1]
+    if "=" in valor:
+        m = re.search(r"(?:^|\s)dbname\s*=\s*'?([^\s']*)", valor)
+        return m.group(1) if m else ""
+    return valor
+
+
+def ler_sql(verbo, args):
+    """(SQL das opções na ordem em que roda, banco, arquivos que o cliente grava, motivo de não ter entendido). Opção colada
+    ou combinada (`-Ne`, `-tAc`, `-e"..."`) é lida; a que não conheço vira pergunta."""
+    pg = verbo == "psql"
+    curtas, com_valor, longas, longas_com_valor = OPCOES_SQL["psql" if pg else "mysql"]
+    textos, inicial, banco, saidas, duvida, i = [], [], "", [], None, 0
+
+    def estranha(a):
+        return f"opção `{a.split('=', 1)[0]}` do `{verbo}` que não conheço: não dá para saber o que ele vai rodar"
+
+    def guardar(nome, valor):
+        nonlocal banco, duvida
+        if nome in (("c", "command") if pg else ("e", "execute")):
+            textos.append(valor)
+        elif nome == "init-command" and not pg:
+            inicial.append(valor)
+        elif nome in (("d", "dbname") if pg else ("D", "database")):
+            banco = valor
+        elif pg and nome in ("f", "file"):
+            textos.append("\\i " + valor)
+        elif nome in (("o", "output", "L", "log-file") if pg else ("tee",)):
+            saidas.append(valor)
+            if valor.startswith("|"):
+                duvida = f"`{verbo}` manda o resultado para outro comando"
+        elif nome in ("pager", "plugin-dir"):
+            duvida = f"`{verbo} --{nome}` roda outro programa"
+
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--") and len(a) > 2:
+            nome, igual, valor = a[2:].partition("=")
+            nome = re.sub(r"^loose-", "", nome.replace("_", "-"))
+            if nome in longas_com_valor:
+                if not igual:
+                    i += 1
+                    valor = args[i] if i < len(args) else ""
+                guardar(nome, valor)
+            elif nome not in longas and not (not pg and re.sub(r"^(?:skip|disable|enable)-", "", nome) in longas):
+                duvida = duvida or estranha(a)
+        elif a.startswith("-") and len(a) > 1:
+            for k, c in enumerate(a[1:], 1):
+                if c in com_valor:
+                    valor = a[k + 1:]
+                    if c == "p" and not pg:
+                        break  # a senha do MySQL só vem colada
+                    if not valor and i + 1 < len(args):
+                        i += 1
+                        valor = args[i]
+                    guardar(c, valor)
+                    break
+                if c not in curtas:
+                    duvida = duvida or estranha(a)
+                    break
+        else:
+            banco = banco or a
+        i += 1
+    return inicial + textos, nome_do_banco(banco), saidas, duvida
 
 
 def motivo_sql(verbo, args, simples, conf):
     """Motivo para perguntar de um mysql/mariadb/psql (-e/-c, heredoc, arquivo na entrada ou cano), ou None."""
-    textos, banco, i = [], "", 0
-    com_valor = ("-u", "-h", "-P", "-S", "-U", "-p", "-o") if verbo == "psql" else ("-u", "-h", "-P", "-S")
-    while i < len(args):
-        a = args[i]
-        if a in ("-e", "--execute", "-c", "--command") and i + 1 < len(args):
-            textos.append(args[i + 1])
-            i += 2
-        elif a.startswith(("--execute=", "--command=")):
-            textos.append(a.split("=", 1)[1])
-            i += 1
-        elif a in ("-D", "-d", "--database", "--dbname") and i + 1 < len(args):
-            banco, i = args[i + 1], i + 2
-        elif a.startswith(("--database=", "--dbname=")):
-            banco, i = a.split("=", 1)[1], i + 1
-        elif a in ("-f", "--file") and verbo == "psql" and i + 1 < len(args):
-            textos.append("\\i " + args[i + 1])
-            i += 2
-        elif a in com_valor:
-            i += 2
-        elif a.startswith("-"):
-            i += 1
-        else:
-            banco, i = banco or a, i + 1
+    textos, banco, _, duvida = ler_sql(verbo, args)
+    if duvida:
+        return duvida
     if simples["heredoc"] is not None and not textos:
         textos.append(simples["heredoc"])
     if not textos:
         if (simples["cano"] or any(op == "<" for op, _ in simples["redirs"])) and not banco_de_teste(banco, conf):
             return f"SQL de arquivo ou de outro comando vai para o banco `{banco or 'não identificado'}`, que não é de teste"
         return None
-    return next((m for m in (motivo_do_texto_sql(t, banco, conf, verbo) for t in textos) if m), None)
+    for texto in textos:
+        motivo, banco = motivo_do_texto_sql(texto, banco, conf, verbo)
+        if motivo:
+            return motivo
+    return None
 
 
 def motivo_agenda(verbo, args):
@@ -879,7 +1367,7 @@ CHAVES_DO_BANCO = ("APP_ENV", "DB_CONNECTION", "DB_DATABASE")
 def banco_do_artisan(pasta, args, ambiente):
     """(conexão, banco, ambiente) que o artisan vai usar. Como o Laravel: `--env=x` ou APP_ENV da linha escolhem `.env.x`
     (se existir) e variável da linha ou do `export` vale mais que o arquivo. Do arquivo só essas três chaves são lidas."""
-    flag = next((a.split("=", 1)[1] for a in args if a.startswith("--env=")), "")
+    flag = valor_de_opcao(args, ("--env",)) or ""
     amb = flag or ambiente.get("APP_ENV", "")
     achado, lido = {}, False
     for nome in ([f".env.{amb}"] if amb else []) + [".env"]:
@@ -913,22 +1401,30 @@ def atribuicoes(toks):
     return saida
 
 
+ARTISAN_COM_VALOR = ("--env", "--database", "--connection", "--path", "--seeder", "--class", "--step", "--batch")
+
+
 def motivo_artisan(toks, base, conf, ambiente):
     """Pergunta se `artisan migrate`, `db:*` ou `tinker` vai gravar num banco que não é de teste. Vale `php artisan`,
-    `./artisan`, `../outro/artisan` e `php -d x=y ../outro/artisan`: o `.env` lido é o da pasta do arquivo artisan."""
+    `./artisan`, `../outro/artisan` e `php -d x=y ../outro/artisan`: o `.env` lido é o da pasta do arquivo artisan.
+    Opção antes do subcomando (`--force migrate`) não o esconde; `--database` de outra conexão pergunta."""
     i = next((k for k, t in enumerate(toks) if t.rsplit("/", 1)[-1] == "artisan"), None)
-    if i is None or i + 1 >= len(toks):
+    if i is None:
         return None
-    sub = toks[i + 1]
+    resto = toks[i + 1:]
+    sub = next(iter(posicionais_de(resto, ARTISAN_COM_VALOR)), "")
     if not (sub == "tinker" or sub == "migrate" or sub.startswith(("migrate:", "db:"))) \
             or sub in ("migrate:status", "db:show", "db:table", "db:monitor"):
         return None
     arquivo = resolver(toks[i], base)
     amb_total = {**ambiente, **atribuicoes(toks)}
-    alvo = banco_do_artisan(os.path.dirname(str(arquivo)), toks[i + 2:], amb_total) if arquivo else None
+    alvo = banco_do_artisan(os.path.dirname(str(arquivo)), resto, amb_total) if arquivo else None
     if alvo is None:
         return f"`artisan {sub}` sem `.env` que eu consiga conferir: não sei em que banco ele grava"
     conexao, banco, amb = alvo
+    pedida = valor_de_opcao(resto, ("--database",))
+    if pedida and pedida != conexao and pedida != "testing" and not banco_de_teste(pedida, conf):
+        return f"`artisan {sub} --database={pedida}` usa outra conexão: não sei em que banco ela grava"
     producao = amb.lower() in ("production", "prod")
     if not producao and (banco_de_teste(banco, conf) or banco == ":memory:"
                          or (conexao == "sqlite" and amb.lower() in ("local", "testing", "dev", "development", "staging"))):
@@ -993,22 +1489,39 @@ def e_leitura(verbo, args):
     """O comando só lê (lista do que só lê, conferindo as opções quando o mesmo programa também grava)."""
     if verbo == "deploy.sh" or not verbo:
         return False
+    if verbo in SAIDA_CONFERIDA:
+        return not escritas_no_lugar(verbo, args)
     if verbo in LEITORES:
         return True
+    if verbo.rstrip("0123456789.") == "python" and args[:2] == ["-m", "json.tool"]:
+        return len(posicionais(args[2:])) <= 1  # o segundo arquivo é a saída
     if verbo == "sed":
         return not any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", a) for a in args)
     if verbo in ("awk", "gawk", "mawk"):
-        programa = next((a for a in args if not a.startswith("-")), "")
-        return not any(a.startswith(("-i", "--inplace")) for a in args) and not re.search(r"[>|]|system", programa)
+        programa = next(iter(posicionais_de(args, ("-F", "-v"))), "")
+        return not any(a == "-f" or a.startswith(("-i", "--inplace")) for a in args) \
+            and not re.search(r"\bprintf?\b[^;}\n]*[>|]|\|\s*getline|system", programa)
     return sudo_so_le([], verbo, args)
+
+
+def sub_so_le(verbo, args):
+    """O subcomando (`apt list`, `docker ps`) está na lista de leitura? Ele é lido pulando só as opções conhecidas do
+    programa: valor de opção não passa por subcomando, e opção desconhecida pergunta."""
+    permitido = SUDO_LEITURA_SUB[verbo]
+    if verbo in ("apt", "apt-get", "apt-cache") and any(re.match(r"-[A-Za-z]*[co]|--(?:config-file|option)", a) for a in args):
+        return False  # -c e -o trazem configuração, que roda comando
+    if verbo not in ANTES_DO_SUB:
+        if not args or args[0] not in permitido:
+            return False
+        return verbo != "ufw" or all(a in ("verbose", "numbered") for a in args[1:])
+    todos = verbo == "mysqladmin"  # aceita vários comandos na mesma linha: `status shutdown`
+    pos = posicionais_conhecidos(args, *ANTES_DO_SUB[verbo], so_o_primeiro=not todos)
+    return bool(pos) and all(p in permitido for p in pos)
 
 
 def sudo_so_le(opcoes, verbo, args):
     if not verbo:  # sudo -l, -v, -k: só consulta; sudo -i, -s, -e: abre shell ou editor
         return bool(opcoes) and not any(re.fullmatch(r"-[A-Za-z]*[ise][A-Za-z]*", o) for o in opcoes)
-    if verbo == "deploy.sh":
-        return True
-    pos = posicionais(args)
     if verbo == "find":
         return find_so_le(args)
     if verbo in SUDO_LEITURA:
@@ -1019,15 +1532,22 @@ def sudo_so_le(opcoes, verbo, args):
         return crontab_so_le(args)
     if verbo in ("systemctl", "service"):
         return servico_livre(verbo, args)
-    if verbo == "nginx":
-        return bool(args) and all(a in ("-t", "-T", "-v", "-V", "-q", "-c") or not a.startswith("-") for a in args) \
-            and any(a in ("-t", "-T", "-v", "-V") for a in args)
+    if verbo == "nginx":  # -c e -g trocam a configuração, que carrega módulo
+        return all(re.fullmatch(r"-[tTqvV]+", a) for a in args) and any(re.search(r"[tTvV]", a) for a in args)
     if verbo in ("iptables", "ip6tables"):
         return bool(args) and all(re.fullmatch(r"-[LSnv]+|--line-numbers|--list|-t", a) or not a.startswith("-") for a in args)
     if verbo in SUDO_LEITURA_SUB:
-        primeiro = args[0] if args else ""
-        return primeiro in SUDO_LEITURA_SUB[verbo] or (bool(pos) and pos[0] in SUDO_LEITURA_SUB[verbo])
+        return sub_so_le(verbo, args)
     return False
+
+
+def deploy_da_producao(programa, base):
+    """É o `deploy.sh` da pasta de produção do config (e não outro arquivo com o mesmo nome)?"""
+    prod = gp.pasta_prod()
+    if programa and not re.search(r"[/\\]", programa):
+        programa = shutil.which(programa)
+    p = resolver(programa, base) if programa else None
+    return bool(prod) and p == prod / "deploy.sh"
 
 
 def chama_sudo(verbo, args, base):
@@ -1045,7 +1565,7 @@ def chama_sudo(verbo, args, base):
     else:
         return False
     p = resolver(alvo, base)
-    if p is None or p.name == "deploy.sh":
+    if p is None or deploy_da_producao(str(p), None):
         return False
     try:
         if not p.is_file() or p.stat().st_size > MAX_SCRIPT:
@@ -1062,7 +1582,7 @@ def tem_local(pacote, base):
         return False
     p = Path(base)
     for pasta in [p, *list(p.parents)[:5]]:
-        if (pasta / "node_modules" / ".bin" / pacote).exists():
+        if os.path.exists(pasta / "node_modules" / ".bin" / pacote):
             return True
     return False
 
@@ -1089,6 +1609,7 @@ def motivo_instalacao(verbo, args, base):
     return None
 
 
+@functools.lru_cache(maxsize=256)
 def git_saida(pasta, *args):
     pasta = pasta or os.getcwd()
     try:
@@ -1100,11 +1621,7 @@ def git_saida(pasta, *args):
 
 def motivo_git(args, base, cmd, conf):
     """(decisão, motivo) para commit e push, conforme "commit_sem_ia" e "autor_git" do config."""
-    pasta, resto = base, list(args)
-    while resto and resto[0] in ("-C", "-c") and len(resto) > 1:
-        if resto[0] == "-C":
-            pasta = str(resolver(resto[1], base) or base)
-        resto = resto[2:]
+    pasta, _, _, _, resto = git_partes(args, base)
     sub = resto[0] if resto else ""
     esperado = RX_EMAIL.search(conf.get("autor_git") or "") if isinstance(conf.get("autor_git"), str) else None
     if sub == "commit":
@@ -1132,17 +1649,27 @@ TRATADOS = set(MUTA_TODOS) | set(MUTA_DESTINO) | set(CLIENTES_SQL) | {
     "systemctl", "service", "sed", ""}  # destino de gravação já conferido caso a caso
 
 
-def pasta_do_sistema_tocada(args, base):
-    """A pasta do sistema em que o comando roda (pasta atual) ou que ele recebe como argumento; None se nenhuma."""
+def pasta_sensivel_tocada(verbo, args, base):
+    """A pasta do sistema em que o comando roda ou que ele recebe, ou o arquivo do Claude que ele recebe; None se nenhum.
+    O script que o intérprete só executa (`python3 ~/.claude/kit/kit.py`) não conta."""
     sistema = raizes_sistema()
     if base is not None and em_alguma(Path(base), sistema):
         return base
-    for a in args:
+    executados = set()
+    if verbo.rstrip("0123456789.") in INTERPRETES:
+        codigo = codigo_embutido(verbo, args)
+        script = next((k for k, a in enumerate(args) if not a.startswith("-")), None)
+        executados = {k for k, a in enumerate(args) if k == script or a == codigo}
+    for k, a in enumerate(args):
         valor = a.split("=", 1)[1] if a.startswith("--") and "=" in a else a
         if valor.startswith("-") or "://" in valor:
             continue
         p = resolver(valor, base)
-        if p is not None and em_alguma(p, sistema):
+        if p is None:
+            continue
+        if em_alguma(p, sistema):
+            return p
+        if k not in executados and ("/" in valor or valor.startswith(("~", ".")) or os.path.exists(p)) and no_claude(p):
             return p
     return None
 
@@ -1249,8 +1776,10 @@ def separar_xargs(toks):
 class Analise:
     """Uma passada pelo comando: gravações achadas, perguntas e negação (git commit)."""
 
-    def __init__(self, conf):
+    def __init__(self, conf, livres_do_leitor=None):
         self.conf, self.achadas, self.perguntas, self.nega, self.texto = conf, [], [], None, ""
+        self.livres_do_leitor = livres_do_leitor  # só o agente só leitura tem
+        self.negado_ao_leitor, self.ok_do_dono = [], False  # ok_do_dono: grava o aprovacoes.md em pasta que não se sabe
         self.ambiente = {}  # export VAR=valor (e VAR=valor sozinho) valem para os comandos seguintes
         self.vars = {}  # nome -> valores possíveis (um, ou um por volta do `for`)
         ATALHOS.clear()
@@ -1411,7 +1940,10 @@ class Analise:
             for op, destino in lido["redirs"]:
                 if op in (">", ">>", ">|", "&>", "&>>", "<>") or (op == ">&" and not re.fullmatch(r"\d+-?|-", destino)):
                     if destino != "/dev/null":
-                        self.achadas.append((">", alvo(destino, base), False))
+                        p = alvo(destino, base)
+                        self.achadas.append((">", p, False))
+                        self.achadas += [(">", q, False) for q in alvos_do_curinga(destino, base)]
+                        self.ok_do_dono = self.ok_do_dono or (p is None and os.path.basename(destino) == "aprovacoes.md")
             if lido["palavras"]:
                 brutos = [t.replace(LIT, "$") for t in palavras_do_comando(s)]
                 for toks, sem_troca in self.com_xargs(lido, brutos, cadeia, valores, base, nivel):
@@ -1433,10 +1965,25 @@ class Analise:
         if nome in gp.SHELLS and s["heredoc"] is not None and interno is None \
                 and not [a for a in args if not a.startswith("-")]:
             self.isolado(s["heredoc"], base, nivel + 1)  # bash <<EOT ... EOT: o corpo é o script
-        self.achadas += escritas_do_comando(verbo, args, base)
+        escritas = escritas_do_comando(verbo, args, base)
         codigo = codigo_do_comando(verbo, args, s)
-        self.achadas += escritas_do_codigo(verbo, codigo, base)
-        self.perguntas_do_comando(s, sudo, opcoes, verbo, args, brutos, base, baixados)
+        escritas += escritas_do_codigo(verbo, codigo, base)
+        self.achadas += escritas
+        if any(p is None for _, p, _ in escritas) and any(os.path.basename(a) == "aprovacoes.md" for a in args):
+            self.ok_do_dono = True
+        if self.livres_do_leitor is not None:
+            motivo = motivo_git_do_leitor(args, base, self.livres_do_leitor) if verbo == "git" \
+                else motivo_do_leitor(verbo, args, base, self.livres_do_leitor)
+            if motivo:
+                self.negado_ao_leitor.append(motivo)
+        embutido = motivo_do_codigo(verbo, codigo, base)
+        if embutido:
+            self.perguntas.append(embutido)
+        programa = toks[len(toks) - len(args) - 1] if verbo else ""
+        self.perguntas_do_comando(s, sudo, opcoes, programa, verbo, args, brutos, base, baixados)
+        if verbo == "find":  # o que o -exec roda é conferido como comando
+            for interno in comandos_do_find(args):
+                self.um({**_novo_simples(), "palavras": interno}, interno, interno, base, nivel + 1, baixados)
         if verbo in ("export", ""):
             self.ambiente.update(atribuicoes([t for t in brutos if t != "export"]))
         if verbo in ("curl", "wget"):
@@ -1485,7 +2032,7 @@ class Analise:
         else:
             link = pos[-1]
             existente = resolver(link, base, "n" not in curtas)
-            if len(pos) > 2 or (existente and existente.is_dir() and "T" not in curtas):
+            if len(pos) > 2 or (existente and os.path.isdir(existente) and "T" not in curtas):
                 pares = [(d, os.path.join(link, os.path.basename(d.rstrip("/")))) for d in pos[:-1]]
             else:
                 pares = [(pos[0], link)]
@@ -1510,7 +2057,7 @@ class Analise:
                     if novo:
                         ATALHOS[novo] = destino
 
-    def perguntas_do_comando(self, s, sudo, opcoes, verbo, args, brutos, base, baixados):
+    def perguntas_do_comando(self, s, sudo, opcoes, programa, verbo, args, brutos, base, baixados):
         perguntas, conf = self.perguntas, self.conf
         nome = verbo.rstrip("0123456789.")
         if verbo in CLIENTES_SQL:  # com ou sem sudo, o SQL decide: só leitura ou só banco de teste passa
@@ -1519,6 +2066,15 @@ class Analise:
             sql = motivo_sql(verbo, args_brutos if verbo_bruto == verbo else args, s, conf)
             if sql:
                 perguntas.append(sql)
+        elif os.path.normpath(programa).startswith(os.path.normpath("/etc/init.d") + os.sep):
+            if not servico_livre("service", [verbo, *args]):
+                perguntas.append(f"`{programa}` muda um serviço da máquina")
+        elif sudo and verbo == "deploy.sh":
+            antes = s["palavras"][:max(0, len(s["palavras"]) - len(args) - 1)]
+            troca_ambiente = any(RX_ATRIBUI.fullmatch(t) for t in antes) \
+                or any(re.fullmatch(r"-[A-Za-z]*[Eis][A-Za-z]*|--preserve-env.*|--login|--shell", o) for o in opcoes)
+            if troca_ambiente or not deploy_da_producao(programa, base):
+                perguntas.append("`sudo deploy.sh` só passa direto com o `deploy.sh` da pasta de produção, sem variável nem `-E`")
         elif sudo and not sudo_so_le(opcoes, verbo, args):
             perguntas.append(f"`sudo {verbo or ' '.join(opcoes)}` não está na lista de leitura: como administrador, nada mais confere o comando")
         elif not sudo and verbo in ("systemctl", "service") and not servico_livre(verbo, args):
@@ -1528,10 +2084,10 @@ class Analise:
         agenda = motivo_agenda(verbo, args)
         if agenda:
             perguntas.append(agenda)
-        if verbo not in TRATADOS and not e_leitura(verbo, args):
-            p = pasta_do_sistema_tocada(args, base)
+        if verbo not in TRATADOS | SAIDA_CONFERIDA and not e_leitura(verbo, args):
+            p = pasta_sensivel_tocada(verbo, args, base)
             if p:
-                perguntas.append(f"`{verbo}` não está na lista de leitura e roda sobre pasta do sistema ({p})")
+                perguntas.append(f"`{verbo}` não está na lista de leitura e roda sobre pasta do sistema ou do Claude ({p})")
         instala = motivo_instalacao(verbo, args, base)
         if instala:
             perguntas.append(instala + ". Registre no changelog de infra: o quê, versão, por quê e como tirar")
@@ -1564,9 +2120,13 @@ def motivo_de_caminho(p, verbo, recursivo, livres, prod):
         return f"`{verbo}` grava na produção ({p})"
     if recursivo and not em_alguma(p, livres):
         casa = Path.home().resolve()
-        if p == casa or p.parent == casa or len(p.parts) <= 3 or (p / ".git").exists():
+        if p == casa or p.parent == casa or len(p.parts) <= 3 or os.path.exists(p / ".git"):
             return f"`rm -r` apaga uma pasta inteira de trabalho ({p})"
     return None
+
+
+MSG_APROVACOES = ("docs/aprovacoes.md é o ok do dono: o agente não grava, move nem apaga pelo shell. Peça o ok pelo botão "
+                  "(pergunta 'Ok: <ação>', opção Aprovar): o hook do kit grava a linha.")
 
 
 def decidir(dados):
@@ -1575,11 +2135,15 @@ def decidir(dados):
     cwd = os.path.abspath(os.path.expanduser(dados.get("cwd") or os.getcwd()))
     livres = areas_temporarias(dados)
     agente = dados.get("agent_type")
-    # o relatório do qa e do revisor-seg vai em ~/docs; cópia, banco de teste, perfil e foto, na área de teste
-    relatorios = livres + area_de_teste() + [(Path.home() / "docs").resolve()]
+    leitor = agente in SO_LEITURA
+    # o relatório do qa e do revisor-seg vai em ~/docs; cópia, banco de teste, perfil e foto, na área de teste. Para o
+    # agente só leitura o ~/.claude/state não é livre (é prova do fiscal), e em ~/docs ele não apaga
+    estado, docs = (Path.home() / ".claude" / "state").resolve(), (Path.home() / "docs").resolve()
+    apagam = [a for a in livres if a != estado] + area_de_teste()
+    relatorios = apagam + [docs]
     if nome in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         p = resolver(ti.get("file_path") or ti.get("notebook_path") or "", cwd)
-        if agente in SO_LEITURA and (p is None or not em_alguma(p, relatorios)):
+        if leitor and (p is None or not em_alguma(p, relatorios) or e_aprovacoes(p)):
             return "deny", (f"o agente `{agente}` é só leitura e não edita {p or 'arquivo'}. Devolva ao gerente o que precisa "
                             "mudar; relatório, só em ~/docs; arquivo de apoio, só na área de teste (`kit area criar`).")
         motivo = motivo_de_caminho(p, nome, False, livres, None) if p else None
@@ -1587,16 +2151,20 @@ def decidir(dados):
     if nome != "Bash" or not isinstance(ti.get("command"), str) or not ti["command"].strip():
         return None, ""
     cmd, conf = ti["command"], config()
-    analise = Analise(conf)
+    analise = Analise(conf, relatorios if leitor else None)
     analise.rodar(cmd, cwd)
     achadas, perguntas = analise.achadas, analise.perguntas
-    if agente in SO_LEITURA:
+    if leitor:
+        fim = ". Devolva ao gerente o que precisa mudar; arquivo de apoio, só na área de teste (`kit area criar`)."
         for verbo, p, _ in achadas:
-            if verbo.startswith("git ") and verbo[4:] in GIT_LEITOR_PODE:
-                continue
-            if p is not None and not em_alguma(p, relatorios):
-                return "deny", (f"o agente `{agente}` é só leitura e este comando grava (`{verbo}` em {p}). Devolva ao gerente "
-                                "o que precisa mudar; arquivo de apoio, só na área de teste (`kit area criar`).")
+            if verbo.startswith("git "):
+                continue  # o git é julgado pelo subcomando (`motivo_git_do_leitor`)
+            if p is not None and not em_alguma(p, apagam if verbo in APAGA else relatorios):
+                return "deny", f"o agente `{agente}` é só leitura e este comando grava (`{verbo}` em {p}){fim}"
+        if analise.negado_ao_leitor:
+            return "deny", f"o agente `{agente}` é só leitura: {analise.negado_ao_leitor[0]}{fim}"
+    if analise.ok_do_dono or any(p is not None and e_aprovacoes(p) for _, p, _ in achadas):
+        return "deny", MSG_APROVACOES
     if analise.nega:
         return "deny", analise.nega
     prod = gp.pasta_prod()
@@ -1608,6 +2176,32 @@ def decidir(dados):
     return ("ask", "; ".join(unicas[:3])) if unicas else (None, "")
 
 
+def responder(decisao, motivo):
+    fim = "" if decisao == "deny" else ". Com o ok do dono, pode seguir."
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decisao,
+                                             "permissionDecisionReason": "guarda-sistema: " + motivo + fim}},
+                     ensure_ascii=False), flush=True)
+
+
+def vigiar(agente, trava):
+    """Comando grande demais: responde antes de o Claude Code desistir do hook (o que deixaria o comando rodar)."""
+    try:
+        prazo = float(os.environ.get("KIT_GUARDA_PRAZO") or PRAZO_S)
+    except ValueError:
+        prazo = PRAZO_S
+
+    def estourou():
+        with trava:
+            responder("deny" if agente in SO_LEITURA else "ask",
+                      "comando grande demais para conferir dentro do tempo: divida em partes menores")
+            os._exit(0)
+
+    relogio = threading.Timer(max(0.0, prazo - (time.monotonic() - INICIO)), estourou)
+    relogio.daemon = True
+    relogio.start()
+    return relogio
+
+
 def main():
     try:
         dados = json.load(sys.stdin)
@@ -1615,12 +2209,16 @@ def main():
         return
     if not isinstance(dados, dict):
         return
-    decisao, motivo = decidir(dados)
-    if decisao:
-        fim = "" if decisao == "deny" else ". Com o ok do dono, pode seguir."
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decisao,
-                                                 "permissionDecisionReason": "guarda-sistema: " + motivo + fim}},
-                         ensure_ascii=False))
+    trava = threading.Lock()
+    relogio = vigiar(dados.get("agent_type"), trava)
+    try:
+        decisao, motivo = decidir(dados)
+    except Exception as e:  # calar aqui deixaria o comando rodar sem ninguém conferir
+        decisao, motivo = "ask", f"não consegui conferir este comando ({type(e).__name__}); confira antes de liberar"
+    with trava:
+        relogio.cancel()
+        if decisao:
+            responder(decisao, motivo)
 
 
 if __name__ == "__main__":

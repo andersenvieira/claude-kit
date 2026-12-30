@@ -46,7 +46,11 @@ class TestCriarEListar(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), (self.testes / "meuapp" / f"{HOJE}-qa").as_posix())
         self.assertTrue((self.testes / "meuapp" / f"{HOJE}-qa").is_dir())
-        self.assertEqual(self.area("criar", "meuapp", "qa").stdout, r.stdout, "criar de novo devolve a mesma pasta")
+
+    def test_criar_de_novo_da_outra_pasta_e_nao_reaproveita_a_de_outra_sessao(self):
+        primeira, segunda, terceira = self.criada(), self.criada(), self.criada()
+        self.assertEqual([p.name for p in (primeira, segunda, terceira)], [f"{HOJE}-qa", f"{HOJE}-qa+2", f"{HOJE}-qa+3"])
+        self.assertTrue(all(p.is_dir() for p in (primeira, segunda, terceira)))
 
     def test_nome_que_sai_da_area_e_recusado(self):
         ruins = ("..", ".", "a/b", "../x", "a\\b", "", ".oculto", "x.", "a b", "/etc", "~")
@@ -86,20 +90,39 @@ class TestCriarEListar(Base):
 
 
 class TestFechar(Base):
-    def test_fecha_todas_as_datas_do_assunto_e_so_dele(self):
+    def test_duas_sessoes_com_o_mesmo_assunto_cada_uma_fecha_so_a_sua(self):
+        minha, dela = self.criada(), self.criada()
+        (dela / "trabalho.txt").write_text("de outra sessão", encoding="utf-8")
+        r = self.area("fechar", "meuapp", "qa")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        for nome in (minha.name, dela.name, "nome da pasta"):
+            self.assertIn(nome, r.stderr)
+        self.assertTrue(minha.is_dir() and dela.is_dir(), "na dúvida, nada é apagado")
+        r = self.area("fechar", "meuapp", minha.name)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(minha.exists())
+        self.assertTrue((dela / "trabalho.txt").is_file())
+        self.assertEqual(self.area("fechar", "meuapp", dela.name).returncode, 0)
+
+    def test_fecha_pelo_assunto_quando_ha_uma_so_e_so_ela(self):
         hoje = self.criada()
-        antiga = self.testes / "meuapp" / "20200101-qa"
         outra = self.testes / "meuapp" / f"{HOJE}-outro-qa"
-        for p in (antiga, outra):
-            p.mkdir()
+        outra.mkdir()
         r = self.area("fechar", "meuapp", "qa")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse(hoje.exists())
-        self.assertFalse(antiga.exists())
         self.assertTrue(outra.is_dir())
         self.assertEqual(self.area("fechar", "meuapp", "outro-qa").returncode, 0)
         self.assertFalse((self.testes / "meuapp").exists(), "projeto sem nada aberto sai")
         self.assertTrue(self.testes.is_dir())
+
+    def test_nome_de_pasta_que_nao_existe_ou_sai_da_area_e_recusado(self):
+        area = self.criada()
+        for nome in (f"{HOJE}-qa+9", f"{HOJE}-..+2", f"{HOJE}-a/b+2", "qa+2"):
+            with self.subTest(nome):
+                self.assertEqual(self.area("fechar", "meuapp", nome).returncode, 1)
+        self.assertTrue(area.is_dir())
+        self.intacto()
 
     def test_nada_aberto(self):
         for projeto in ("meuapp", "nunca-existiu"):
@@ -183,7 +206,7 @@ class TestApagarNoWindowsEFalhas(unittest.TestCase):
         real = os.unlink
 
         def como_no_windows(caminho, *a, **kw):
-            if not os.lstat(caminho).st_mode & stat.S_IWUSR:
+            if not os.stat(caminho, dir_fd=kw.get("dir_fd"), follow_symlinks=False).st_mode & stat.S_IWUSR:
                 raise PermissionError(13, "Acesso negado", str(caminho))
             return real(caminho, *a, **kw)
 
@@ -234,6 +257,41 @@ class TestApagarNoWindowsEFalhas(unittest.TestCase):
             self.ka.apagar(str(self.raiz), falhas)
         self.assertEqual([(Path(c).name, m) for c, m in falhas], [("a", "em uso")])
         self.assertEqual([p.relative_to(self.raiz).as_posix() for p in sorted(self.raiz.rglob("*"))], ["sub", "sub/a"])
+
+
+    def test_dois_fechar_ao_mesmo_tempo_o_que_ja_saiu_nao_e_erro(self):
+        real = os.unlink
+
+        def outro_apagou_antes(caminho, *a, **kw):
+            real(caminho, *a, **kw)
+            return real(caminho, *a, **kw)
+
+        falhas = []
+        with mock.patch.object(os, "unlink", outro_apagou_antes):
+            self.ka.apagar(str(self.raiz), falhas)
+        self.assertEqual(falhas, [])
+        self.assertFalse(self.raiz.exists())
+        self.ka.apagar(str(self.raiz), falhas)
+        self.assertEqual(falhas, [], "a área inteira já tinha saído")
+
+    @unittest.skipIf(os.name == "nt", "criar link simbólico no Windows pede privilégio")
+    def test_subpasta_trocada_por_link_no_meio_nao_apaga_o_destino(self):
+        fora = self.raiz.parent / "fora"
+        fora.mkdir()
+        (fora / "precioso").write_text("x", encoding="utf-8")
+        sub, real, trocas = str(self.raiz / "sub"), os.scandir, []
+
+        def troca_antes_de_ler(caminho=".", *a, **kw):
+            if not trocas and str(caminho) == sub:
+                trocas.append(1)
+                os.rename(sub, str(self.raiz.parent / "guardada"))
+                os.symlink(str(fora), sub)
+            return real(caminho, *a, **kw)
+
+        with mock.patch.object(os, "scandir", troca_antes_de_ler):
+            self.ka.apagar(str(self.raiz), [])
+        self.assertEqual(trocas, [1])
+        self.assertTrue((fora / "precioso").is_file())
 
 
 class TestTimeSabeDaArea(unittest.TestCase):

@@ -493,6 +493,11 @@ def descobrir_origem(repo, pedido):
 
 # ---------- plano ----------
 
+# O guia de design o dono preenche no ~/.claude: a marca guarda o que o kit instalou, para não apagar o que ele escreveu
+GUIA_DESIGN = "skills/frontend/guia-design.md"
+MARCA_GUIA = "kit/guia-design.sha256"
+
+
 class Item:
     def __init__(self, rel, dados, alvo):
         self.rel, self.dados, self.alvo = rel, dados, Path(alvo)
@@ -543,6 +548,16 @@ def montar_plano(repo, destino, manifesto, versao, canal, origem, clone):
             raise ErroInstalacao(f"MANIFESTO cita arquivo que não existe no repositório: {o}")
         itens.append(Item(d, fonte.read_bytes(), Path(destino) / d))
     extras = [("kit-versao", versao + "\n"), ("kit/canal", canal + "\n"), ("kit/clone", clone + "\n")]
+    for i in itens:
+        if i.rel != GUIA_DESIGN:
+            continue
+        marca = _ler_bytes(Path(destino) / MARCA_GUIA) if (Path(destino) / MARCA_GUIA).is_file() else b""
+        if i.estado == "diferente" and hashlib.sha256(i.atual).hexdigest() != (marca or b"").decode("ascii", "replace").strip():
+            i.estado = "bloqueado"
+            i.motivo = (f"o guia de design daqui foi preenchido ou mudado; não substituí. O do kit novo está em "
+                        f"{Path(repo) / GUIA_DESIGN}: leve o que interessar para o seu.")
+        else:
+            extras.append((MARCA_GUIA, hashlib.sha256(i.dados).hexdigest() + "\n"))
     if origem:
         extras.append(("kit/origem", origem + "\n"))
     for rel, texto in extras:

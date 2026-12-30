@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -263,6 +264,29 @@ class TestUsoNormalNaoTrava(Base):
                 self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 
+class TestErroNaoDeixaPassar(Base):
+    """Exceção no meio da análise sairia calada, e o comando rodaria: agora o que o hook não consegue conferir pergunta."""
+
+    def test_entrada_que_quebrava_a_analise_continua_perguntando(self):
+        longo = "y" * 300
+        self.conferir([(f"sudo rm -rf /etc/x; cp a {self.tmp}/{longo}", "ask"),
+                       (f"npx {longo}; sudo rm -rf /etc/x", "ask"),
+                       ("psql -d 'postgresql://[' -c 'delete from x'", "ask"),
+                       ("cat '[z-a]*' 'a?' \"$X\"; sudo rm -rf /etc/x", "ask")])
+
+    def test_erro_inesperado_pergunta(self):
+        codigo = ("import importlib.util,sys\n"
+                  "s=importlib.util.spec_from_file_location('g',sys.argv[1]);g=importlib.util.module_from_spec(s)\n"
+                  "s.loader.exec_module(g)\n"
+                  "def quebra(dados): raise KeyError('x')\n"
+                  "g.decidir=quebra\ng.main()\n")
+        entrada = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        r = rodar("-c", codigo, str(HOOK), home=self.home, entrada=entrada, KIT_CONFIG=self.cfg)
+        saida = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(saida["permissionDecision"], "ask")
+        self.assertIn("não consegui conferir", saida["permissionDecisionReason"])
+
+
 CASOS_QA = Path(__file__).with_name("casos_guarda_sistema_qa.tsv")
 
 
@@ -284,6 +308,10 @@ class TestReplayDoQa(Base):
             (self.dev / nome / "artisan").write_text("<?php\n", encoding="utf-8")
             (self.dev / nome / ".env").write_text(f"APP_ENV={amb}\nDB_CONNECTION=mysql\nDB_DATABASE={banco}\nDB_PASSWORD=segredo\n",
                                                   encoding="utf-8")
+        for arq in (self.proj / "a.py", self.proj / "src" / "a.php", self.proj / "docs" / "aprovacoes.md",
+                    self.prod / "CHOPERIA" / "database.sqlite", self.prod / "deploy.sh"):
+            arq.parent.mkdir(parents=True, exist_ok=True)
+            arq.write_text("x\n", encoding="utf-8")
 
     def trocar(self, texto):
         marcas = {"{home}": self.home, "{dev}": self.dev, "{proj}": self.proj, "{outro}": self.outro, "{prod}": self.prod,
@@ -356,6 +384,60 @@ class TestReplayDoQa(Base):
     def test_casos_que_ja_seguravam_continuam(self):
         for falha in ("A", "D", "F", "H"):
             self.conferir_falha(falha)
+
+    def test_2a_rodada_sql_com_opcao_colada(self):
+        self.conferir_falha("G1")
+
+    def test_2a_rodada_git_e_gravacao_do_agente_so_leitura(self):
+        self.conferir_falha("G2")
+
+    def test_2a_rodada_artisan_database_e_opcao_antes(self):
+        self.conferir_falha("G3")
+
+    def test_2a_rodada_pasta_do_claude_por_qualquer_comando(self):
+        self.conferir_falha("G4")
+
+    def test_2a_rodada_codigo_embutido_na_producao(self):
+        self.conferir_falha("C1")
+
+    def test_2a_rodada_sudo_so_no_deploy_da_producao(self):
+        self.conferir_falha("C2")
+
+    def test_2a_rodada_valor_de_opcao_nao_e_subcomando(self):
+        self.conferir_falha("C3")
+
+    def test_2a_rodada_servico_e_lista_do_que_pode(self):
+        self.conferir_falha("A1")
+
+    def test_2a_rodada_sql_aspas_banco_e_init_command(self):
+        self.conferir_falha("A2")
+
+    def test_2a_rodada_ninguem_grava_o_aprovacoes(self):
+        self.conferir_falha("A4")
+
+    def test_2a_rodada_leitor_nao_apaga_docs_nem_state(self):
+        self.conferir_falha("M2")
+
+    def test_comando_grande_pergunta_antes_do_limite_do_hook(self):
+        """A3: o hook tem 5 s no settings; passar disso deixava o resto rodar sem pergunta."""
+        bloco = ("for a in " + " ".join(f"a{i}" for i in range(50))
+                 + '; do touch "$(git rev-parse --show-toplevel)/$a"; done\n')
+        cmd = bloco * (12_000 // len(bloco)) + "sudo systemctl restart nginx"
+        inicio = time.monotonic()
+        d, m = self.bash(cmd)
+        self.assertEqual(d, "ask", m)
+        self.assertLess(time.monotonic() - inicio, 4.5, "sobra folga para o limite de 5 s")
+
+    def test_prazo_estourado_pergunta_e_para_o_leitor_nega(self):
+        for agente, esperado in ((None, "ask"), ("dev", "ask"), ("qa", "deny")):
+            with self.subTest(agente=agente):
+                dados = entrada("Bash", {"command": "ls; " * 3000, "description": "x"}, self.proj, agente)
+                r = rodar(HOOK, home=self.home, entrada=json.dumps(dados), KIT_CONFIG=self.cfg, KIT_TMP_LIVRE=self.tmp,
+                          KIT_GUARDA_PRAZO="0.01")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                o = json.loads(r.stdout)["hookSpecificOutput"]
+                self.assertEqual(o["permissionDecision"], esperado)
+                self.assertIn("tempo", o["permissionDecisionReason"])
 
     def test_uso_normal_do_qa_continua_passando(self):
         self.conferir_falha("normal")

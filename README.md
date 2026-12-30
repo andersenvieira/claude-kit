@@ -95,11 +95,11 @@ existir) qual é a versão do canal que você instalou. Vai só o endereço do r
 | Testado | sim | **não testado em Windows real** (lógica testada por simulação) |
 
 ## Segurança e privacidade
-O hook `guarda-sistema` pergunta ao dono antes do que mexe na máquina: `sudo` e comando sobre pasta do sistema fora da
+O hook `guarda-sistema` é um filtro do texto do comando, não um isolamento (o que ele não cobre está no CHANGELOG). Ele pergunta ao dono antes do que mexe na máquina: `sudo` e comando sobre pasta do sistema fora da
 lista de leitura, serviço, agendamento, instalação global, SQL que grava fora de banco de teste, `artisan migrate` em banco
 real e gravação na pasta do Claude ou no config do kit. Agente só leitura (qa, revisor-seg, investigador, fiscal) que tenta
-gravar fora da pasta temporária, de `~/testes` (área de teste do `kit area`; não vale se for atalho) e de `~/docs` é negado. Ele lê o texto do comando: segue variável, link, `$(...)` e `xargs`
-do próprio comando, mas não vê o que só existe na hora de rodar.
+gravar fora da pasta temporária, de `~/testes` (área de teste do `kit area`; não vale se for atalho) e de `~/docs` é negado. Gravar em `docs/aprovacoes.md` pelo shell é negado. Ele segue variável, link, `$(...)` e `xargs`
+do próprio comando, mas não vê o que só existe na hora de rodar (script por arquivo, variável do ambiente).
 
 O `perfil.py` só lê, mostra tudo e só grava depois do ok. Nunca coleta `.env`, chaves, `~/.ssh`, credenciais,
 histórico, variáveis de ambiente, linha de comando de processo, conteúdo do crontab, IP, MAC nem arquivos do Zabbix;

@@ -4,7 +4,8 @@ Um guia só para todos os sistemas do mesmo dono. A skill `frontend` manda ler e
 Quem preenche: o dono, com o agente de visual. Quem programa não muda o guia: propõe no relato.
 Enquanto uma seção disser "a definir", vale a identidade que o projeto já tem e as regras da skill `frontend`.
 
-Como o guia chega às máquinas: ele faz parte do kit e é atualizado junto com ele. Arquivo de apoio (ex.: `tokens.css`)
+Como o guia chega às máquinas: ele faz parte do kit e é atualizado junto com ele. Preenchido ou mudado no `~/.claude`, o
+instalador não o substitui mais (avisa e mostra onde está o do kit novo). Arquivo de apoio (ex.: `tokens.css`)
 entra na mesma pasta e no MANIFESTO.txt.
 
 ## 1. Tokens

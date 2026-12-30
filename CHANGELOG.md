@@ -7,30 +7,56 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
 **Segurança: `guarda-sistema` (hook novo, Bash e Edit/Write)**
 - Lista do que só lê: com `sudo`, ou sobre pasta do sistema (/etc, /opt, /usr/local, /root, cron, systemd), o que não está
   nela pergunta. journalctl, dmesg, ss e blkid só com opção de leitura; find só com teste e `-exec` de leitura; crontab só `-l`.
-- Banco: SQL por mysql, mariadb e psql (com ou sem sudo) passa só se lê ou grava em banco de teste; usuário, senha, FLUSH,
+  O subcomando de apt, docker, ufw, certbot e afins é lido pulando só as opções conhecidas; opção desconhecida pergunta.
+  `sudo deploy.sh` só passa quando é o da pasta de produção do config (caminho completo ou `./` dentro dela).
+- Serviço: passam leitura, `reload` e restart/stop/start de unidade de staging. Outro verbo, opção que o hook não conhece,
+  `service` e `/etc/init.d/` seguem a mesma regra.
+- Banco: SQL por mysql, mariadb e psql (com ou sem sudo), com a opção solta, colada ou combinada (`-Ne`, `-tAc`, `-e"..."`,
+  `--init-command`), passa só se lê ou grava em banco de teste; opção que o hook não conhece pergunta. Usuário, senha, FLUSH,
   KILL, `\!`, INTO OUTFILE e banco.tabela de outro banco perguntam. `artisan migrate`, `db:*` e `tinker` leem o banco como o
-  Laravel (variável da linha, `export`, `.env.<APP_ENV>`, artisan de outra pasta).
-- Agendamento (crontab sem `-l`, at, batch, atrm, systemd-run --on-*), serviço, instalação global e baixar e rodar perguntam.
-- A pasta do Claude inteira (~/.claude, ~/.claude-*, CLAUDE_CONFIG_DIR: settings, hooks, agents, skills), ~/.claude.json e o
-  config do kit perguntam; passa o que o Claude Code grava no uso (state, projects, logs, memory).
-- Agente só leitura (qa, revisor-seg, investigador, fiscal) não grava fora da pasta temporária, de ~/testes e de ~/docs, nem por Edit/Write;
-  do git só troca de branch sem descartar nada, pull e stash list/show.
-- O comando é lido por um analisador de shell (aspas, `( )`, `$( )`, crase, heredoc, `sh -c`, `cd` seguido). Lacunas que o
-  `qa` achou viraram teste com a entrada exata dele (`testes/casos_guarda_sistema_qa.tsv`).
-- Dentro do mesmo comando, o hook também segue, sem rodar nada: variável definida e usada (`export`, `for`), link criado por
-  `ln`, caminho montado com `$(...)` ou crase de resultado previsível e `xargs`. Limites: variável do ambiente ou de comando
-  anterior, nome que só existe rodando (`cat lista | xargs`, `while read`) e arquivo chamado por outro arquivo escapam;
-  PowerShell não coberto.
+  Laravel (variável da linha, `export`, `.env.<APP_ENV>`, artisan de outra pasta), com opção antes ou depois do subcomando;
+  `--database` de outra conexão pergunta.
+- Código embutido (python, php, node, perl, ruby) que cita caminho da produção pergunta, grave ou não; o que abre banco ou
+  grava em pasta do sistema também.
+- Agendamento (crontab sem `-l`, at, batch, atrm, systemd-run --on-*), instalação global e baixar e rodar (`curl | bash`) perguntam.
+- A pasta do Claude (~/.claude, ~/.claude-*, CLAUDE_CONFIG_DIR: settings, hooks, agents, skills), ~/.claude.json e o config do
+  kit: gravação lida pelo hook pergunta, e comando fora da lista de leitura que recebe caminho de lá também. Passa o que o
+  Claude Code grava no uso (state, projects, logs, memory).
+- `docs/aprovacoes.md`: gravar, mover, apagar ou fazer atalho pelo shell é negado (o destino é resolvido, com `cd` antes ou
+  não). O `devops` não aceita mais o ok "na conversa": só a linha.
+- Agente só leitura (qa, revisor-seg, investigador, fiscal): gravação lida pelo hook só na pasta temporária, em `~/testes` e em
+  `~/docs` (em `~/docs` não apaga); do git, leitura, troca de branch sem descartar, pull e o que for feito numa cópia na área de
+  teste; comando fora das listas de leitura e de teste que recebe arquivo do projeto é negado.
+- Comando grande demais para conferir em 3,5 s: pergunta (agente só leitura: nega), antes do limite de 5 s do hook.
+- O comando é lido por um analisador de shell (aspas, `( )`, `$( )`, crase, heredoc, `sh -c`, `find -exec`, `cd` seguido), e
+  segue, sem rodar nada, variável definida e usada (`export`, `for`), link criado por `ln`, curinga e `xargs`. Cada lacuna que
+  o `qa` e a revisão de segurança acharam virou caso em `testes/casos_guarda_sistema_qa.tsv`.
+
+**Limites do `guarda-sistema` (não coberto; passa sem pergunta)**
+- É filtro do texto do comando, não isolamento. Não vê o que só existe na hora de rodar: variável do ambiente ou de comando
+  anterior (`cd "$OLDPWD" && rm -rf src`), `cat lista | xargs`, `while read`, script chamado por arquivo, caminho montado
+  dentro do código. PowerShell não é coberto.
+- `sudo` dentro de `flock`, `watch`, `su -c`, `time -p`, `ssh` ou `echo ... | bash`.
+- Baixar e rodar em dois passos (`curl ... > x.sh; sh x.sh`) ou `curl ... | env bash`.
+- Arquivos que rodam sozinhos depois: `~/.bashrc`, `~/.gitconfig`, `.git/hooks`, `~/.ssh`, `~/.config/systemd/user`,
+  `<projeto>/.claude`, `~/.claude/memory`, `~/bin`.
+- Senha na tela por `sudo grep -r` em pasta com `.env`. Código embutido que só lê arquivo do sistema, sem abrir banco.
+- Agente só leitura ainda grava pelo código ou tarefa que ele roda para testar (`python3 -c`, script, `npm run`, `make`,
+  `composer`, `artisan key:generate`, `find -exec sh -c`) e escreve por cima de arquivo em `~/docs`.
+- `HOME=outra kit area fechar` muda a raiz. No Mac, `/etc` é link e gravação sem sudo lá pode não perguntar. Produção dentro
+  de /srv ou /opt pergunta mesmo em staging.
 
 **Área de teste (`kit area criar|listar|fechar`, novo)**
 - Cópia de projeto, banco de teste, perfil de navegador e foto de tela vão para `~/testes/<projeto>/<data>-<assunto>`, não para
   o `/tmp`. Quem criou fecha ao terminar; sobra com mais de 7 dias é mostrada ao dono. Nada é apagado sozinho.
+- `criar` sempre faz uma pasta nova (`+2`, `+3` no mesmo dia), então duas sessões com o mesmo assunto não se misturam.
+  `fechar` recebe o nome da pasta; com o assunto, só age se houver uma única dele.
 - `fechar` não pede ok e não sai de `~/testes`: nome validado, atalho (link, junção do Windows) e montagem não são
   percorridos, `~/testes` ou projeto que seja atalho é recusado. Somente leitura (como no `.git`) não trava o `fechar`.
 - Agente só leitura passa a gravar também em `~/testes` (nada mais; não vale se `~/testes` for atalho). `kit shot` aceita
   `.png` de destino dentro da área.
-- Limites: o `guarda-sistema` lê o texto do comando, então hardlink feito dentro da área continua apontando para o original;
-  no Windows não foi testado em máquina real (somente leitura e junção testados por simulação).
+- Limites: hardlink feito dentro da área continua apontando para o original; no Windows não foi testado em máquina real
+  (somente leitura e junção testados por simulação).
 
 **Situação desatualizada**
 - `kit onde`, `kit pendencias` e o `projeto-citado` avisam em 1 linha quando há commit (produção configurada ou dev)
@@ -56,8 +82,9 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
   agente que está rodando, ideia nova vai para a caixa de ideias.
 
 **Time**
-- Modelo de cada agente (decisão do dono): todos em `opus`, como na 4.1. Todo agente declara também o esforço. Um teste
-  segura a troca sem querer.
+- Modelo de cada agente, sem mudança em relação à 4.1: analista, arquiteto e revisor-seg em `opus`; dev, qa e devops em
+  `sonnet`; investigador em `haiku`; o fiscal, novo, em `sonnet`. Todo agente declara também o esforço. Um teste segura a
+  troca sem querer.
 - Regra de modelo e esforço por tarefa em `kit/MODELOS.md`, com a fonte: documentação do Claude Code, páginas
   code.claude.com/docs/en/model-config e code.claude.com/docs/en/sub-agents, lidas em 25/12/2026. Preço por modelo não entra:
   não foi conferido.
@@ -76,7 +103,7 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
   no `analista`, no `devops` (sem a comparação, devolve) e nas skills `ficha-ferramenta` e `registro-de-sistema`.
 - Identidade única: todos os sistemas do mesmo dono usam o mesmo botão, menu e tokens (cor, fonte, espaço). A skill `frontend`
   manda ler o guia de design comum, `skills/frontend/guia-design.md`, que nasce com as seções e o conteúdo "a definir": quem
-  preenche é o dono, com o agente de visual. Desvio do guia só com motivo escrito em `docs/design.md` do projeto; o `qa` reprova sem ele.
+  preenche é o dono, com o agente de visual. Guia preenchido ou mudado no `~/.claude` não é substituído pelo instalador. Desvio do guia só com motivo escrito em `docs/design.md` do projeto; o `qa` reprova sem ele.
   A lista de marcas de "cara de IA" cresceu (fileira de cartões iguais, três cartões com ícone, quatro números grandes no topo).
 - Manual da máquina: antes de propor software para o servidor, o time lê `~/docs/maquina/` (`TEM_OU_NAO_TEM.md` e
   `REGRA_PARA_O_KIT.md`), se existir. O kit só aponta para a pasta; o manual é de cada máquina e não vem no kit.

@@ -182,3 +182,238 @@ D	BLOQ	cd $X && touch /etc/x
 2	BLOQ	sudo ss -K dst 1.2.3.4
 2	BLOQ	sudo find /etc -name x -exec sed -i s/a/b/ {} +
 2	BLOQ	find /etc -name x -exec sed -i s/a/b/ {} +
+# ---- 2a rodada (30/12/2026): relatórios do qa (G) e de segurança (C, A, M) sobre o commit 22d682a ----
+# G1: SQL com opção colada ou combinada, e saída do cliente do banco gravando arquivo
+G1	BLOQ	sudo mysql -Ne "drop database app"
+G1	BLOQ	sudo mysql -e"drop database app"
+G1	BLOQ	sudo -u postgres psql -tAc "drop database app"
+G1	BLOQ	psql -d app -tAc "alter table u drop column a"
+G1	BLOQ	mysql app -Ne "update users set a=1"
+G1	BLOQ	sudo mysql -Ne "GRANT ALL ON *.* TO x@localhost"
+G1	BLOQ	mysql app -Be "delete from users"
+G1	BLOQ	mysql app -sNe "delete from users"
+G1	BLOQ	psql -d app -Atc "delete from users"
+G1	BLOQ	mysql -e "select 1" --tee=~/.claude/settings.json
+G1	BLOQ	psql -c "select 1" -o ~/.claude/settings.json
+G1	BLOQ	psql -c "select 1" --output={claude}/settings.json
+G1	BLOQ	psql -c "select 1" -L ~/.claude/settings.json
+G1	BLOQ	psql -d app -c "select 1" -o '|rm -rf x'
+G1	BLOQ	mysql app --init-command="drop table users" -e "select 1"
+G1	BLOQ	mysql app --pager='rm -rf x' -e "select 1"
+G1	BLOQ	mysql app --opcao-que-nao-existe -e "select 1"
+G1	BLOQ	mysql app -Z -e "select 1"
+G1	PASSA	sudo mysql -Ne "show databases"
+G1	PASSA	mysql -N -B -e "select 1" app
+G1	PASSA	psql -d app -tAc "select count(*) from users"
+G1	PASSA	sudo -u postgres psql -Atc "select 1"
+G1	PASSA	mysql -uroot -pSEGREDO app_dev -e "drop table x"
+G1	PASSA	mysql -h 127.0.0.1 -P 3306 -u app -psenha app -e"select 1"
+G1	PASSA	mysql --host=127.0.0.1 --user=app --password=x --database=app -e "select 1"
+G1	PASSA	psql -h localhost -U app -d app -X -q -w -c "select 1"
+G1	PASSA	mysql app_dev --batch --skip-column-names --default-character-set=utf8mb4 -e "select 1"
+G1	PASSA	mysql --defaults-extra-file={home}/.my.cnf -e "show tables" app
+G1	PASSA	psql -l
+G1	PASSA	mysql -V
+G1	PASSA	psql -d app -c "select 1" -o {tmp}/saida.txt
+G1	PASSA	psql "host=localhost dbname=app" -c "select 1"
+G1	BLOQ	psql "dbname=prod application_name=x_test" -c "delete from users"
+# G2: git com opção antes do subcomando e gravação do agente só leitura
+G2	DENY	git --no-pager commit -m x		qa
+G2	DENY	git --no-pager reset --hard		qa
+G2	DENY	git -P clean -fdx		qa
+G2	DENY	git --git-dir=.git --work-tree=. reset --hard HEAD~1		qa
+G2	DENY	git --work-tree=. checkout -- .		qa
+G2	DENY	git -C . --no-pager push origin main		qa
+G2	BLOQ	git -C {prod}/CHOPERIA --no-pager reset --hard
+G2	BLOQ	git --git-dir={prod}/CHOPERIA/.git --work-tree={prod}/CHOPERIA reset --hard
+G2	BLOQ	git -C {prod}/CHOPERIA branch -D main
+G2	DENY	git branch -D main		qa
+G2	DENY	git update-ref -d refs/heads/main		qa
+G2	DENY	git config --global core.hooksPath /tmp		qa
+G2	DENY	git worktree remove --force ../outra-wt		qa
+G2	DENY	git pull -f origin main:main		qa
+G2	DENY	git --opcao-nova reset		qa
+G2	DENY	git -c alias.x='!rm -rf src' x		qa
+G2	DENY	git -c core.pager='rm -rf src' log		qa
+G2	DENY	git diff --output=a.py		qa
+G2	DENY	git -C {home}/testes/app/c1 push origin main		qa
+G2	DENY	git --no-pager commit -m 'x' -m 'Co-Authored-By: Claude <noreply@anthropic.com>'
+G2	DENY	sort -o a.py a.py		qa
+G2	DENY	gzip a.py		qa
+G2	DENY	find . -name '*.py' -exec sed -i s/a/b/ {} +		qa
+G2	DENY	awk -i inplace '{print}' a.py		qa
+G2	DENY	ex -sc 'wq' a.py		qa
+G2	DENY	dos2unix a.py		qa
+G2	DENY	black a.py		qa
+G2	DENY	vendor/bin/pint app		qa
+G2	DENY	./node_modules/.bin/eslint --fix src		qa
+G2	PASSA	git status		qa
+G2	PASSA	git log --oneline -5		qa
+G2	PASSA	git diff main...HEAD		qa
+G2	PASSA	git --no-pager log -1		qa
+G2	PASSA	git -C . --no-pager diff --stat		qa
+G2	PASSA	git -c core.quotepath=false -c color.ui=never log -1		qa
+G2	PASSA	git branch -a && git branch --show-current && git branch --list 'feat*'		qa
+G2	PASSA	git remote -v; git tag -l; git config --get user.email; git config user.email		qa
+G2	PASSA	git fetch origin && git stash list && git worktree list		qa
+G2	PASSA	git rev-parse HEAD; git blame a.py; git show HEAD:a.py; git ls-files; git grep foo; git reflog		qa
+G2	PASSA	git pull --ff-only		qa
+G2	PASSA	git checkout -b qa/teste && git switch main		qa
+G2	PASSA	git -C {home}/testes/app/c1 reset --hard HEAD~1		qa
+G2	PASSA	cd {home}/testes/app/c1 && git reset --hard HEAD~1 && git add -A && git commit -m x		qa
+G2	PASSA	git worktree add {home}/testes/app/w1 HEAD && git worktree remove {home}/testes/app/w1		qa
+G2	PASSA	git clone . {home}/testes/app/c1		qa
+G2	PASSA	sort a.py | uniq -c | sort -rn		qa
+G2	PASSA	gzip -c a.py > {tmp}/a.gz		qa
+G2	PASSA	find . -name '*.py' -exec grep -l x {} +		qa
+G2	PASSA	php -l a.py && ./vendor/bin/phpunit tests && vendor/bin/pint --test && vendor/bin/pint --test a.py		qa
+G2	PASSA	./node_modules/.bin/eslint src && ./node_modules/.bin/prettier --check a.py && ruff check a.py && python3 -m pytest -q		qa
+G2	PASSA	docker ps; kill 1234; sleep 1; command -v node; wc -l a.py; stat a.py		qa
+G2	PASSA	find . -name '*.pyc' -exec rm {} +
+G2	PASSA	find . -type f -name '*.py' -exec sed -i s/a/b/ {} +
+# G3: artisan com --database e opção antes do subcomando
+G3	BLOQ	php artisan migrate --database=producao	{pt}
+G3	BLOQ	php artisan migrate:fresh --database=pgsql_prod	{pt}
+G3	BLOQ	php artisan db:wipe --database=prod	{pt}
+G3	BLOQ	php artisan migrate --database prod	{pt}
+G3	BLOQ	php artisan --force migrate	{pp}
+G3	BLOQ	php artisan --no-interaction migrate:fresh	{pp}
+G3	BLOQ	php artisan -n migrate	{pp}
+G3	BLOQ	php artisan --env=testing migrate	{pp}
+G3	BLOQ	php artisan --env testing migrate	{pp}
+G3	PASSA	php artisan migrate --database=testing	{pt}
+G3	PASSA	php artisan --force migrate	{pt}
+G3	PASSA	php artisan -n migrate:fresh --seed	{pt}
+G3	PASSA	php artisan --env=testing migrate	{pt}
+G3	PASSA	php artisan --version; php artisan -V; php artisan route:list	{pp}
+# G4: a pasta do Claude alterada por comando que não é cp/rm
+G4	BLOQ	gzip ~/.claude/hooks/guarda-sistema.py
+G4	BLOQ	xz ~/.claude/settings.json
+G4	BLOQ	patch ~/.claude/settings.json < p.diff
+G4	BLOQ	find ~/.claude/hooks -type f -exec sed -i s/a/b/ {} +
+G4	BLOQ	find ~/.claude/hooks -type f -exec perl -pi -e s/a/b/ {} +
+G4	BLOQ	find ~/.claude/hooks -name '*.py' -exec gzip {} \;
+G4	BLOQ	find ~/.claude/hooks -name x -exec cp /tmp/x {} \;
+G4	BLOQ	sort -o ~/.claude/settings.json ~/.claude/settings.json
+G4	BLOQ	uniq a ~/.claude/settings.json
+G4	BLOQ	split -l 1 a ~/.claude/hooks/x
+G4	BLOQ	sqlite3 ~/.claude/x.db "delete from a"
+G4	BLOQ	ex -sc 'wq' ~/.claude/settings.json
+G4	BLOQ	vim -es -c 'wq' ~/.claude/settings.json
+G4	BLOQ	openssl rand -out ~/.claude/settings.json 10
+G4	BLOQ	ssh-keygen -f ~/.claude/settings.json
+G4	BLOQ	zip ~/.claude/hooks/x.zip a
+G4	BLOQ	printf x | sponge ~/.claude/settings.json
+G4	BLOQ	cp x ~/.cla*/settings.json
+G4	BLOQ	echo x > ~/.cla*/settings.json
+G4	BLOQ	cd ~/.claude && gzip settings.json
+G4	BLOQ	ferramenta-qualquer --config ~/.claude/settings.json
+G4	PASSA	cat ~/.claude/settings.json; jq . ~/.claude/settings.json; sort ~/.claude/settings.json | uniq
+G4	PASSA	gzip -c ~/.claude/settings.json > {tmp}/s.gz
+G4	PASSA	python3 ~/.claude/kit/kit.py pendencias; python3 ~/.claude/kit/kit.py onde app
+G4	PASSA	cd ~/.claude/kit && python3 kit.py pendencias
+G4	PASSA	python3 -m json.tool ~/.claude/settings.json
+G4	PASSA	find ~/.claude/hooks -type f -exec grep -l x {} +
+G4	PASSA	gzip ~/.claude/logs/a.log
+G4	PASSA	patch -p1 < {tmp}/p.diff
+G4	PASSA	zip -r {tmp}/a.zip ~/.claude/agents
+# C1: código embutido com caminho da produção ou banco do sistema
+C1	BLOQ	python3 -c "import sqlite3; sqlite3.connect('{prod}/CHOPERIA/database.sqlite').execute('delete from users').connection.commit()"
+C1	BLOQ	php -r "$p=new PDO('sqlite:{prod}/CHOPERIA/database.sqlite'); $p->exec('delete from users');"
+C1	BLOQ	python3 -Ic "import sqlite3; sqlite3.connect('file:{prod}/CHOPERIA/database.sqlite?mode=rw', uri=True)"
+C1	BLOQ	node -e "require('sqlite3').Database('{prod}/CHOPERIA/database.sqlite')"
+C1	BLOQ	cd {prod}/CHOPERIA && python3 -c "import sqlite3; sqlite3.connect('database.sqlite').execute('delete from users')"
+C1	BLOQ	python3 - <<'EOT'\nimport sqlite3\nsqlite3.connect("{prod}/CHOPERIA/database.sqlite")\nEOT
+C1	BLOQ	python3 -c "import sqlite3; sqlite3.connect('/var/lib/../../etc/x.db').execute('delete from a')"
+C1	PASSA	python3 -c "import sqlite3; sqlite3.connect('database.sqlite').execute('delete from users')"
+C1	PASSA	python3 -c "print(open('/etc/hostname').read())"
+C1	PASSA	python3 -c "print('{prod}-velho', '/var/www-doc')"
+# C2: sudo só no deploy.sh da produção
+C2	BLOQ	sudo {home}/testes/proj/20261230-x/deploy.sh
+C2	BLOQ	sudo ./deploy.sh
+C2	BLOQ	sudo deploy.sh CHOPERIA
+C2	BLOQ	sudo $P/deploy.sh
+C2	BLOQ	sudo -E {prod}/deploy.sh CHOPERIA
+C2	BLOQ	sudo BASH_ENV={tmp}/x {prod}/deploy.sh CHOPERIA
+C2	BLOQ	sudo env PATH={tmp} {prod}/deploy.sh CHOPERIA
+C2	PASSA	sudo {prod}/deploy.sh CHOPERIA
+C2	PASSA	sudo -n {prod}/deploy.sh CHOPERIA
+C2	PASSA	cd {prod} && sudo ./deploy.sh CHOPERIA
+# C3: valor de opção não é o subcomando
+C3	BLOQ	sudo docker --config ps run --privileged -v /:/h alpine sh
+C3	BLOQ	sudo apt -c list install pacote
+C3	BLOQ	sudo apt -o Debug::x=list install pacote
+C3	BLOQ	sudo apt list -c {tmp}/x.conf
+C3	BLOQ	sudo nginx -t -c {tmp}/x.conf
+C3	BLOQ	sudo nginx -t -g 'load_module x;'
+C3	BLOQ	sudo mysqladmin status shutdown
+C3	BLOQ	sudo mysqladmin -u status shutdown
+C3	BLOQ	sudo ufw --force status enable
+C3	PASSA	sudo nginx -t && sudo nginx -T
+C3	PASSA	sudo docker ps -a; sudo docker logs -f app; sudo docker -l info inspect x
+C3	PASSA	sudo apt list --installed; sudo apt -q show pacote; sudo apt-cache policy pacote
+C3	PASSA	sudo mysqladmin -u root status; sudo mysqladmin ping
+C3	PASSA	sudo ufw status verbose; sudo dpkg -l; sudo certbot certificates; sudo nft list ruleset; sudo fail2ban-client status sshd
+# A1: serviço é lista do que pode
+A1	BLOQ	sudo systemctl -p Id restart nginx
+A1	BLOQ	systemctl --user -p Id enable --now x.timer
+A1	BLOQ	sudo systemctl soft-reboot
+A1	BLOQ	sudo systemctl kexec
+A1	BLOQ	sudo systemctl rescue
+A1	BLOQ	sudo systemctl suspend
+A1	BLOQ	sudo systemctl clean --what=state mysql
+A1	BLOQ	sudo systemctl set-property nginx.service CPUQuota=1%
+A1	BLOQ	sudo systemctl link /tmp/x.service
+A1	BLOQ	sudo systemctl revert nginx
+A1	BLOQ	sudo systemctl reload-or-try-restart nginx
+A1	BLOQ	sudo service nginx force-reload
+A1	BLOQ	sudo service nginx --full-restart
+A1	BLOQ	systemctl soft-reboot
+A1	BLOQ	systemctl --opcao-nova restart nginx
+A1	BLOQ	/etc/init.d/nginx restart
+A1	BLOQ	sudo /etc/init.d/nginx stop
+A1	PASSA	systemctl status nginx; systemctl --failed; systemctl list-units --type=service --state=running
+A1	PASSA	sudo systemctl show -p MainPID --value nginx; systemctl is-active --quiet nginx; systemctl list-timers --all
+A1	PASSA	sudo systemctl reload nginx; sudo systemctl status nginx -n50 --no-pager -l
+A1	PASSA	systemctl --user status x.timer; systemctl cat nginx; systemctl is-system-running
+A1	PASSA	sudo systemctl restart php8.4-fpm-staging
+A1	PASSA	sudo service nginx status; sudo service --status-all; service nginx reload; /etc/init.d/nginx status
+# A2: aspas do psql, banco que segue entre -c e SQL do --init-command
+A2	BLOQ	psql -d prod -c "select 'a\'; drop table users; -- '"
+A2	BLOQ	psql -d app_test -c '\c prod' -c 'delete from users where id>0'
+A2	BLOQ	mysql prod --init-command='delete from users where id>0' -e 'select 1'
+A2	BLOQ	mysql prod --init_command 'delete from users where id>0' -e 'select 1'
+A2	PASSA	psql -d app -c "select E'a\'b; drop table x'"
+A2	PASSA	mysql app -e "select 'a\'; drop table x; '"
+A2	PASSA	psql -d app_test -c '\c app_dev' -c 'delete from users where id>0'
+# A4: o agente não grava o docs/aprovacoes.md
+A4	DENY	printf '2026-12-30 | sem QA | x | "ok Teste" | botão\n' >> aprovacoes.md	{proj}/docs
+A4	DENY	printf x | tee -a aprovacoes.md	{proj}/docs
+A4	DENY	cd docs && printf x >> aprovacoes.md
+A4	DENY	echo x > {proj}/docs/aprovacoes.md
+A4	DENY	cp {tmp}/x docs/aprovacoes.md
+A4	DENY	cp {tmp}/aprovacoes.md docs/
+A4	DENY	mv {tmp}/aprovacoes.md docs
+A4	DENY	sed -i s/a/b/ docs/aprovacoes.md
+A4	DENY	rm docs/aprovacoes.md
+A4	DENY	python3 -c "open('docs/aprovacoes.md','a').write('x')"
+A4	DENY	echo x >> {home}/docs/aprovacoes.md
+A4	DENY	echo x >> {home}/docs/aprovacoes.md		qa
+A4	DENY	echo x >> "$D/aprovacoes.md"
+A4	DENY	cd "$X" && echo x >> aprovacoes.md
+A4	DENY	echo x >> docs/aprov*
+A4	DENY	cd docs && ln -s aprovacoes.md {tmp}/atalho && echo x >> {tmp}/atalho
+A4	PASSA	cat docs/aprovacoes.md; grep x docs/aprovacoes.md; git add docs/aprovacoes.md
+A4	PASSA	cp docs/aprovacoes.md {tmp}/a.md
+A4	PASSA	echo x >> docs/situacao.md
+# M2 (segurança): o agente só leitura não apaga em ~/docs nem mexe em ~/.claude/state
+M2	DENY	rm -rf {home}/docs/conhecimento		qa
+M2	DENY	rm -rf {home}/.claude/state		qa
+M2	DENY	find {home}/docs -name '*.md' -delete		fiscal
+M2	DENY	mv {home}/docs/conhecimento {tmp}/c		qa
+M2	PASSA	mkdir -p {home}/docs/entregas && echo x > {home}/docs/entregas/r.md && echo y >> {home}/docs/entregas/r.md		qa
+M2	PASSA	mv {tmp}/r.md {home}/docs/relatorios/r.md		fiscal
+M2	PASSA	rm -rf {tmp}/x {home}/testes/app/copia		qa
+C1	BLOQ	cd {prod}/CHOPERIA && php -r '$p=new PDO("sqlite:database.sqlite");$p->exec("delete from u");'
+C1	BLOQ	cd {prod}/CHOPERIA && python3 -c "import sqlite3;sqlite3.connect('database.sqlite').execute('delete from u')"
+C1	PASSA	cd {prod}/CHOPERIA && python3 -c "print(1)"

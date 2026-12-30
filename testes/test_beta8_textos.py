@@ -143,9 +143,11 @@ class TestAgentes(unittest.TestCase):
             with self.subTest(termo=termo):
                 self.assertIn(termo, t)
 
-    def test_devops_aceita_aprovacoes_ou_ok_direto_e_staging_livre(self):
+    def test_devops_so_aceita_a_linha_do_ok_e_staging_livre(self):
+        # achado de segurança A4: para um subagente, "o dono confirmando a você" é o gerente repassando
+        self.assertNotRegex(ler("agents/devops.md") + ler("nucleo/CLAUDE.md"), r"(?i)(dono|ele) confirmando a (você|ele)")
         t = ler("agents/devops.md")
-        for termo in ("docs/aprovacoes.md", "confirmando a você", "staging", "backup", "changelog"):
+        for termo in ("docs/aprovacoes.md", "sem a linha, pare", "staging", "backup", "changelog"):
             with self.subTest(termo=termo):
                 self.assertIn(termo.lower(), t.lower())
         self.assertRegex(t, r"(?i)staging.{0,80}(sem|não pede|livre)")

@@ -1,9 +1,12 @@
 """Área de teste: ~/testes/<PROJETO>/<AAAAMMDD>-<assunto>. Usado por `kit area`, pelo `kit shot` e pelo guarda-sistema.
 Apagar nunca sai de ~/testes: nome validado; atalho (link simbólico ou junção do Windows) e montagem não são percorridos."""
 import datetime
+import errno
 import os
 import re
+import shutil
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -61,11 +64,20 @@ def pasta_projeto(projeto):
 
 
 def criar(projeto, assunto):
+    """Sempre uma pasta nova (`<data>-<assunto>`, depois `+2`, `+3`...): outra sessão com o mesmo assunto tem a dela."""
     _validar(assunto)
-    caminho = pasta_projeto(projeto) / f"{datetime.date.today():%Y%m%d}-{assunto}"
-    _sem_atalho(caminho)
-    os.makedirs(caminho, mode=0o700, exist_ok=True)
-    return caminho
+    base = pasta_projeto(projeto)
+    nome = f"{datetime.date.today():%Y%m%d}-{assunto}"
+    for n in range(1, 1000):
+        caminho = base / (nome if n == 1 else f"{nome}+{n}")  # `+` não entra em nome de assunto: não se confunde
+        _sem_atalho(caminho)
+        try:
+            os.makedirs(base, mode=0o700, exist_ok=True)
+            os.mkdir(caminho, 0o700)
+            return caminho
+        except (FileExistsError, FileNotFoundError):  # de outra sessão, ou o `fechar` dela tirou o projeto vazio agora
+            continue
+    raise Recusa(f"não consegui criar a área {base / nome}")
 
 
 def _subpastas(pasta):
@@ -105,8 +117,9 @@ def abertas():
 
 
 def apagar(caminho, falhas):
-    """Apaga a árvore. De atalho sai só o próprio link. Somente leitura é liberado antes (o Windows não apaga arquivo
-    assim, como os do .git; no Linux é a pasta que trava). O que não sair vai para `falhas` e o resto segue."""
+    """Apaga a árvore. De atalho sai só o próprio link. Somente leitura é liberado (o Windows não apaga arquivo assim,
+    como os do .git; no Linux é a pasta que trava). O que não sair vai para `falhas` e o resto segue; o que já saiu (outro
+    `fechar` ao mesmo tempo) não é falha."""
     try:
         st = os.lstat(caminho)
         if _atalho(st):
@@ -117,23 +130,73 @@ def apagar(caminho, falhas):
         elif stat.S_ISDIR(st.st_mode):
             if os.path.ismount(caminho):
                 falhas.append((caminho, "é um ponto de montagem: desmonte antes"))
-                return
-            _liberar(caminho, st, stat.S_IRWXU)
-            with os.scandir(caminho) as itens:
-                nomes = [i.path for i in itens]
-            antes = len(falhas)
-            for nome in nomes:
-                apagar(nome, falhas)
-            if len(falhas) == antes:
-                os.rmdir(caminho)
+            elif _preparar(caminho):
+                _um_a_um(caminho, st, falhas)
+            else:  # o rmtree não segue link trocado no meio do caminho (no Linux)
+                _apagar_arvore(caminho, falhas)
         else:
             try:
                 os.unlink(caminho)
             except PermissionError:
                 _liberar(caminho, st, stat.S_IWUSR)
                 os.unlink(caminho)
+    except FileNotFoundError:
+        return
     except OSError as e:
         falhas.append((caminho, e.strerror or str(e)))
+
+
+def _preparar(caminho):
+    """Libera as pastas sem permissão e diz se há junção ou montagem dentro (aí o rmtree não serve: ele entraria)."""
+    fila, especial = [str(caminho)], False
+    while fila:
+        pasta = fila.pop()
+        try:
+            st = os.lstat(pasta)
+            if _atalho(st):
+                especial = especial or stat.S_ISDIR(st.st_mode)
+                continue
+            if os.path.ismount(pasta):
+                especial = True
+                continue
+            _liberar(pasta, st, stat.S_IRWXU)
+            with os.scandir(pasta) as itens:
+                fila += [i.path for i in itens if i.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue
+    return especial
+
+
+def _um_a_um(caminho, st, falhas):
+    _liberar(caminho, st, stat.S_IRWXU)
+    with os.scandir(caminho) as itens:
+        nomes = [i.path for i in itens]
+    antes = len(falhas)
+    for nome in nomes:
+        apagar(nome, falhas)
+    if len(falhas) == antes:
+        os.rmdir(caminho)
+
+
+def _apagar_arvore(caminho, falhas):
+    def tratar(funcao, item, erro):
+        erro = erro if isinstance(erro, BaseException) else erro[1]  # Python antes do 3.12 manda o exc_info
+        if isinstance(erro, PermissionError) and funcao in (os.unlink, os.rmdir):
+            try:
+                st = os.lstat(item)
+                if not _atalho(st):
+                    _liberar(item, st, stat.S_IWUSR)
+                funcao(item)
+                return
+            except OSError as e:
+                erro = e
+        if isinstance(erro, FileNotFoundError):
+            return
+        if erro.errno == errno.ENOTEMPTY and any(c.startswith(str(item) + os.sep) for c, _ in falhas):
+            return  # a pasta só ficou porque algo dentro dela já está na lista
+        falhas.append((str(item), erro.strerror or str(erro)))
+
+    shutil.rmtree(caminho, **{"onexc" if sys.version_info >= (3, 12) else "onerror": tratar})
 
 
 def _liberar(caminho, st, bits):
@@ -153,16 +216,28 @@ def _caminho_longo(caminho):
     return inteiro
 
 
-def fechar(projeto, assunto):
-    """Apaga as áreas desse assunto (qualquer data). Devolve (apagadas, atalhos deixados, falhas)."""
-    _validar(assunto)
+def fechar(projeto, nome):
+    """Apaga uma área: pelo nome da pasta que o `criar` imprimiu, ou pelo assunto quando só há uma dele (com mais de uma,
+    recusa: pode ser de outra sessão). Devolve (apagadas, atalhos deixados, falhas)."""
+    if not re.fullmatch(r"[0-9]{8}-" + NOME.pattern + r"\+[0-9]+", nome):
+        _validar(nome)
     base = pasta_projeto(projeto)
-    padrao = re.compile(r"[0-9]{8}-" + re.escape(assunto))
-    achadas = [base / n for n in sorted(os.listdir(base)) if padrao.fullmatch(n)] if base.is_dir() else []
+    try:
+        existentes = sorted(os.listdir(base)) if base.is_dir() else []
+    except FileNotFoundError:
+        existentes = []
+    if re.match(r"[0-9]{8}-", nome) and nome in existentes:
+        achadas = [base / nome]
+    else:
+        padrao = re.compile(r"[0-9]{8}-" + re.escape(nome) + r"(?:\+[0-9]+)?")
+        achadas = [base / n for n in existentes if padrao.fullmatch(n)]
+        if len(achadas) > 1:
+            raise Recusa(f"há mais de uma área com o assunto {nome} ({', '.join(a.name for a in achadas)}): outra sessão pode "
+                         "estar usando. Feche pelo nome da pasta que o `criar` imprimiu")
     atalhos = [a for a in achadas if eh_atalho(a)]
     alvos = [a for a in achadas if a not in atalhos and a.is_dir()]
     if not alvos and not atalhos:
-        raise Recusa(f"nada aberto para {projeto} {assunto}")
+        raise Recusa(f"nada aberto para {projeto} {nome}")
     apagadas, falhas = [], []
     for alvo in alvos:
         antes = len(falhas)

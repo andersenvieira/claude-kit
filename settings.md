@@ -89,8 +89,10 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
      ou listada em `"staging": ["nome"]` no config é tratada como teste (`guarda-producao` passa). O caminho é resolvido
      antes; `<proj>-staging-velho` e `<proj>-staging/../<proj>` continuam perguntando. `systemctl restart|stop` de unidade
      terminada em `-staging` não avisa; `nginx` (mesmo `nginx-staging`) e `php-fpm` compartilhados continuam avisando no `restart`; `reload` passa.
-   - `docs/aprovacoes.md` (o ok durável do dono): Edit/Write pedem ok no `guarda-docs` e gravar pelo shell é bloqueado. Limite conhecido: o shell ainda consegue contornar o guarda por caminhos que o
-     texto não prevê, então o `devops` só confia na linha completa (data, ação e alvo) ou no dono confirmando a ele; o ok citado pelo gerente não basta.
+   - `docs/aprovacoes.md` (o ok durável do dono): Edit/Write pedem ok no `guarda-docs` (agente só leitura é negado) e gravar pelo
+     shell é negado: o `aviso-risco` pelo texto e o `guarda-sistema` pelo destino resolvido (inclusive com `cd docs` antes).
+     Limite conhecido: script chamado por arquivo ou nome que só existe na hora de rodar ainda contorna, então o `devops` só
+     confia na linha completa (data, ação e alvo); conversa e ok citado pelo gerente não bastam.
 10. Leitura segura, permissões sugeridas (`permissions.allow`, sintaxe da documentação de permissões do Claude Code:
     `*` no fim com espaço antes casa o comando puro também; `Bash(ls *)` não casa `lsof`). O instalador NÃO as grava
     (ele só acrescenta `deny` e hooks); copie as que quiser para o seu `settings.json`:
@@ -148,6 +150,7 @@ O `instalar.py` cuida disto sozinho. Este arquivo explica as regras para quem pr
 18. Pergunta de ok com recomendação (5.0.0). Antes do botão `Ok: <ação>`, o resumo termina com "Recomendo aprovar" ou
     "Recomendo não aprovar" e o motivo. É regra de texto (núcleo e `devops`); o `botao-ok` não mudou e não confere isso.
 19. Dispensa do `qa` (5.0.0): só em staging, pelo mesmo botão (`Ok: sem QA`), que grava a linha em `docs/aprovacoes.md`.
-20. Área de teste (5.0.0). `kit area` cria e apaga só dentro de `~/testes` (`%USERPROFILE%\testes` no Windows). O
+20. Área de teste (5.0.0). `kit area` cria e apaga só dentro de `~/testes` (`%USERPROFILE%\testes` no Windows). `criar`
+    sempre faz uma pasta nova (`+2`, `+3` no mesmo dia) e `fechar` recusa o assunto quando há mais de uma dele. O
     `guarda-sistema` deixa o agente só leitura gravar também ali; se `~/testes` for atalho, não deixa. `kit area fechar` não
     pede ok. Nada a acrescentar em `permissions`; apagar `~/testes` inteira com `rm -r` continua perguntando.

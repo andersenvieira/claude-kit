@@ -19,9 +19,9 @@ Como rodar: `python3 ~/.claude/kit/kit.py <comando>`. Atalho opcional no termina
 | `kit frente <nome>` | Cria `docs/frentes/<nome>.md` e põe no índice | `kit frente login "refazer a tela de login"` |
 | `kit concluir <nome>` | Frente terminada: arquiva e grava uma linha em `docs/historico.md` | `kit concluir login` |
 | `kit shot <url> [largura] [saida.png]` | Captura a tela com o chromium (largura padrão 390; compare também 1280) e mede: **reprova** (saída 1) se a página tiver rolagem lateral, texto cortado com "…" ou alvo de toque menor que 44 px (esta última só até 768 px de largura). Saída 2 uso errado, 3 sem chromium ou captura falhou. Sem o pipe de depuração do chromium, só captura e avisa "MEDIDA: indisponível". `<url>` só aceita `http://localhost`, `127.0.0.1`, domínio de staging (veja abaixo) ou arquivo da pasta do projeto atual (nunca `.env*`); o resto sai com 2 e a explicação | `kit shot https://reservas-staging.exemplo.test/ 390` |
-| `kit area criar <projeto> <assunto>` | Cria a pasta de teste `~/testes/<projeto>/<AAAAMMDD>-<assunto>` e imprime o caminho (com `/`, também no Windows) | `kit area criar meuapp qa` |
+| `kit area criar <projeto> <assunto>` | Cria uma pasta de teste nova `~/testes/<projeto>/<AAAAMMDD>-<assunto>` (a seguinte do mesmo dia ganha `+2`, `+3`) e imprime o caminho (com `/`, também no Windows) | `kit area criar meuapp qa` |
 | `kit area listar` | Áreas abertas, com tamanho e dias sem mudança; marca as de mais de 7 dias | `kit area listar` |
-| `kit area fechar <projeto> <assunto>` | Apaga as pastas desse assunto, de qualquer data. Sai 1 se algo não pôde ser apagado | `kit area fechar meuapp qa` |
+| `kit area fechar <projeto> <nome da pasta>` | Apaga a pasta criada. Aceita só o assunto quando há uma única dele; com mais de uma, recusa e lista os nomes. Sai 1 se algo não pôde ser apagado | `kit area fechar meuapp 20260101-qa` |
 | `kit env <arquivo .env>` | Lista as chaves de um `.env` sem mostrar senha: só configuração comum com a cara esperada (`APP_ENV`, `APP_URL`, `DB_HOST`...) aparece com valor; o resto sai como `(preenchida)` ou `(vazia)`. Num valor de várias linhas ele para e oculta o restante | `kit env ~/dev/meuprojeto/.env` |
 | `kit migrar` | Mostra como os `ESTADO_*.md` antigos virariam frentes; com `--aplicar`, cria (não apaga nada) | `kit migrar --aplicar` |
 

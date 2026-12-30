@@ -17,10 +17,10 @@ Lista de comandos com exemplos: COMANDOS.md na raiz do kit.
                          com "…" e alvo de toque menor que 44 px (saída 0 ok, 1 reprovou, 2 uso, 3 sem chromium)
   kit env <arquivo .env> lista as chaves sem mostrar senha: só configuração comum (APP_ENV, DB_HOST...) aparece
   kit area criar <projeto> <assunto>
-                         cria a pasta de teste ~/testes/<projeto>/<data>-<assunto> e imprime o caminho
+                         cria uma pasta de teste nova ~/testes/<projeto>/<data>-<assunto> (+2, +3...) e imprime o caminho
   kit area listar        o que está aberto, com tamanho e idade (marca o que passou de 7 dias)
-  kit area fechar <projeto> <assunto>
-                         apaga as pastas desse assunto (nunca fora de ~/testes; não segue atalho)
+  kit area fechar <projeto> <nome da pasta>
+                         apaga essa pasta (aceita o assunto quando só há uma dele; nunca fora de ~/testes; não segue atalho)
 """
 import base64
 import json
@@ -1009,7 +1009,7 @@ def cmd_env(args):
     return 0
 
 
-USO_AREA = "uso: kit area criar <projeto> <assunto> | kit area listar | kit area fechar <projeto> <assunto>"
+USO_AREA = "uso: kit area criar <projeto> <assunto> | kit area listar | kit area fechar <projeto> <nome da pasta>"
 
 
 def _listar_areas():
