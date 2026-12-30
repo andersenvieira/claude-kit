@@ -29,13 +29,17 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
   teste; comando fora das listas de leitura e de teste que recebe arquivo do projeto é negado.
 - Comando grande demais para conferir em 3,5 s: pergunta (agente só leitura: nega), antes do limite de 5 s do hook.
 - O comando é lido por um analisador de shell (aspas, `( )`, `$( )`, crase, heredoc, `sh -c`, `find -exec`, `cd` seguido), e
-  segue, sem rodar nada, variável definida e usada (`export`, `for`), link criado por `ln`, curinga e `xargs`. Cada lacuna que
-  o `qa` e a revisão de segurança acharam virou caso em `testes/casos_guarda_sistema_qa.tsv`.
+  segue, sem rodar nada, variável definida e usada (`export`, `for`), link criado por `ln`, curinga, chaves (`{a,b}`), o `w`
+  do `sed`, `git archive -o` e `xargs`. As lacunas corrigidas viraram caso em `testes/casos_guarda_sistema_qa.tsv`.
 
 **Limites do `guarda-sistema` (não coberto; passa sem pergunta)**
 - É filtro do texto do comando, não isolamento. Não vê o que só existe na hora de rodar: variável do ambiente ou de comando
   anterior (`cd "$OLDPWD" && rm -rf src`), `cat lista | xargs`, `while read`, script chamado por arquivo, caminho montado
   dentro do código. PowerShell não é coberto.
+- Caminho da produção passado ao intérprete como argumento ou variável (`python3 -c "..." <produção>/banco.sqlite`).
+- Gravação feita por dentro do programa do `awk` (só o agente só leitura é barrado) ou por script do `sed` em arquivo (`-f`);
+  `git config -f <arquivo>` (idem); curinga no destino depois de `cd $VAR`.
+- Banco por `dropdb` ou `docker exec <contêiner> mysql -e` sem `sudo`; `composer run migrate`.
 - `sudo` dentro de `flock`, `watch`, `su -c`, `time -p`, `ssh` ou `echo ... | bash`.
 - Baixar e rodar em dois passos (`curl ... > x.sh; sh x.sh`) ou `curl ... | env bash`.
 - Arquivos que rodam sozinhos depois: `~/.bashrc`, `~/.gitconfig`, `.git/hooks`, `~/.ssh`, `~/.config/systemd/user`,
@@ -43,6 +47,9 @@ identidade visual só. Hook novo `guarda-sistema`: o que mexe no sistema passa p
 - Senha na tela por `sudo grep -r` em pasta com `.env`. Código embutido que só lê arquivo do sistema, sem abrir banco.
 - Agente só leitura ainda grava pelo código ou tarefa que ele roda para testar (`python3 -c`, script, `npm run`, `make`,
   `composer`, `artisan key:generate`, `find -exec sh -c`) e escreve por cima de arquivo em `~/docs`.
+- Ao contrário, o agente só leitura é negado em leitura ou teste fora das listas quando recebe arquivo do projeto (`base64`,
+  `paste`, `iconv`, `pdftotext`, `identify`, `uv run`, `poetry run`, `pipenv`, `coverage`, `bundle`, `rails`, `flutter`,
+  `mocha`): rodar numa cópia em `~/testes`.
 - `HOME=outra kit area fechar` muda a raiz. No Mac, `/etc` é link e gravação sem sudo lá pode não perguntar. Produção dentro
   de /srv ou /opt pergunta mesmo em staging.
 

@@ -309,7 +309,7 @@ class TestReplayDoQa(Base):
             (self.dev / nome / ".env").write_text(f"APP_ENV={amb}\nDB_CONNECTION=mysql\nDB_DATABASE={banco}\nDB_PASSWORD=segredo\n",
                                                   encoding="utf-8")
         for arq in (self.proj / "a.py", self.proj / "src" / "a.php", self.proj / "docs" / "aprovacoes.md",
-                    self.prod / "CHOPERIA" / "database.sqlite", self.prod / "deploy.sh"):
+                    self.prod / "CHOPERIA" / "database.sqlite", self.prod / "deploy.sh", self.dev / "site3" / "docs" / "notas.md"):
             arq.parent.mkdir(parents=True, exist_ok=True)
             arq.write_text("x\n", encoding="utf-8")
 
@@ -414,6 +414,12 @@ class TestReplayDoQa(Base):
 
     def test_2a_rodada_ninguem_grava_o_aprovacoes(self):
         self.conferir_falha("A4")
+
+    def test_3a_rodada_curinga_e_chaves_no_destino(self):
+        self.conferir_falha("R1")
+
+    def test_3a_rodada_sed_w_e_git_archive(self):
+        self.conferir_falha("R3")
 
     def test_2a_rodada_leitor_nao_apaga_docs_nem_state(self):
         self.conferir_falha("M2")

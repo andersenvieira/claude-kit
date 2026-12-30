@@ -38,6 +38,7 @@ crase de resultado previsível (echo, printf, pwd, dirname, basename, realpath, 
 --show-toplevel; no resto vale o começo do caminho já escrito) e `xargs` (os alvos vêm de quem alimenta o cano).
 Escapam: variável do ambiente ou de comando anterior, nome que só existe rodando (`cat lista | xargs`, `while read`) e
 arquivo chamado por outro arquivo. Nunca trava a sessão: entrada ilegível sai calada; erro na análise vira pergunta."""
+import fnmatch
 import functools
 import glob
 import importlib.util
@@ -251,24 +252,198 @@ def e_aprovacoes(p):
     return p.name.lower() == "aprovacoes.md" and p.parent.name.lower() == "docs"
 
 
-def alvos_do_curinga(caminho, base):
-    """O que o curinga casa agora (`~/.cla*/settings.json`), só o que importa: regras, sistema, produção e aprovações."""
-    if not caminho or not re.search(r"[*?\[]", caminho) or re.search(r"[$`\x00]", caminho):
-        return []
-    padrao = os.path.expanduser(caminho)
-    if not os.path.isabs(padrao):
-        if base is None:
-            return []
-        padrao = os.path.join(base, padrao)
+def primeira_chave(texto):
+    """(início, fim, opções) do primeiro `{a,b}` ou `{1..3}` que o bash expande; None se não há."""
+    for i, c in enumerate(texto):
+        if c != "{":
+            continue
+        fundo, cortes = 0, [i]
+        for j in range(i, len(texto)):
+            fundo += {"{": 1, "}": -1}.get(texto[j], 0)
+            if texto[j] == "," and fundo == 1:
+                cortes.append(j)
+            if fundo:
+                continue
+            if len(cortes) > 1:
+                cortes.append(j)
+                return i, j + 1, [texto[a + 1:b] for a, b in zip(cortes, cortes[1:])]
+            m = re.fullmatch(r"(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.-?\d+)?", texto[i + 1:j])
+            if m and m[1].isalpha() == m[2].isalpha():
+                numero, volta = (ord, chr) if m[1].isalpha() else (int, str)
+                a, b = sorted((numero(m[1]), numero(m[2])))
+                return i, j + 1, [volta(n) for n in range(a, b + 1)] if b - a < MAX_VARIANTES else ["*"]
+            break
+    return None
+
+
+def expandir_chaves(texto):
+    """O que o bash faz com as chaves, inclusive aninhadas. Passou de MAX_VARIANTES: cada chave vira `*`."""
+    prontos, fila = [], [texto]
+    while fila:
+        if len(prontos) + len(fila) > MAX_VARIANTES:
+            n = 1
+            while n:
+                texto, n = re.subn(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", "*", texto)
+            return [texto]
+        atual = fila.pop()
+        chave = primeira_chave(atual)
+        if chave is None:
+            prontos.append(atual)
+        else:
+            ini, fim, opcoes = chave
+            fila += [atual[:ini] + o + atual[fim:] for o in opcoes]
+    return prontos
+
+
+def casa_o_trecho(padrao, nome):
+    """Um trecho com curinga contra um nome, como o bash: `*` não pega nome que começa com ponto."""
+    if nome.startswith(".") and not padrao.startswith("."):
+        return False
+    return fnmatch.fnmatchcase(nome, padrao)
+
+
+def protegidos_que_casam(padrao):
+    """O curinga não casa arquivo nenhum agora: compara o próprio padrão com o que é protegido."""
+    partes = Path(os.path.normpath(padrao)).parts
     saida = []
-    achados = list(itertools.islice(glob.iglob(padrao), MAX_VARIANTES))
-    pai, nome = os.path.split(padrao)
-    if not achados and not re.search(r"[*?\[]", nome):  # o arquivo ainda não existe: vale a pasta que o curinga casa
-        achados = [os.path.join(d, nome) for d in itertools.islice(glob.iglob(pai), MAX_VARIANTES)]
-    for achado in achados:
-        p = resolver(achado, base)
-        if p is not None and (sensivel(p) or e_aprovacoes(p)):
-            saida.append(p)
+    if len(partes) > 2 and casa_o_trecho(partes[-1].lower(), "aprovacoes.md") and casa_o_trecho(partes[-2].lower(), "docs"):
+        saida.append(Path(*partes[:-2], "docs", "aprovacoes.md"))
+    raizes = raizes_sistema() + sorted(bases_do_claude()) + arquivos_de_regra()
+    prod = gp.pasta_prod()
+    if prod:
+        raizes.append(Path(prod).expanduser())
+    for raiz in raizes:
+        if len(partes) >= len(raiz.parts) and all(casa_o_trecho(a, b) for a, b in zip(partes, raiz.parts)):
+            p = Path(raiz, *partes[len(raiz.parts):])
+            if sensivel(p):
+                saida.append(p)
+    return saida
+
+
+def alvos_do_curinga(caminho, base):
+    """O que o curinga e as chaves alcançam (`~/.cla*/settings.json`, `docs/{a,b}.md`), só o que importa: regras,
+    sistema, produção e aprovações."""
+    if not caminho:
+        return []
+    caminho = re.sub(r"^\$(\{HOME\}|HOME)(?=/|$)", "~", caminho)
+    if not re.search(r"[*?\[{]", caminho) or re.search(r"[$`\x00]", caminho):
+        return []
+    saida = []
+    for um in expandir_chaves(caminho):
+        padrao = os.path.expanduser(um)
+        if not os.path.isabs(padrao):
+            if base is None:
+                continue
+            padrao = os.path.join(base, padrao)
+        if re.search(r"[*?\[]", padrao):
+            achados = list(itertools.islice(glob.iglob(padrao), MAX_VARIANTES))
+            if not achados:
+                saida += protegidos_que_casam(padrao)
+                pai, nome = os.path.split(padrao)
+                if not re.search(r"[*?\[]", nome):  # o arquivo ainda não existe: vale a pasta que o curinga casa
+                    achados = [os.path.join(d, nome) for d in itertools.islice(glob.iglob(pai), MAX_VARIANTES)]
+        else:
+            achados = [] if um == caminho else [padrao]
+        for achado in achados:
+            p = resolver(achado, base)
+            if p is not None and (sensivel(p) or e_aprovacoes(p)):
+                saida.append(p)
+    return saida
+
+
+def pode_ser_aprovacoes(caminho, base):
+    """O nome de origem é `aprovacoes.md`, ou o curinga ou as chaves podem dar nele."""
+    if os.path.basename(caminho) == "aprovacoes.md":
+        return True
+    if not re.search(r"[*?\[{]", caminho) or "\x00" in caminho:
+        return False
+    for um in expandir_chaves(caminho):
+        padrao = os.path.join(glob.escape(base or "."), os.path.expanduser(um))
+        achados = itertools.islice(glob.iglob(padrao), MAX_VARIANTES) if re.search(r"[*?\[]", um) else ()
+        nomes = [os.path.basename(x) for x in achados] or [os.path.basename(um)]
+        if any(casa_o_trecho(n, "aprovacoes.md") for n in nomes):
+            return True
+    return False
+
+
+def arquivos_do_w(args):
+    """Os arquivos que o programa do sed grava: comandos `w` e `W` e a marca `w` do `s///`."""
+    programas, primeiro, de_arquivo, k = [], None, False, 0
+    while k < len(args):
+        a = args[k]
+        curta = re.match(r"-[nErszu]*([efl])(.*)", a, re.S)
+        longa, igual, valor = a.partition("=")
+        if a == "--":
+            primeiro = primeiro if primeiro is not None else next(iter(args[k + 1:]), None)
+            break
+        if curta or longa in ("--expression", "--file", "--line-length"):
+            tipo = curta[1] if curta else {"--expression": "e", "--file": "f", "--line-length": "l"}[longa]
+            valor = curta[2] if curta else valor
+            if not (valor or igual and not curta):
+                k += 1
+                valor = args[k] if k < len(args) else ""
+            if tipo == "e":
+                programas.append(valor)
+            de_arquivo = de_arquivo or tipo == "f"
+        elif not a.startswith("-") and primeiro is None:
+            primeiro = a
+        k += 1
+    if not programas and not de_arquivo and primeiro is not None:
+        programas = [primeiro]
+    return nomes_do_w("\n".join(programas))
+
+
+RX_COLCHETE = re.compile(r"\[\^?\]?(?:\[[:.=]\w+[:.=]\]|[^\]\n])*\]")  # no colchete, `\` é letra comum
+
+
+def nomes_do_w(programa):
+    saida, i, n = [], 0, len(programa)
+
+    def fim_da_linha(k):
+        achado = programa.find("\n", k)
+        return n if achado < 0 else achado
+
+    def depois_de(delimitador, k, regex=False):
+        while k < n and programa[k] != delimitador:
+            colchete = RX_COLCHETE.match(programa, k) if regex and programa[k] == "[" else None
+            k = colchete.end() if colchete else k + (2 if programa[k] == "\\" else 1)  # `[/]` não fecha o trecho
+        return k + 1
+
+    while i < n:
+        c = programa[i]
+        if c == "/" or (c == "\\" and i + 1 < n):  # endereço por expressão
+            i = depois_de("/" if c == "/" else programa[i + 1], i + 1 if c == "/" else i + 2, True)
+            while i < n and programa[i] in "IM":
+                i += 1
+        elif c in "sy" and i + 1 < n:
+            delimitador = programa[i + 1]
+            i = depois_de(delimitador, depois_de(delimitador, i + 2, c == "s"))
+            if c == "s":
+                i += len(re.compile(r"[ \tgpeiImM0-9]*").match(programa, min(i, n))[0])
+                if programa[i:i + 1] == "w":
+                    saida.append(programa[i + 1:fim_da_linha(i)].strip())
+                    i = fim_da_linha(i)
+        elif c in "wW":
+            saida.append(programa[i + 1:fim_da_linha(i)].strip())
+            i = fim_da_linha(i)
+        elif c in "aic":  # o texto segue enquanto a linha acaba em `\`
+            i = fim_da_linha(i)
+            while i < n and programa[i - 1] == "\\":
+                i = fim_da_linha(i + 1)
+        elif c in "rRe#":
+            i = fim_da_linha(i)
+        elif c in ":btT":
+            i += len(re.compile(r"[ \t]*[^;\n \t}]*").match(programa, i + 1)[0]) + 1  # o rótulo acaba no espaço
+        else:
+            i += 1
+    return [s for s in saida if s]
+
+
+def saida_do_git(resto):
+    """O arquivo que `git ... --output` ou `git archive -o` grava."""
+    saida = valor_de_opcao(resto, ("--output",))
+    if not saida and resto[:1] == ["archive"]:
+        saida = valor_de_opcao(resto[1:], ("-o",))
     return saida
 
 
@@ -877,9 +1052,9 @@ def motivo_git_do_leitor(args, base, livres):
         p = resolver(caminho, onde) if caminho else None
         return p is not None and em_alguma(p, livres)
 
-    saida = valor_de_opcao(args, ("--output",))
+    saida = saida_do_git(resto)
     if saida and not livre(saida):
-        return f"`git {sub} --output` grava em {saida}"
+        return f"`git {sub}` grava em {saida}"
     opc = {a.split("=", 1)[0] for a in args if a.startswith("-")}
     if git_so_le(sub, args):
         return None
@@ -962,7 +1137,8 @@ def escritas_do_comando(verbo, args, base):
         achadas.append((verbo, alvo(destino, base, not troca_link) if destino else None, False))
         curingas = [destino]
     elif verbo in ("curl", "wget", "tar", "unzip", "patch", "mysqldump"):
-        achadas += [(verbo, alvo(a, base), False) for a in saidas_de_download_e_pacote(verbo, args)]
+        curingas = saidas_de_download_e_pacote(verbo, args)
+        achadas += [(verbo, alvo(a, base), False) for a in curingas]
     elif verbo in ("sed", "perl") and any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", o) for o in opc):
         achadas += [(verbo + " -i", alvo(a, base), False) for a in pos[1:]] or [(verbo + " -i", None, False)]
         curingas = pos[1:]
@@ -979,11 +1155,14 @@ def escritas_do_comando(verbo, args, base):
             nome = "git " + (resto[0] if resto else estranho)
             pastas = [pasta] + [str(resolver(o, pasta) or "") for o in outras]
             achadas += [(nome, resolver(".", p), False) for p in pastas if p != ""]
-        saida = valor_de_opcao(resto, ("--output",))
+        saida = saida_do_git(resto)
         if saida:
             achadas.append(("git --output", alvo(saida, pasta), False))
+            achadas += [("git --output", p, False) for p in alvos_do_curinga(saida, pasta)]
     elif verbo in CLIENTES_SQL:
         achadas += [(verbo, alvo(a, base), False) for a in ler_sql(verbo, args)[2] if not a.startswith("|")]
+    if verbo == "sed":
+        achadas += [("sed w", alvo(a, base), False) for a in arquivos_do_w(args)]
     proprias = escritas_no_lugar(verbo, args)
     achadas += [(verbo, alvo(a, base), False) for a in proprias]
     for a in curingas + proprias:
@@ -992,14 +1171,13 @@ def escritas_do_comando(verbo, args, base):
                                                for o in opc)):
         # um atalho para o aprovacoes.md deixaria gravar nele por outro nome, no mesmo comando
         for a in pos:
-            p = alvo(a, base) if os.path.basename(a) == "aprovacoes.md" else None
-            if p is not None and e_aprovacoes(p):
-                achadas.append((verbo, p, False))
+            nomeados = [alvo(a, base)] if os.path.basename(a) == "aprovacoes.md" else alvos_do_curinga(a, base)
+            achadas += [(verbo, p, False) for p in nomeados if p is not None and e_aprovacoes(p)]
     if destino:  # `cp x/aprovacoes.md docs/`: o arquivo nasce dentro da pasta
         pasta = alvo(destino, base)
         if pasta is not None and (destino.endswith("/") or os.path.isdir(pasta)):
             achadas += [(verbo, pasta / "aprovacoes.md", False) for a in pos
-                        if a != destino and os.path.basename(a) == "aprovacoes.md"]
+                        if a != destino and pode_ser_aprovacoes(a, base)]
     return achadas
 
 
@@ -1496,7 +1674,8 @@ def e_leitura(verbo, args):
     if verbo.rstrip("0123456789.") == "python" and args[:2] == ["-m", "json.tool"]:
         return len(posicionais(args[2:])) <= 1  # o segundo arquivo é a saída
     if verbo == "sed":
-        return not any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", a) for a in args)
+        return not any(re.fullmatch(r"-[A-Za-z]*i.*|--in-place.*", a) for a in args) \
+            and all(a.startswith("/dev/") for a in arquivos_do_w(args))
     if verbo in ("awk", "gawk", "mawk"):
         programa = next(iter(posicionais_de(args, ("-F", "-v"))), "")
         return not any(a == "-f" or a.startswith(("-i", "--inplace")) for a in args) \
